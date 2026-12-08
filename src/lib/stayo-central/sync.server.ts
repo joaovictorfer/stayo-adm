@@ -64,9 +64,13 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
     ]);
     return { r, protected: false as const, st, financeResult };
   });
+  // Reserva sem recebível no financeiro do STAYO APP (HTTP 404) não faz parte do relatório de repasse.
+  const outsideFinance = new Set(readings.filter((x) => !x.protected && !x.financeResult.ok && x.financeResult.kind === "not_found").map((x) => x.r.id));
+  totals.found -= outsideFinance.size;
   for (const reading of readings) {
       const { r } = reading;
       if (reading.protected) { totals.protected++; continue; }
+      if (outsideFinance.has(r.id)) continue;
       const { st, financeResult } = reading;
       const issue = (kind: SyncIssue["kind"], reason: string) => totals.issues.push({ code: r.reservation_code ?? r.external_reservation_id ?? "Sem código", kind, reason });
       if (!st.ok) issue("statement", "Titular não consultado; nome e documento anteriores preservados.");
@@ -156,7 +160,7 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
     // saem do relatório; as que têm ajuste manual com histórico ficam e são sinalizadas para revisão.
     const [y = 0, m = 1] = data.month.split("-").map(Number);
     const next = `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, "0")}-01`;
-    const valid = new Set(rows.map((r) => r.id));
+    const valid = new Set(rows.filter((r) => !outsideFinance.has(r.id)).map((r) => r.id));
     const local = (existing ?? []).filter((r: any) => r.central_reservation_id && r.checkin_date >= `${month}-01` && r.checkin_date < next);
     for (const row of local) {
       if (valid.has(row.central_reservation_id)) continue;

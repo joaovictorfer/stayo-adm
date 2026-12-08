@@ -62,6 +62,21 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     });
   });
 
+  it("reserva sem recebível no financeiro (404) não entra e sai do relatório", async () => {
+    await runSync();
+    expect(rows).toHaveLength(1);
+    mocks.get.mockImplementation(async (path: string) => {
+      if (path.endsWith("/statement")) return { ok: true, data: { data: statement } };
+      if (path.includes("/finance/receivables/")) return { ok: false, kind: "not_found", status: 404 };
+      return { ok: true, data: { data: { items: remoteItems, page: { has_more: false } } } };
+    });
+    const result = await runSync();
+    expect(rows).toHaveLength(0);
+    expect(result).toMatchObject({ removed: 1, imported: 0, found: 0 });
+    await runSync();
+    expect(rows).toHaveLength(0);
+  });
+
   it("importa duas vezes sem duplicar e atualiza a mesma reserva", async () => {
     expect((await runSync()).imported).toBe(1);
     expect((await runSync()).updated).toBe(1);
