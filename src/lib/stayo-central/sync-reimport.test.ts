@@ -32,7 +32,7 @@ let tasks: any[];
 let remoteItems: any[];
 let malformedPage: boolean;
 
-async function runSync() {
+async function runSync(fresh = false) {
   const supabase = {
     rpc: vi.fn(async () => ({ data: true, error: null })),
     from: (table: string) => {
@@ -48,7 +48,7 @@ async function runSync() {
     },
   };
   const handler = syncCentralReservations as unknown as (input: unknown) => Promise<any>;
-  return handler({ context: { supabase, userId: "simulated-admin" }, data: { implementationId: projectId, month: "2026-10" } });
+  return handler({ context: { supabase, userId: "simulated-admin" }, data: { implementationId: projectId, month: "2026-10", fresh } });
 }
 
 describe("reimportação financeira isolada (somente dados simulados)", () => {
@@ -60,6 +60,23 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       if (path.includes("/finance/receivables/")) return financeOk ? { ok: true, data: { data: financeBody } } : { ok: false, kind: "unavailable", status: 503 };
       return { ok: true, data: { data: { items: remoteItems, page: { has_more: malformedPage } } } };
     });
+  });
+
+  it("limpar e reimportar descarta valores e classificação anteriores, mantendo o mesmo registro", async () => {
+    await runSync();
+    const id = rows[0].id;
+    rows[0] = { ...rows[0], guest_name: "Nome antigo", payout_flow: "platform_auto", owner_direct_cents: 5000, missing_amounts: ["legacy_unreconciled"] };
+    await runSync(true);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id, guest_name: "Titular Simulado", payout_flow: "stayo", owner_direct_cents: 0, gross_cents: 100000, missing_amounts: [] });
+  });
+
+  it("limpar e reimportar com falha de consulta preserva os valores", async () => {
+    await runSync();
+    rows[0] = { ...rows[0], gross_cents: 777 };
+    financeOk = false;
+    await runSync(true);
+    expect(rows[0].gross_cents).toBe(777);
   });
 
   it("reserva sem recebível no financeiro (404) não entra e sai do relatório", async () => {

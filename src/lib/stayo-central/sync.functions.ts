@@ -15,7 +15,7 @@ export const syncUpcomingReservations = createServerFn({ method: "POST" }).middl
   });
 
 export const syncCentralReservations = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator((i) => z.object({ implementationId: z.string().uuid(), month: z.string().regex(/^\d{4}-\d{2}$/) }).parse(i))
+  .inputValidator((i) => z.object({ implementationId: z.string().uuid(), month: z.string().regex(/^\d{4}-\d{2}$/), fresh: z.boolean().optional() }).parse(i))
   .handler(async ({ context, data }) => {
     setResponseHeader("Cache-Control", "private, no-store");
     const http = await gate(context);
@@ -23,7 +23,7 @@ export const syncCentralReservations = createServerFn({ method: "POST" }).middle
       .select("id, core_property_id").eq("id", data.implementationId).maybeSingle();
     if (error || !proj) throw new Error("Ficha não encontrada.");
     if (!proj.core_property_id) return { ok: false as const, reason: "not_linked" as const, imported: 0, updated: 0, found: 0 };
-    return { ok: true as const, reason: null, ...(await syncProjectMonth(context, http, proj, data.month)) };
+    return { ok: true as const, reason: null, ...(await syncProjectMonth(context, http, proj, data.month, undefined, { fresh: data.fresh === true })) };
   });
 
 /** Ano inteiro: uma única leitura do Guia e importação mês a mês (mesmas regras do mês). */

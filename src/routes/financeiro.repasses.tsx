@@ -5,7 +5,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
-import { Plus, Trash2, RefreshCw, CalendarDays, CreditCard, Coins, Wallet, BedDouble, Globe, FileDown, Users, ArrowUpRight, Search, X, Building2, ArrowRight, CircleCheck, CircleDashed } from "lucide-react";
+import { Plus, Trash2, RefreshCw, RotateCcw, CalendarDays, CreditCard, Coins, Wallet, BedDouble, Globe, FileDown, Users, ArrowUpRight, Search, X, Building2, ArrowRight, CircleCheck, CircleDashed } from "lucide-react";
 import { useServerFn } from "@tanstack/react-start";
 import { syncCentralReservations, importCentralOwners } from "@/lib/stayo-central/sync.functions";
 import { AdminPageHeader } from "@/components/admin/AdminPrimitives";
@@ -97,8 +97,11 @@ function Page() {
   const [syncMonths, setSyncMonths] = useState<string[]>([]);
   const target = `${impl}:${period}:${period === "ano" ? year : month}`;
   const visibleResults = syncTarget === target ? syncResults : [];
-  const runSync = async (retry = false) => {
+  const [freshRun, setFreshRun] = useState(false);
+  const runSync = async (retry = false, fresh = retry ? freshRun : false) => {
     if (!impl) return;
+    if (!retry && fresh && !confirm("Limpar e reimportar do zero? Os valores importados deste período serão apagados e trazidos de novo do STAYO APP; reservas que não vierem mais saem do relatório. Meses com repasse pago e ajustes manuais são mantidos.")) return;
+    if (!retry) setFreshRun(fresh);
     const months = retry ? visibleResults.filter(r => r.status === "failed").map(r => r.month)
       : period === "ano" ? Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`) : [month];
     if (!months.length) return;
@@ -106,13 +109,13 @@ function Page() {
     if (!retry) { setSyncResults([]); setSyncMonths(months); }
     try {
       await runSyncPeriods(months, async selectedMonth => {
-        const result = await syncFn({ data: { implementationId: impl, month: selectedMonth } });
+        const result = await syncFn({ data: { implementationId: impl, month: selectedMonth, fresh } });
         if (!result.ok) throw new Error("Ficha não vinculada ao STAYO APP.");
         for (const key of [["payout", impl, selectedMonth], ["payout-annual", impl], ["op-movements"], ["op-tasks"], ["op-cleaning"]]) void qc.invalidateQueries({ queryKey: key });
         return result;
       }, result => setSyncResults(previous => [...previous.filter(r => r.month !== result.month), result].sort((a, b) => a.month.localeCompare(b.month))), result => ({
         failed: result.failed > 0,
-        detail: `${result.found} reserva(s) · ${result.imported} nova(s), ${result.updated} atualizada(s)${result.preserved ? ` · ${result.preserved} preservada(s) por falha` : ""}${result.protected ? ` · ${result.protected} protegida(s) por pagamento ou serviço concluído` : ""}${result.kept ? ` · ${result.kept} ajuste(s) manual(is) preservado(s)` : ""}${result.removed ? ` · ${result.removed} cancelada(s)/movida(s) retirada(s)` : ""}$}`,
+        detail: `${result.found} reserva(s) · ${result.imported} nova(s), ${result.updated} atualizada(s)${result.preserved ? ` · ${result.preserved} preservada(s) por falha` : ""}${result.protected ? ` · ${result.protected} protegida(s) por pagamento ou serviço concluído` : ""}${result.kept ? ` · ${result.kept} ajuste(s) manual(is) preservado(s)` : ""}${result.removed ? ` · ${result.removed} cancelada(s)/movida(s) retirada(s)` : ""}`,
         issues: result.issues.map(i => `${i.code}: ${i.reason}`),
       }));
     } finally { setSyncing(false); }
@@ -161,6 +164,7 @@ function Page() {
       {impl && <div className="payout-filter-actions">
         <Button variant="outline" size="icon" className="h-11 w-11" disabled={syncing} onClick={runOwners} title="Importar proprietários vinculados" aria-label="Importar proprietários vinculados"><Users /></Button>
         <Button className="payout-primary h-11" disabled={!impl || syncing} onClick={() => void runSync()}><RefreshCw className={syncing ? "animate-spin" : ""} />{syncing ? "Atualizando reservas…" : "Atualizar reservas"}</Button>
+        <Button variant="outline" className="h-11" disabled={!impl || syncing} onClick={() => void runSync(false, true)} title="Apaga os valores importados do período e traz tudo de novo do STAYO APP"><RotateCcw />Limpar e reimportar</Button>
         {period === "mes" && <Button variant="outline" className="h-11" disabled={!impl || data.isFetching || generating || syncing} onClick={runPdf} title={!pdfReady || !s?.isFinalBalance ? "Há pendências: o PDF sai como parcial, com a lista de registros" : "Baixar relatório mensal definitivo"}><FileDown />{generating ? "Gerando PDF…" : !pdfReady || !s?.isFinalBalance ? "Gerar PDF parcial" : "Gerar PDF"}</Button>}
       </div>}
     </div>

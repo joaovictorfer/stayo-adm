@@ -34,7 +34,7 @@ const channelOf = (c: string) => {
 const cents = (m: any): number | null => (typeof m?.cents === "number" && m.cents >= 0 ? m.cents : null);
 
 /** Importa (sem duplicar, por central_reservation_id) as reservas de um imóvel num mês; preserva valores ajustados manualmente. */
-export async function syncProjectMonth(context: any, http: any, proj: { id: string; core_property_id: string | null }, month: string, cache?: any[]) {
+export async function syncProjectMonth(context: any, http: any, proj: { id: string; core_property_id: string | null }, month: string, cache?: any[], options: { fresh?: boolean } = {}) {
   const data = { month };
   const totals = emptySyncTotals();
   const { data: cond, error: condError } = await context.supabase.from("implementation_contract_conditions").select("payout_mode").eq("implementation_id", proj.id).limit(1).maybeSingle();
@@ -50,7 +50,8 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
   if (existingError || transferError || taskError || existing?.length > 1000 || transfers?.length > 1000 || tasks?.length > 1000) throw new Error("Não foi possível conferir o histórico completo; nenhum registro foi alterado.");
   const paidMonths = new Set((transfers ?? []).map((t: any) => t.competence));
   const doneIds = new Set((tasks ?? []).filter((t: any) => t.completed_at || /conclu|cancel|feito|done/i.test(t.status)).map((t: any) => t.payout_reservation_id));
-  const protectedRow = (row: any) => row && (paidMonths.has(String(row.checkin_date).slice(0, 7)) || doneIds.has(row.id) || (row.payout_flow === "platform_auto" && row.owner_direct_cents > 0 && !row.missing_amounts?.some((k: string) => ["owner_direct", "payout_pending"].includes(k))));
+  // Reimportação do zero só respeita competências com repasse registrado; o registro mantém o id, então rotinas concluídas não se perdem.
+  const protectedRow = (row: any) => row && (paidMonths.has(String(row.checkin_date).slice(0, 7)) || (!options.fresh && doneIds.has(row.id)) || (!options.fresh && (row.payout_flow === "platform_auto" && row.owner_direct_cents > 0 && !row.missing_amounts?.some((k: string) => ["owner_direct", "payout_pending"].includes(k)))));
   // Protect the whole paid competence, including new arrivals, to keep its recorded statement immutable.
   if (paidMonths.has(month)) { totals.protected = rows.length; return totals; }
   const known = new Map<string, any>((existing ?? []).map((e: any) => [e.central_reservation_id, e]));
@@ -78,7 +79,9 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
       if (!st.ok || !financeResult.ok) totals.failed++;
       const fin = st.ok ? st.data.data?.finance : null;
       const has = fin && fin.status !== "unavailable";
-      const existingRow = known.get(r.id);
+      const savedRow = known.get(r.id);
+      // Reimportação do zero: com as duas leituras válidas, nenhum valor anterior é reaproveitado (mantém só o id, para não soltar rotinas e checklists).
+      const existingRow = options.fresh && st.ok && financeResult.ok ? undefined : savedRow;
       const base: Record<string, any> = {
         implementation_id: proj.id, central_reservation_id: r.id, channel: channelOf(r.channel),
         reservation_code: r.reservation_code ?? r.external_reservation_id ?? null,
@@ -91,7 +94,7 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
         base["guest_cpf"] = titular.cpf.replace(/\D/g, "");
       }
       const missing: string[] = [];
-      const manual: string[] = existingRow?.manual_amounts ?? [];
+      const manual: string[] = savedRow?.manual_amounts ?? [];
       const receivable = financeResult.ok && financeResult.data.data?.reservation_id === r.id ? financeResult.data.data : null;
       const contract = receivable ? readFinanceContract(receivable) : null;
       // O STAYO APP é a fonte de quem recebeu: pagamento direto informado define a modalidade da reserva.
@@ -100,6 +103,7 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
         : null;
       const flow = appFlow ?? existingRow?.payout_flow ?? (auto && base["channel"] === "airbnb" ? "platform_auto" : "stayo");
       if (appFlow) base["payout_flow"] = appFlow;
+      if (savedRow && !existingRow) { base["payout_flow"] = flow; if (flow !== "platform_auto") base["owner_direct_cents"] = 0; }
       const malformedContract = financeResult.ok && !contract;
       if (malformedContract) { totals.failed++; issue("finance", "Resposta financeira inválida; valores anteriores preservados e registro sinalizado para revisão."); }
       const canUseLegacy = !financeResult.ok && !hasCurrentFinanceContract(existingRow);
@@ -112,7 +116,7 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
         missing.push(...contract.markers);
         for (const key of ["gross", "cleaning", "platform_fee"] as const) setKnown(key, contract.values[key] ?? null);
         if (flow === "platform_auto") setKnown("owner_direct", contract.ownerReceivedDirect);
-        base["notes"] = writeFinanceContractMarker(existingRow?.notes, true);
+        base["notes"] = writeFinanceContractMarker(savedRow?.notes, true);
         base["missing_amounts"] = missing;
       } else if (malformedContract) {
         // HTTP 200 divergente é inconsistência; nunca recai no legado nem apaga valores existentes.
@@ -130,7 +134,7 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
           setKnown("owner_direct", pick("owner_direct", owner?.origin !== "estimated" && owner?.reliability === "confirmed" ? owner : null));
         }
         missing.push("legacy_unreconciled");
-        base["notes"] = writeFinanceContractMarker(existingRow?.notes, false);
+        base["notes"] = writeFinanceContractMarker(savedRow?.notes, false);
         base["missing_amounts"] = missing;
         totals.legacy++;
       }
