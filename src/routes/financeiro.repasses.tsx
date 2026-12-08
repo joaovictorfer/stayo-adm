@@ -23,6 +23,8 @@ import { PayoutAmountEditor } from "@/components/admin/PayoutAmountEditor";
 import { PayoutPaymentPanel } from "@/components/admin/PayoutPaymentPanel";
 import { listPayoutReceipts } from "@/lib/api/core-client";
 
+import { PayoutSyncProgress } from "@/components/financeiro/PayoutSyncProgress";
+import { PayoutPeriodPicker } from "@/components/financeiro/PayoutPeriodPicker";
 import { PayoutAnnualView } from "@/components/financeiro/PayoutAnnualView";
 import { PayoutClosingReminder } from "@/components/financeiro/PayoutClosingReminder";
 import { payoutPresentation, payoutHasUnresolvedFlow } from "@/lib/payout-presentation";
@@ -92,6 +94,7 @@ function Page() {
   const [syncing, setSyncing] = useState(false);
   const [syncResults, setSyncResults] = useState<PeriodResult[]>([]);
   const [syncTarget, setSyncTarget] = useState("");
+  const [syncMonths, setSyncMonths] = useState<string[]>([]);
   const target = `${impl}:${period}:${period === "ano" ? year : month}`;
   const visibleResults = syncTarget === target ? syncResults : [];
   const runSync = async (retry = false) => {
@@ -100,7 +103,7 @@ function Page() {
       : period === "ano" ? Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`) : [month];
     if (!months.length) return;
     setSyncing(true); setSyncTarget(target);
-    if (!retry) setSyncResults([]);
+    if (!retry) { setSyncResults([]); setSyncMonths(months); }
     try {
       await runSyncPeriods(months, async selectedMonth => {
         const result = await syncFn({ data: { implementationId: impl, month: selectedMonth } });
@@ -109,7 +112,8 @@ function Page() {
         return result;
       }, result => setSyncResults(previous => [...previous.filter(r => r.month !== result.month), result].sort((a, b) => a.month.localeCompare(b.month))), result => ({
         failed: result.failed > 0,
-        detail: `${result.found} reserva(s) · ${result.imported} nova(s), ${result.updated} atualizada(s)${result.preserved ? ` · ${result.preserved} preservada(s) por falha` : ""}${result.protected ? ` · ${result.protected} protegida(s) por pagamento ou serviço concluído` : ""}${result.kept ? ` · ${result.kept} ajuste(s) manual(is) preservado(s)` : ""}${result.removed ? ` · ${result.removed} cancelada(s)/movida(s) retirada(s)` : ""}${result.issues.length ? ` · ${result.issues.map(i => `${i.code}: ${i.reason}`).join("; ")}` : ""}`,
+        detail: `${result.found} reserva(s) · ${result.imported} nova(s), ${result.updated} atualizada(s)${result.preserved ? ` · ${result.preserved} preservada(s) por falha` : ""}${result.protected ? ` · ${result.protected} protegida(s) por pagamento ou serviço concluído` : ""}${result.kept ? ` · ${result.kept} ajuste(s) manual(is) preservado(s)` : ""}${result.removed ? ` · ${result.removed} cancelada(s)/movida(s) retirada(s)` : ""}$}`,
+        issues: result.issues.map(i => `${i.code}: ${i.reason}`),
       }));
     } finally { setSyncing(false); }
   };
@@ -151,14 +155,9 @@ function Page() {
     <AdminPageHeader title="Relatório de repasse" description={propertyTitle ? `${propertyTitle} · ${period === "ano" ? `Ano de ${year}` : monthTitle}` : "Reservas, despesas e repasses por imóvel"} actions={<Link to="/financeiro" className="admin-inline-link">Financeiro</Link>} />
     <div className={`payout-filters${!impl ? " is-browsing" : ""}`}>
       {impl ? <PayoutPropertyPicker properties={props.data ?? []} covers={covers.data ?? {}} value={impl} onChange={value => { if (!syncing) setImpl(value); }} loading={props.isPending} error={props.isError} /> : <div className="payout-catalog-search"><Search aria-hidden="true" /><Input aria-label="Pesquisar imóveis" placeholder="Buscar imóvel, unidade ou código" value={q} onChange={e => setSearch(e.target.value)} />{q && <Button variant="ghost" size="icon" aria-label="Limpar pesquisa" onClick={() => setSearch("")}><X /></Button>}</div>}
-      {impl && <div className="grid gap-2 text-xs font-semibold text-muted-foreground">Período
-        <div className="flex h-11 rounded-md border bg-card p-1" role="group" aria-label="Período do relatório">
-          {(["mes", "ano"] as const).map(v => <Button key={v} disabled={syncing} type="button" aria-pressed={period === v} onClick={() => setPeriod(v)} className={`flex-1 whitespace-nowrap rounded px-2 text-sm font-semibold transition-colors sm:px-4 ${period === v ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-muted"}`}>{v === "mes" ? "Mês" : "Ano inteiro"}</Button>)}
-        </div></div>}
-      {period === "ano" && impl ? <label className="payout-month-field grid gap-2 text-xs font-semibold text-muted-foreground">Ano
-        <select disabled={syncing} aria-label="Ano" className="h-11 rounded-md border bg-card px-3 text-sm text-foreground" value={year} onChange={e => setYear(Number(e.target.value))}>{yearOptions.map(y => <option key={y} value={y}>{y}</option>)}</select></label>
+      {impl ? <PayoutPeriodPicker disabled={syncing} period={period} month={month} year={period === "ano" ? year : Number(month.slice(0, 4))} years={yearOptions} onMonth={m => { setMonth(m); setPeriod("mes"); }} onYearTotal={y => { setYear(y); setPeriod("ano"); }} />
       : <label className="payout-month-field grid gap-2 text-xs font-semibold text-muted-foreground">Mês de referência
-        <MonthPicker disabled={syncing} aria-label="Mês de referência" className="h-11 text-foreground" value={month} onValueChange={setMonth} required /></label>}
+        <MonthPicker aria-label="Mês de referência" className="h-11 text-foreground" value={month} onValueChange={setMonth} required /></label>}
       {impl && <div className="payout-filter-actions">
         <Button variant="outline" size="icon" className="h-11 w-11" disabled={syncing} onClick={runOwners} title="Importar proprietários vinculados" aria-label="Importar proprietários vinculados"><Users /></Button>
         <Button className="payout-primary h-11" disabled={!impl || syncing} onClick={() => void runSync()}><RefreshCw className={syncing ? "animate-spin" : ""} />{syncing ? "Atualizando reservas…" : "Atualizar reservas"}</Button>
@@ -166,11 +165,7 @@ function Page() {
       </div>}
     </div>
 
-    {visibleResults.length > 0 && <section className="my-4 border-y py-4" aria-label="Andamento da atualização">
-      <div className="flex flex-wrap items-center justify-between gap-3"><p role="status" className="text-sm font-semibold">{syncing ? "Atualização em andamento" : visibleResults.some(r => r.status === "failed") ? "Atualização parcial · repita os meses com falha" : "Consultas concluídas · pendências financeiras ainda exigem conciliação"} · {visibleResults.filter(r => r.status !== "running").length}/{period === "ano" ? 12 : 1} meses</p>
-      {!syncing && visibleResults.some(r => r.status === "failed") && <Button variant="outline" onClick={() => void runSync(true)}><RefreshCw />Repetir meses com falha</Button>}</div>
-      <ul className="mt-3 grid gap-2 text-sm">{visibleResults.map(r => <li key={r.month} className="border-b pb-2"><b>{new Date(`${r.month}-01T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" })} · {r.status === "running" ? "Buscando" : r.status === "failed" ? "Falha parcial" : "Consultado"}</b><p className="mt-1 break-words text-xs text-muted-foreground">{r.detail}</p></li>)}</ul>
-    </section>}
+    {visibleResults.length > 0 && <PayoutSyncProgress results={visibleResults} months={syncMonths} syncing={syncing} onRetry={() => void runSync(true)} />}
 
     {selectedProperty && <div className="payout-selected-property">
       <PayoutPropertyPhoto url={covers.data?.[impl]} name={propertyTitle} large />
