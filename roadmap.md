@@ -164,3 +164,11 @@
 
 - [x] Painel de limpeza dos imóveis (limpo/sujo/pronto), rotina por reserva com profissional e Agenda em mês
 - [x] Próximas reservas do Guia na Agenda e na Limpeza (botão Puxar próximas reservas)
+
+## Adaptação financeira v1.2 (08/12)
+- [x] Contrato confirmado no STAYO APP 96b2f299: `GET /api/v1/finance/receivables/{id}`, `response.data`, escopo `finance:read`, versão de código `finance-v1.2.0-2026-12-08`; statement antigo apenas para titular/legado, sem caminhos presumidos.
+- [x] Apuração única em tela, lembrete e Pix; servidor valida preparação/confirmação, saldo residual preserva obrigações STAYO e origem legada permanece preliminar. Sem migração: ferramenta desativada; campos existentes preservam observações e identificam a última leitura v1.2.
+- [x] Reimportação simulada em memória: duas importações sem duplicar, atualização, ajuste manual/observação, campo ausente e falhas sem perda; 93 arquivos/582 testes e tipos passaram. Não é homologação real.
+- [x] Anual soma apenas meses incluídos, futuros filtrados/marcados e pendências herdadas; mensal mantém bloqueio, anual pendente é preliminar.
+- [x] Prévias mensal/anual refinadas e inspecionadas em todas as páginas, sem cortes; upload local PNG/JPG, prévia e encerramento com João Victor. Sem imagem real, documento declara não assinado. Tela B103 conferida em 390/1280 sem sincronizar/pagar.
+- [x] Prévias salvas em Files e dependências objetivas documentadas em `docs/FINANCE-V1.2-ADAPTATION.md`; nenhuma publicação, pagamento, sincronização produtiva ou alteração histórica. Integração real aguarda publicação/escopo no App e imagem real da assinatura.

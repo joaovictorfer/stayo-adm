@@ -38,6 +38,7 @@ async function sync(titular: Record<string, unknown>, existing = true, statement
   };
   mocks.get.mockImplementation(async (path: string) => path.endsWith("/statement")
     ? { ok: statementOk, data: { data: { titular_guest: titular, finance: { status: "available", gross: { cents: 250000 }, cleaning: { cents: 30000 }, platform_fee: { cents: 0 } } } } }
+    : path.includes("/finance/receivables/") ? { ok: false, kind: "not_found", status: 404 }
     : { ok: true, data: { data: { items: [{ id: reservationId, property_id: propertyId, status: "confirmed", channel: "airbnb", guest_name: "Titular sintético", checkin_date: "2026-10-07", checkout_date: "2026-10-15" }], page: { has_more: false } } } });
   const handler = syncCentralReservations as unknown as (input: unknown) => Promise<unknown>;
   await handler({ context: { supabase, userId: "synthetic-admin" }, data: { implementationId: projectId, month: "2026-10" } });
@@ -52,7 +53,7 @@ describe("Central reservation CPF import", () => {
   });
 
   it("marks missing individual payment instead of retaining a real-looking zero", async () => {
-    expect(await sync({ status: "resolved" })).toMatchObject({ owner_direct_cents: 0, missing_amounts: ["owner_direct"] });
+    expect(await sync({ status: "resolved" })).toMatchObject({ owner_direct_cents: 0, missing_amounts: expect.arrayContaining(["owner_direct", "legacy_unreconciled"]) });
   });
 
   it("imports the titular CPF on new reservations without changing payout routing", async () => {

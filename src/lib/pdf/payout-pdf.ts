@@ -1,6 +1,8 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import { computeStatement, competenceOf, type StatementReservation, type StatementExpense, type StatementTransfer } from "../payout-statement";
+import { hasCurrentFinanceContract } from "../finance-contract-version";
+import type { PayoutSignature } from "./payout-signature";
 
 export interface PayoutPdfReservation extends StatementReservation {
   reservation_code: string | null; channel: string; guest_name: string; guest_cpf: string | null; checkout_date: string;
@@ -11,7 +13,7 @@ export type PayoutPdfPalette = Record<"navy" | "cobalt" | "coral" | "gold" | "pa
 export interface PayoutPdfInput {
   property: string; propertyCode: string; ownerName?: string | null; competence: string; adminFeePercent: number;
   reservations: PayoutPdfReservation[]; expenses: PayoutPdfExpense[]; transfers: PayoutPdfTransfer[];
-  palette: PayoutPdfPalette; issuedAt?: Date;
+  palette: PayoutPdfPalette; issuedAt?: Date; signature?: PayoutSignature; previewLabel?: string;
   assets?: { logo: Uint8Array; bodyFont: Uint8Array; headingFont: Uint8Array; cover?: Uint8Array };
 }
 const money = (c: number) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -30,7 +32,8 @@ export function payoutPdfAmount(r: PayoutPdfReservation, key: string, cents: num
   return r.missing_amounts?.includes(key) ? "Não informado" : money(cents);
 }
 export function payoutPdfReadiness(input: Pick<PayoutPdfInput, "reservations" | "competence">) {
-  return input.reservations.filter(r => competenceOf(r.checkin_date) === input.competence).every(r => (r.missing_amounts?.length ?? 0) === 0);
+  return input.reservations.filter(r => competenceOf(r.checkin_date) === input.competence)
+    .every(r => (r.missing_amounts?.length ?? 0) === 0 && (!r.central_reservation_id || hasCurrentFinanceContract(r)));
 }
 /** Divisão contratual por reserva: base = diárias líquidas (bruto − limpeza − taxa do canal). */
 export function payoutPdfSplit(r: PayoutPdfReservation, adminFeePercent: number) {
@@ -63,7 +66,7 @@ export function payoutPdfBalance(input: Pick<PayoutPdfInput, "competence" | "adm
 
 /** Browser-safe renderer: no database, public link, upload or financial writes. */
 export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Array> {
-  if (!payoutPdfReadiness(input)) throw new Error("Complete os valores ausentes antes de gerar o PDF.");
+  if (!payoutPdfReadiness(input)) throw new Error("Resolva as pendências financeiras e a conciliação da integração antes de gerar o PDF mensal.");
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   const body = await doc.embedFont(input.assets?.bodyFont ?? StandardFonts.Helvetica, { subset: true });
@@ -71,6 +74,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   const logo = input.assets ? await doc.embedPng(input.assets.logo) : undefined;
   const coverBytes = input.assets?.cover;
   const cover = coverBytes ? (coverBytes[0] === 0x89 ? await doc.embedPng(coverBytes) : await doc.embedJpg(coverBytes)) : undefined;
+  const signature = input.signature ? (input.signature.mime === "image/png" ? await doc.embedPng(input.signature.bytes) : await doc.embedJpg(input.signature.bytes)) : undefined;
   const colors = Object.fromEntries(Object.entries(input.palette).map(([k, v]) => [k, rgb(...v)])) as Record<keyof PayoutPdfPalette, ReturnType<typeof rgb>>;
   const issued = input.issuedAt ?? new Date();
   const monthLabel = new Date(`${input.competence}-01T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -124,13 +128,17 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
     rect(M + 88, 38, 44, 2, colors.gold);
     y = headerHeight + 14;
     if (first) {
-      if (cover) {
-        // Preserve the real photo's proportions; never crop away the room.
-        const dimensions = cover.scaleToFit(112, 84);
-        page.drawImage(cover, { x: W - M - dimensions.width, y: H - y - dimensions.height, width: dimensions.width, height: dimensions.height });
-        text(input.property, M, y + 10, 17, heading, colors.navy, CW - 130);
-        text(monthLabel, M, y + 36, 10, body, colors.muted, CW - 130);
-        y += Math.max(74, dimensions.height) + 14;
+      const dimensions = cover?.scaleToFit(112, 84);
+      if (cover && dimensions) page.drawImage(cover, { x: W - M - dimensions.width, y: H - y - dimensions.height, width: dimensions.width, height: dimensions.height });
+      const identityWidth = dimensions ? CW - 130 : CW;
+      text(`${input.property} · ${input.propertyCode}`, M, y + 8, 17, heading, colors.navy, identityWidth);
+      text(`Competência: ${monthLabel} · mês da data de check-in`, M, y + 36, 10, body, colors.muted, identityWidth);
+      y += Math.max(74, dimensions?.height ?? 0) + 14;
+      if (input.previewLabel) {
+        const h = wrap(input.previewLabel, 9, heading, CW - 24).length * 13 + 16;
+        rounded(M, y, CW, h, colors.soft, 5);
+        text(input.previewLabel, M + 12, y + 8, 9, heading, colors.navy, CW - 24);
+        y += h + 12;
       }
     }
   };
@@ -163,11 +171,12 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   const table = (title: string, flow: "stayo" | "platform_auto") => {
     const selected = rows.filter(r => r.payout_flow === flow);
     if (!selected.length) return;
+    const directFlow = flow === "platform_auto";
     space(110);
     const titleHeight = text(title, M, y, 11, heading, colors.navy, CW * 0.55);
-    right(`CONTRATO · STAYO ${pct}% / PROPRIETÁRIO ${100 - pct}%`, y + 2, 7, body, colors.muted);
+    right(`PARTICIPAÇÃO CALCULADA · STAYO ${pct}% / PROPRIETÁRIO ${100 - pct}%`, y + 2, 7, body, colors.muted);
     y += titleHeight + 12;
-    const directFlow = flow === "platform_auto";
+    if (directFlow) y += text("A divisão abaixo é calculada; somente o símbolo verde indica pagamento direto confirmado.", M, y, 8, body, colors.muted) + 6;
     const firstEdge = M + 288, midEdge = M + 397, lastEdge = W - M - 10;
     const columns = [{ label: "Valor total", edge: firstEdge }, { label: `STAYO · ${pct}%`, edge: midEdge }, { label: `Proprietário · ${100 - pct}%`, edge: lastEdge }];
     const labelW = 190;
@@ -207,7 +216,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
     });
     space(52);
     rounded(M + 3, y, CW - 6, 38, colors.navy, 5, true);
-    text("TOTAL DO MÊS", M + 12, y + 9, 9, heading, colors.onSolid);
+    text(directFlow ? "TOTAL · PAGAMENTO PELA PLATAFORMA" : "TOTAL · RECEBIDAS PELA STAYO", M + 12, y + 9, 9, heading, colors.onSolid);
     text(`${selected.length} ${selected.length === 1 ? "reserva" : "reservas"}`, M + 12, y + 22, 8, body, colors.onSolid);
     const totals = [{ l: "Valor total", v: sumFirst, edge: firstEdge }, { l: `STAYO · ${pct}%`, v: sumMid, edge: midEdge }, { l: `Proprietário · ${100 - pct}%`, v: sumLast, edge: lastEdge }];
     totals.forEach(t => {
@@ -233,7 +242,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   const ownerHeight = wrap(ownerLabel, 9, heading, CW).length * 13;
   // Keep the entire closing statement together, including long identities and extra channels.
   const balanceTitleHeight = wrap("Balancete do mês", 16, heading, CW).length * 20 + 22;
-  space(balanceTitleHeight + ownerHeight + 338 + (balance.hasOtherDirect ? 32 : 0) + (s.transferred ? 96 : 0));
+  space(balanceTitleHeight + ownerHeight + 405 + (balance.hasOtherDirect ? 32 : 0));
   section("Balancete do mês");
   y += text(ownerLabel, M, y, 9, heading, colors.navy) + 6;
   rounded(M, y, CW, 48, colors.soft, 6);
@@ -247,33 +256,45 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   rounded(M, y, summaryWidth, 67, colors.soft, 6);
   rounded(saldoX, y, summaryWidth, 67, colors.cobalt, 6, true);
   airbnbIcon(M + 12, y + 12, 14);
-  text("Airbnb · pago direto ao Prop.", M + 34, y + 12, 9, body, colors.muted, summaryWidth - 46);
+  text("Airbnb · pagamento direto confirmado", M + 34, y + 12, 9, body, colors.muted, summaryWidth - 46);
   text(balance.airbnbReceived === null ? "Não informado" : money(balance.airbnbReceived), M + 12, y + 34, 18, heading, colors.navy, summaryWidth - 24);
-  text(balance.closingAmount < 0 ? "Saldo a compensar" : "Saldo a repassar ao proprietário", saldoX + 12, y + 12, 9, heading, colors.onSolid, summaryWidth - 24);
-  text(money(Math.abs(balance.closingAmount)), saldoX + 12, y + 34, 18, heading, colors.onSolid, summaryWidth - 24);
+  text(s.balance < 0 ? "Saldo residual a compensar" : "Saldo residual a repassar", saldoX + 12, y + 12, 9, heading, colors.onSolid, summaryWidth - 24);
+  text(money(Math.abs(s.balance)), saldoX + 12, y + 34, 18, heading, colors.onSolid, summaryWidth - 24);
   y += 87;
 
   text("COMPOSIÇÃO DO REPASSE", M, y, 9, heading, colors.navy);
   y += 19;
   line("(+) Total do proprietário nas reservas do mês", balance.totalOwner === null ? "Não informado" : money(balance.totalOwner), true);
-  line("(−) Já repassado via Airbnb", balance.airbnbReceived === null ? "Não informado" : money(balance.airbnbReceived));
-  if (balance.hasOtherDirect) line("(−) Já repassado por outras plataformas", balance.otherDirectReceived === null ? "Não informado" : money(balance.otherDirectReceived));
+  line("(−) Pagamento direto confirmado · Airbnb", balance.airbnbReceived === null ? "Não informado" : money(balance.airbnbReceived));
+  if (balance.hasOtherDirect) line("(−) Pagamento direto confirmado · outras plataformas", balance.otherDirectReceived === null ? "Não informado" : money(balance.otherDirectReceived));
   line("(−) Despesas extraordinárias do proprietário", money(s.expenseTotal));
   rounded(M + 3, y + 10, CW - 6, 54, colors.cobalt, 6, true);
-  text(balance.closingAmount < 0 ? "= VALOR A COMPENSAR" : "= VALOR DO REPASSE DO MÊS", M + 15, y + 21, 10, heading, colors.onSolid, CW - 190);
-  text("Valor apurado no balancete", M + 15, y + 39, 8, body, colors.onSolid, CW - 190);
+  text(balance.closingAmount < 0 ? "= VALOR A COMPENSAR ANTES DOS PAGAMENTOS" : "= VALOR APURADO ANTES DOS REPASSES STAYO", M + 15, y + 21, 10, heading, colors.onSolid, CW - 190);
+  text("Participação do proprietário menos despesas", M + 15, y + 39, 8, body, colors.onSolid, CW - 190);
   rightAt(money(Math.abs(balance.closingAmount)), W - M - 15, y + 24, 20, heading, colors.onSolid);
   y += 72;
-  if (s.transferred > 0) {
-    const paymentLabel = s.balance === 0 ? `Pago ${money(s.transferred)} conforme acordado.` : `Pagamento realizado: ${money(s.transferred)}.`;
-    y += text(paymentLabel, M + 12, y, 11, heading, colors.success ?? colors.cobalt, CW - 24) + 3;
-    y += text(`Saldo pendente: ${money(Math.max(0, s.balance))}.`, M + 12, y, 9, body, colors.muted, CW - 24) + 6;
+  if (s.transferred > 0) line("(−) Repasses STAYO já realizados", money(s.transferred));
+  line(s.balance < 0 ? "= Saldo residual a compensar" : "= Saldo residual a repassar", money(Math.abs(s.balance)), true);
+
+  // Encerramento: somente a imagem real enviada pelo usuário; nunca gerar uma assinatura.
+  space(116);
+  y += 12;
+  if (signature) {
+    const d = signature.scaleToFit(180, 48);
+    page.drawImage(signature, { x: M, y: H - y - d.height, width: d.width, height: d.height });
+    y += d.height + 6;
+  } else {
+    y += text("Assinatura não configurada · documento não assinado", M, y, 9, body, colors.muted) + 8;
   }
+  page.drawLine({ start: { x: M, y: H - y }, end: { x: M + 285, y: H - y }, thickness: 0.7, color: colors.border });
+  y += 8;
+  y += text("João Victor Fernandes Dantas", M, y, 10, heading, colors.navy, 360);
+  text("Responsável pela administração · Stayo Gramado", M, y, 9, body, colors.muted, 360);
   const pages = doc.getPages();
   pages.forEach((p, i) => {
     page = p;
     page.drawLine({ start: { x: M, y: 44 }, end: { x: W - M, y: 44 }, thickness: 0.5, color: colors.border });
-    text(`Emitido em ${issued.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}`, M, H - 34, 8, body, colors.muted);
+    text(`Emitido em ${issued.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}${input.previewLabel ? " · PRÉVIA NÃO ASSINADA" : ""}`, M, H - 34, 8, body, colors.muted);
     right(`Página ${i + 1} de ${pages.length}`, H - 34, 8, body, colors.muted);
   });
   doc.setTitle(`Relatório de repasse — ${input.property} — ${monthLabel}`);

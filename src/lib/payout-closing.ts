@@ -6,8 +6,8 @@ export function payoutDueDate(competence: string) {
   return new Date(Date.UTC(y, m, 10)).toISOString().slice(0, 10);
 }
 
-export type ClosingState = "incompleto" | "a_repassar" | "ok";
-export interface ClosingRow { implementationId: string; state: ClosingState; balance: number; missing: number }
+export type ClosingState = "incompleto" | "preliminar" | "a_repassar" | "ok";
+export interface ClosingRow { implementationId: string; state: ClosingState; balance: number; missing: number; preliminary: number }
 
 /** Lembrete do fechamento: deriva saldos pelo mesmo computeStatement do relatório, nunca grava. */
 export function payoutClosingSummary(
@@ -23,7 +23,8 @@ export function payoutClosingSummary(
       reservations.filter((r) => r.implementation_id === id),
       expenses.filter((e) => e.implementation_id === id),
       transfers.filter((t) => t.implementation_id === id));
-    const state: ClosingState = s.incompleteCount > 0 ? "incompleto" : s.balance > 0 ? "a_repassar" : "ok";
-    return { implementationId: id, state, balance: s.balance, missing: s.incompleteCount };
+    const preliminary = s.directPayoutPendingCount + s.classificationCount + s.inconsistentCount + s.legacyCount;
+    const state: ClosingState = !s.complete ? "incompleto" : preliminary > 0 ? "preliminar" : s.balance > 0 ? "a_repassar" : "ok";
+    return { implementationId: id, state, balance: s.balance, missing: s.incompleteCount + s.autoIncompleteCount, preliminary };
   });
 }

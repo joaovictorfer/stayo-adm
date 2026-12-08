@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { findReceivable, readFinanceContract } from "./finance-contract";
+import { readFinanceContract } from "./finance-contract";
+import { hasCurrentFinanceContract, writeFinanceContractMarker } from "../finance-contract-version";
 import { computeAnnualStatement, computeStatement, type StatementReservation } from "../payout-statement";
 
 const complete = { code: "RSV-00474", financial_completeness: "complete", missing_fields: [],
@@ -23,9 +24,17 @@ const row = (rec: any, flow: "stayo" | "platform_auto", checkin = "2026-05-10"):
 };
 
 describe("contrato finance-v1.2", () => {
-  it("versão antiga (sem campos novos) segue o caminho legado", () => {
+  it("lê somente data do endpoint financeiro; statement antigo não comprova conciliação", () => {
     expect(readFinanceContract({ status: "available", gross: { cents: 1 } })).toBeNull();
-    expect(findReceivable({ finance: { status: "available" } })).toBeNull();
+    expect(readFinanceContract(complete)).not.toBeNull();
+  });
+  it("marca a origem sem apagar observações e identifica legado sem alterar seus valores", () => {
+    const noted = writeFinanceContractMarker("Observação da equipe", true);
+    expect(noted).toContain("Observação da equipe");
+    expect(hasCurrentFinanceContract({ notes: noted })).toBe(true);
+    const legacy = writeFinanceContractMarker(noted, false);
+    expect(legacy).toBe("Observação da equipe");
+    expect(hasCurrentFinanceContract({ central_reservation_id: "id", notes: legacy } as never)).toBe(false);
   });
   it("completa: valores conhecidos, sem marcadores", () => {
     const c = readFinanceContract(complete)!;
@@ -70,6 +79,26 @@ describe("contrato finance-v1.2", () => {
     const s = computeStatement("2026-05", 20, [row(known, "stayo")], [], [{ competence: "2026-05", amount_cents: 20000 }]);
     expect(s.balance).toBe(28000);
     expect(s.isFinalBalance).toBe(true);
+  });
+  it("origem legada mantém obrigação STAYO, mas não fecha nem libera o balancete", () => {
+    const legacy = { ...row(known, "stayo"), central_reservation_id: "33333333-3333-4333-8333-333333333333", notes: null };
+    const s = computeStatement("2026-05", 20, [legacy], [], []);
+    expect(s.balance).toBe(48000);
+    expect(s.legacyCount).toBe(1);
+    expect(s.isFinalBalance).toBe(false);
+  });
+  it("anual inclui apenas os meses escolhidos e herda suas pendências", () => {
+    const rs = [row(known, "stayo", "2026-03-02"), row(known, "stayo", "2026-12-02")];
+    const closed = computeAnnualStatement(2026, 20, rs, [], [], { includeFuture: false, lastClosed: "2026-11" });
+    expect(closed.months.map(m => m.competence)).toHaveLength(11);
+    expect(closed.totals.reservationCount).toBe(1);
+    expect(closed.totals.balance).toBe(48000);
+    const full = computeAnnualStatement(2026, 20, rs, [], [], { includeFuture: true, lastClosed: "2026-11" });
+    expect(full.months).toHaveLength(12);
+    expect(full.totals.reservationCount).toBe(2);
+    expect(full.preliminaryMonths).toEqual([]);
+    expect(full.hasForecast).toBe(true);
+    expect(full.isFinalBalance).toBe(false);
   });
   it("anual soma os meses e herda o subtotal preliminar", () => {
     const rs = [row(known, "stayo", "2026-03-02"), row(autoConfirmed, "platform_auto", "2026-04-02"), row(autoPending, "platform_auto", "2026-05-02")];

@@ -71,7 +71,7 @@
 .payout-workspace .admin-page-actions > * { width: auto; }
 .payout-workspace .payout-primary { background: var(--payout-cobalt); color: var(--payout-on-solid); }
 .payout-workspace .payout-primary:hover { background: var(--payout-cobalt-hover); }
-.payout-filters { display: grid; grid-template-columns: minmax(0, 1fr) 200px; align-items: end; gap: 12px; margin-top: 12px; padding: 0 0 16px; border-bottom: 1px solid var(--border); }
+.payout-filters { display: grid; grid-template-columns: minmax(0, 1fr) 220px; align-items: end; gap: 12px; margin-top: 12px; padding: 0 0 16px; border-bottom: 1px solid var(--border); }
 .payout-filter-actions { grid-column: 1 / -1; }
 .payout-property-field { display: grid; gap: 8px; flex: 1 1 300px; min-width: 0; }
 .payout-property-trigger { width: 100%; height: 44px; justify-content: flex-start; gap: 12px; padding: 2px 12px; border-radius: 6px; background: var(--background); }
@@ -115,7 +115,7 @@
 @media (max-width: 1100px) { .payout-property-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .payout-metric { display: flex; align-items: center; gap: 14px; min-height: 116px; padding: 20px 16px; border-radius: 6px; background: var(--muted); color: var(--foreground); }
 .payout-metric p { font-size: 13px; line-height: 1.5; }
-.payout-metric strong { display: block; margin-top: 5px; font-family: var(--stayo-font-display); font-size: 24px; line-height: 1.25; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.payout-metric strong { display: block; margin-top: 5px; font-family: var(--stayo-font-display); font-size: clamp(18px, 1.6vw, 24px); line-height: 1.25; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .payout-metric-icon { display: grid; place-items: center; flex: 0 0 38px; height: 38px; border-radius: 6px; background: var(--border); }
 .payout-metric-icon svg { width: 21px; height: 21px; }
 .payout-metric.is-navy { background: var(--payout-navy); color: var(--payout-on-solid); }

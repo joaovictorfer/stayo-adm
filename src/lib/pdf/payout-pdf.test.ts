@@ -24,6 +24,11 @@ describe("PDF mensal de repasse", () => {
     await expect(generatePayoutPdf({ ...input, reservations: [r] })).rejects.toThrow();
   });
   it("cortesia de valor zero permite documento", () => { expect(payoutPdfReadiness({ ...input, reservations: [{ ...reservation, reservation_code: "RSV-00201", gross_cents: 0, cleaning_cents: 0 }] })).toBe(true); });
+  it("integração anterior não vira PDF definitivo; leitura v1.2 identificada permite", () => {
+    const legacy = { ...reservation, central_reservation_id: "33333333-3333-4333-8333-333333333333", notes: null };
+    expect(payoutPdfReadiness({ ...input, reservations: [legacy] })).toBe(false);
+    expect(payoutPdfReadiness({ ...input, reservations: [{ ...legacy, notes: "[finance-contract:finance-v1.2.0-2026-12-08]" }] })).toBe(true);
+  });
   it("RSV-00461 mantém bruto 2500, limpeza 300 e saldo 1760", () => { expect(computeStatement(input.competence, 20, [reservation], [], []).balance).toBe(176000); });
   it("canal Airbnb no Ravena não torna o fluxo automático", () => { const airbnb: PayoutPdfReservation = { ...reservation, channel: "airbnb" }; expect(computeStatement(input.competence, 20, [airbnb], [], []).balance).toBe(176000); });
   it("reservas automáticas têm saldo STAYO zero", () => { expect(computeStatement(input.competence, 20, [{ ...reservation, payout_flow: "platform_auto", owner_direct_cents: 176000 }], [], []).balance).toBe(0); });

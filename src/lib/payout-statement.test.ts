@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeStatement, previousCompetence } from "./payout-statement";
+import { computeStatement, previousCompetence, compactCompetences } from "./payout-statement";
 
 const r = (o: Partial<Parameters<typeof computeStatement>[2][number]>) => ({ payout_flow: "stayo" as const, checkin_date: "2026-10-05", gross_cents: 0, cleaning_cents: 0, platform_fee_cents: 0, owner_direct_cents: 0, ...o });
 
@@ -32,6 +32,9 @@ describe("balancete de repasse", () => {
   it("competência padrão é o mês anterior", () => {
     expect(previousCompetence(new Date("2026-11-08T12:00:00Z"))).toBe("2026-10");
     expect(previousCompetence(new Date("2026-01-03T12:00:00Z"))).toBe("2025-12");
+  });
+  it("compacta meses consecutivos sem esconder lacunas", () => {
+    expect(compactCompetences(["2026-03-01", "2026-01", "2026-02", "2026-05"].map(x => x.slice(0, 7)))).toBe("janeiro–março; maio");
   });
   it("valor ausente no Guia deixa o saldo provisório, não zerado de verdade", () => {
     const s = computeStatement("2026-10", 20, [r({ checkin_date: "2026-10-10", gross_cents: 0, missing_amounts: ["gross", "cleaning", "platform_fee"] })], [], []);

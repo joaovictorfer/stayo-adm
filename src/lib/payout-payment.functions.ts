@@ -6,10 +6,18 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { buildPayoutPix, payoutPixReference, receiptMime, receiptLimit } from "./payout-pix";
 import type { PayoutPaymentRequest } from "@/types/core";
 import { validateReceiptDocument } from "./pdf/payout-receipt-pdf";
+import { assertPayoutPaymentReady } from "./payout-payment-readiness";
+
+async function assertServerPayoutReady(supabase: any, implementationId: string, competence: string) {
+  const { data, error } = await supabase.rpc("admin_payout_context", { p_implementation_id: implementationId, p_competence: competence });
+  if (error || !data) throw new Error("Não foi possível validar o fechamento atual.");
+  return assertPayoutPaymentReady(competence, data as any);
+}
 
 const selection = z.object({ implementationId: z.string().uuid(), competence: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) });
 export const preparePayoutPayment = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator(input => selection.parse(input)).handler(async ({ data, context }) => {
   setResponseHeader("Cache-Control", "no-store");
+  await assertServerPayoutReady(context.supabase, data.implementationId, data.competence);
   const { data: row, error } = await context.supabase.rpc("admin_prepare_payout", { p_implementation_id: data.implementationId, p_competence: data.competence });
   if (error) throw new Error(error.message);
   const request = row as unknown as PayoutPaymentRequest;
@@ -28,9 +36,10 @@ export const finalizePayoutPayment = createServerFn({ method: "POST" }).middlewa
   setResponseHeader("Cache-Control", "no-store");
   const { data: allowed } = await context.supabase.rpc("has_admin_role", { roles: ["super_admin", "admin", "finance"] });
   if (allowed !== true) throw new Error("Acesso financeiro restrito.");
-  const { data: request, error } = await context.supabase.from("payout_payment_requests").select("id,implementation_id,transfer_id,created_by").eq("id", data.requestId).single();
+  const { data: request, error } = await context.supabase.from("payout_payment_requests").select("id,implementation_id,competence,transfer_id,created_by").eq("id", data.requestId).single();
   if (error || !request || request.created_by !== context.userId) throw new Error("Repasse indisponível.");
   if (request.transfer_id) return { transferId: request.transfer_id };
+  await assertServerPayoutReady(context.supabase, request.implementation_id, request.competence);
   const bytes = new Uint8Array(await data.file.arrayBuffer());
   const mime = receiptMime(bytes);
   try { await validateReceiptDocument(bytes, mime); } catch { throw new Error("Comprovante corrompido ou protegido. Envie PDF, JPG ou PNG legível."); }

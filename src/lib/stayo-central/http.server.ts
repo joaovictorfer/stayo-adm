@@ -7,7 +7,7 @@ export function createCentralHttp(options: HttpOptions) {
  async function get<T>(path:string, schema:z.ZodType<T>, query:Record<string,string>={}):Promise<CentralResult<T>> {
   if(!options.token)return failure("not_configured");
   if((options.baseUrl ?? CENTRAL_BASE_URL)!==CENTRAL_BASE_URL)return failure("invalid_origin");
-  if(!/^\/(health|system\/whoami|admin\/(properties|owners|reservations)(\/[0-9a-f-]{36})?|admin\/reservations\/[0-9a-f-]{36}\/(checkin|statement))$/.test(path))return failure("invalid_origin");
+  if(!/^\/(health|system\/whoami|admin\/(properties|owners|reservations)(\/[0-9a-f-]{36})?|admin\/reservations\/[0-9a-f-]{36}\/(checkin|statement)|finance\/receivables\/[0-9a-f-]{36})$/.test(path))return failure("invalid_origin");
   const url=new URL(`${CENTRAL_BASE_URL}${path}`);Object.entries(query).forEach(([k,v])=>url.searchParams.set(k,v));
   const operationStarted=now();
   for(let attempt=1;attempt<=3;attempt++) {

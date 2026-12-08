@@ -35,6 +35,7 @@ export function PayoutClosingReminder({ properties, month, onOpen }: { propertie
         <button type="button" onClick={() => onOpen(r.implementationId)} className="flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left text-sm hover:bg-muted">
           <span className="min-w-0 truncate font-medium">{name(r.implementationId)}</span>
           {r.state === "incompleto" ? <span className="flex shrink-0 items-center gap-1 text-xs text-destructive"><AlertTriangle className="size-3.5" /> {r.missing} reserva(s) sem valor</span>
+            : r.state === "preliminar" ? <span className="flex shrink-0 flex-wrap items-center justify-end gap-1 text-xs text-foreground"><AlertTriangle className="size-3.5" /> {r.preliminary} pendência(s) · <b className="tabular-nums">R$ {formatMoneyText(r.balance)}</b></span>
             : <span className="shrink-0 tabular-nums font-semibold">R$ {formatMoneyText(r.balance)}</span>}
         </button></li>)}</ul>}
   </section>;

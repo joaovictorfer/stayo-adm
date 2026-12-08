@@ -25,6 +25,9 @@ import { listPayoutReceipts } from "@/lib/api/core-client";
 
 import { PayoutAnnualView } from "@/components/financeiro/PayoutAnnualView";
 import { PayoutClosingReminder } from "@/components/financeiro/PayoutClosingReminder";
+import { PayoutSignatureField } from "@/components/financeiro/PayoutSignatureField";
+import type { PayoutSignature } from "@/lib/pdf/payout-signature";
+import { hasCurrentFinanceContract } from "@/lib/finance-contract-version";
 
 export const Route = createFileRoute("/financeiro/repasses")({
   validateSearch: (search: Record<string, unknown>): { q?: string; imovel?: string | undefined; mes?: string | undefined } => ({ q: typeof search['q'] === "string" ? search['q'] : "", imovel: typeof search['imovel'] === 'string' && /^[0-9a-f-]{36}$/i.test(search['imovel']) ? search['imovel'] : undefined, mes: typeof search['mes'] === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(search['mes']) ? search['mes'] : undefined }),
@@ -56,6 +59,7 @@ function Page() {
   const [month, setMonth] = useState(historyMonth ?? previousCompetence());
   const [period, setPeriod] = useState<"mes" | "ano">("mes");
   const [year, setYear] = useState(() => Number(previousCompetence().slice(0, 4)));
+  const [signature, setSignature] = useState<PayoutSignature | null>(null);
   const yearOptions = Array.from({ length: 5 }, (_, i) => new Date().getFullYear() + 1 - i);
   const props = useQuery({ queryKey: ["payout", "props"], queryFn: async () => {
     const { data, error } = await db().from("implementation_projects").select("id, code, nickname, condominium_name, unit, owner_id, status, core_property_id").order("code");
@@ -93,7 +97,7 @@ function Page() {
     try {
       const r = period === "ano" ? await yearSyncFn({ data: { implementationId: impl, year } }) : await syncFn({ data: { implementationId: impl, month } });
       if (!r.ok) toast.error("Esta ficha ainda não está vinculada a um imóvel do Guia STAYO (aba Imóvel).");
-      else { toast.success(`${r.found} reserva(s) ${period === "ano" ? `em ${year}` : "no mês"} · ${r.imported} nova(s), ${r.updated} atualizada(s)${r.removed ? `, ${r.removed} removida(s) por cancelamento ou mudança` : ""}${r.kept ? ` · ${r.kept} com ajuste manual não está mais no Guia, revise` : ""}.`); refresh(); qc.invalidateQueries({ queryKey: ["payout-annual", impl] }); }
+      else { toast.success(`${r.found} reserva(s) ${period === "ano" ? `em ${year}` : "no mês"} · ${r.imported} nova(s), ${r.updated} atualizada(s)${r.removed ? `, ${r.removed} removida(s) por cancelamento ou mudança` : ""}${r.kept ? ` · ${r.kept} com ajuste manual não está mais no Guia, revise` : ""}${r.legacy ? ` · ${r.legacy} da integração anterior aguardam conciliação v1.2` : ""}.`); refresh(); qc.invalidateQueries({ queryKey: ["payout-annual", impl] }); }
     } catch (e) { toast.error(e instanceof Error ? e.message : "Falha ao consultar o Guia."); } finally { setSyncing(false); }
   };
   const runOwners = async () => {
@@ -120,8 +124,8 @@ function Page() {
       const covers = await listImplementationCoverUrls([selectedProperty.id]).catch(() => ({} as Record<string, string>));
       const { downloadPayoutPdf } = await import("@/lib/pdf/payout-download");
       const receipts = await receiptsFn({ data: { implementationId: impl, competence: month } });
-      await downloadPayoutPdf({ property: propertyTitle, propertyCode: selectedProperty.code, ownerName: owner?.data?.name, competence: month, adminFeePercent: snapshot.fee, reservations: snapshot.res as PayoutPdfReservation[], expenses: snapshot.exp, transfers: snapshot.tr }, covers[selectedProperty.id], receipts);
-      toast.success("PDF gerado com o CPF completo dos hóspedes.");
+      await downloadPayoutPdf({ property: propertyTitle, propertyCode: selectedProperty.code, ownerName: owner?.data?.name, competence: month, adminFeePercent: snapshot.fee, reservations: snapshot.res as PayoutPdfReservation[], expenses: snapshot.exp, transfers: snapshot.tr, ...(signature ? { signature } : {}) }, covers[selectedProperty.id], receipts);
+      toast.success(signature ? "PDF gerado com a assinatura enviada." : "PDF gerado como não assinado, com o CPF completo dos hóspedes.");
     } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível gerar o PDF."); }
     finally { setGenerating(false); }
   };
@@ -132,7 +136,7 @@ function Page() {
       {impl ? <PayoutPropertyPicker properties={props.data ?? []} covers={covers.data ?? {}} value={impl} onChange={setImpl} loading={props.isPending} error={props.isError} /> : <div className="payout-catalog-search"><Search aria-hidden="true" /><Input aria-label="Pesquisar imóveis" placeholder="Buscar imóvel, unidade ou código" value={q} onChange={e => setSearch(e.target.value)} />{q && <Button variant="ghost" size="icon" aria-label="Limpar pesquisa" onClick={() => setSearch("")}><X /></Button>}</div>}
       {impl && <div className="grid gap-2 text-xs font-semibold text-muted-foreground">Período
         <div className="flex h-11 rounded-md border bg-card p-1" role="group" aria-label="Período do relatório">
-          {(["mes", "ano"] as const).map(v => <button key={v} type="button" aria-pressed={period === v} onClick={() => setPeriod(v)} className={`flex-1 rounded px-4 text-sm font-semibold transition-colors ${period === v ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-muted"}`}>{v === "mes" ? "Mês" : "Ano inteiro"}</button>)}
+          {(["mes", "ano"] as const).map(v => <button key={v} type="button" aria-pressed={period === v} onClick={() => setPeriod(v)} className={`flex-1 whitespace-nowrap rounded px-2 text-sm font-semibold transition-colors sm:px-4 ${period === v ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-muted"}`}>{v === "mes" ? "Mês" : "Ano inteiro"}</button>)}
         </div></div>}
       {period === "ano" && impl ? <label className="payout-month-field grid gap-2 text-xs font-semibold text-muted-foreground">Ano
         <select aria-label="Ano" className="h-11 rounded-md border bg-card px-3 text-sm text-foreground" value={year} onChange={e => setYear(Number(e.target.value))}>{yearOptions.map(y => <option key={y} value={y}>{y}</option>)}</select></label>
@@ -147,9 +151,11 @@ function Page() {
 
     {selectedProperty && <div className="payout-selected-property">
       <PayoutPropertyPhoto url={covers.data?.[impl]} name={propertyTitle} large />
-      <div className="min-w-0 flex-1"><p className="text-xs font-medium text-muted-foreground">{selectedProperty.code}</p><h2 className="mt-1 text-xl font-semibold">{propertyTitle}</h2><p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground"><CalendarDays size={14} />{period === "ano" ? `Ano de ${year}` : monthTitle}</p></div>
+      <div className="min-w-0 flex-1"><p className="text-xs font-medium text-muted-foreground">{selectedProperty.code}</p><h2 className="mt-1 text-xl font-semibold">{propertyTitle}</h2><p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground"><CalendarDays size={14} />{period === "ano" ? `Ano de ${year}` : monthTitle} · competência pela data de check-in</p></div>
       <Link to="/implantacao/$id" params={{ id: impl }} className="admin-inline-link shrink-0" aria-label={`Abrir ficha de ${propertyTitle}`}>Ficha do imóvel <ArrowUpRight size={15} /></Link>
     </div>}
+
+    {selectedProperty && <PayoutSignatureField signature={signature} onChange={setSignature} />}
 
     {!impl && <PayoutClosingReminder properties={props.data ?? []} month={month} onOpen={setImpl} />}
     {!impl ? <section className="payout-property-browser">
@@ -159,14 +165,14 @@ function Page() {
         <span className="payout-tile-body"><span className="payout-tile-code">{p.code}</span><span className="payout-tile-name">{payoutPropertyName(p)}</span><span className="payout-tile-footer"><span>{monthTitle}</span><span className="payout-tile-arrow"><ArrowRight size={18} /></span></span></span>
       </Button>)}</div>}
     </section>
-    : period === "ano" && selectedProperty ? <PayoutAnnualView impl={impl} year={year} property={propertyTitle} propertyCode={selectedProperty.code} ownerId={selectedProperty.owner_id} />
+    : period === "ano" && selectedProperty ? <PayoutAnnualView impl={impl} year={year} property={propertyTitle} propertyCode={selectedProperty.code} ownerId={selectedProperty.owner_id} signature={signature} />
     : data.isError ? <p role="alert" className="text-sm text-destructive">Não foi possível carregar. Verifique se você tem acesso ao financeiro.</p>
     : !data.data || !s ? <p className="text-sm text-muted-foreground">Carregando…</p> : <>
       <div className="payout-metrics grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric tone="navy" icon={<CalendarDays />} label="Reservas do mês" value={String(data.data.res.length)} />
-        <Metric tone="received" icon={<CreditCard />} label="Recebido pela STAYO" value={s.incompleteCount ? "Saldo provisório" : brl(s.stayoGross)} />
-        <Metric tone="neutral" icon={<Coins />} label="Pago pela plataforma" value={auto.some(r => r.missing_amounts?.includes("owner_direct")) ? "Não informado" : brl(s.autoOwnerDirect)} />
-        <Metric tone={s.complete && s.status === "a_compensar" ? "danger" : "balance"} icon={<Wallet />} label={!s.complete ? "Saldo do mês" : s.status === "a_compensar" ? "Saldo a compensar" : s.status === "zerado" ? "Saldo zerado" : "Saldo a repassar"} value={s.complete ? brl(Math.abs(s.balance)) : "Não calculado"} />
+        <Metric tone="received" icon={<CreditCard />} label="Bruto recebido pela STAYO" value={data.data.res.some(r => r.payout_flow === "stayo" && r.missing_amounts?.includes("gross")) ? "Não informado" : brl(s.stayoGross)} />
+        <Metric tone="neutral" icon={<Coins />} label="Pagamento direto confirmado" value={auto.some(r => r.missing_amounts?.includes("owner_direct")) ? "Não informado" : brl(s.autoOwnerDirect)} />
+        <Metric tone={s.status === "a_compensar" ? "danger" : "balance"} icon={<Wallet />} label={`${s.isFinalBalance ? "" : "Preliminar · "}${s.status === "a_compensar" ? "Saldo residual a compensar" : s.status === "zerado" ? "Saldo residual zerado" : "Saldo residual a repassar"}`} value={brl(Math.abs(s.balance))} />
       </div>
       <Section title="Reservas do mês" count={data.data.res.length}>
         <ResTable rows={data.data.res as Res[]} feePercent={data.data.fee} onDelete={(id) => remove("payout_reservations", id)} onSaved={() => { refresh(); qc.invalidateQueries({ queryKey: ["payout-adjustments", impl] }); }} />
@@ -177,32 +183,28 @@ function Page() {
           <ul className="divide-y text-sm">{data.data.exp.map((e) => <li key={e.id} className="flex items-center gap-3 py-2"><span className="w-20">{br(e.occurred_on)}</span><span className="flex-1">{CATEGORIES[e.category as keyof typeof CATEGORIES]} · {e.description}{!e.charged_to_owner && " (por conta da STAYO)"}</span><b>{brl(e.amount_cents)}</b><Del onClick={() => remove("property_expenses", e.id)} /></li>)}</ul>}
         <ExpenseForm impl={impl} month={month} onSaved={refresh} />
       </Section>
-      <Section title="Balancete" subtitle={`Administração de ${data.data.fee}% sobre a diária, conforme o contrato.`}>
+      <Section title="Balancete" subtitle={`Competência por check-in · administração de ${data.data.fee}% sobre a base líquida.`}>
         <dl className="grid gap-1 text-sm">
-          <Line l="Total em reservas do mês" v={closing?.totalReservations ?? 0} strong />
-          <div className="flex justify-between gap-4 py-2"><dt className="flex items-center gap-2"><CircleCheck size={16} className="text-primary shrink-0" />Já recebido pelo proprietário via Airbnb</dt><dd className="shrink-0 tabular-nums">{closing?.airbnbReceived == null ? "Não informado" : brl(closing.airbnbReceived)}</dd></div>
-          {closing?.hasOtherDirect && <div className="flex justify-between gap-4 py-2"><dt>Já recebido por outras plataformas</dt><dd className="shrink-0 tabular-nums">{closing.otherDirectReceived == null ? "Não informado" : brl(closing.otherDirectReceived)}</dd></div>}
-          <Line l="Repasses já realizados pela STAYO" v={s.transferred} />
-          <div className="flex justify-between gap-4 border-t py-2 font-semibold"><dt>Total já repassado ao proprietário</dt><dd className="shrink-0 tabular-nums">{closing?.totalReceived == null ? "Não informado" : brl(closing.totalReceived)}</dd></div>
-          <Line l="Valor total das reservas STAYO" v={s.stayoGross - s.cleaning - s.platformFees} />
-          <Line l={`(−) Administração STAYO (${data.data.fee}%)`} v={-s.adminFee} />
-          <Line l="= Parte do proprietário" v={s.ownerShare} strong />
-          <Line l="(−) Despesas do mês" v={-s.expenseTotal} />
-          <Line l="(−) Já repassado neste mês" v={-s.transferred} />
+          <Line l="Base líquida total das reservas" v={closing?.totalReservations ?? 0} strong />
+          <Line l="Base líquida recebida pela STAYO" v={s.stayoGross - s.cleaning - s.platformFees} />
+          <Line l={`(−) Administração calculada STAYO (${data.data.fee}%)`} v={-s.adminFee} />
+          <Line l="= Participação calculada do proprietário · reservas STAYO" v={s.ownerShare} strong />
+          <Line l="(−) Despesas do proprietário" v={-s.expenseTotal} />
+          <div className="flex justify-between gap-4 border-t py-2"><dt className="flex items-center gap-2"><CircleCheck size={16} className="text-primary shrink-0" />Pagamento direto confirmado · Airbnb</dt><dd className="shrink-0 tabular-nums">{closing?.airbnbReceived == null ? "Não informado" : brl(closing.airbnbReceived)}</dd></div>
+          {closing?.hasOtherDirect && <div className="flex justify-between gap-4 py-2"><dt>Pagamento direto confirmado · outras plataformas</dt><dd className="shrink-0 tabular-nums">{closing.otherDirectReceived == null ? "Não informado" : brl(closing.otherDirectReceived)}</dd></div>}
+          <Line l="Repasses STAYO já realizados" v={s.transferred} />
+          <div className="flex justify-between gap-4 border-t py-2 font-semibold"><dt>Total pago ao proprietário (confirmado)</dt><dd className="shrink-0 tabular-nums">{closing?.totalReceived == null ? "Não informado" : brl(closing.totalReceived)}</dd></div>
         </dl>
         {!s.complete && <p role="alert" className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">
-          <b>Saldo provisório:</b> {s.incompleteCount} reserva(s) recebidas pela STAYO estão sem valor no Guia STAYO. Elas não foram contadas como R$ 0,00 reais — complete os valores antes de repassar ou gerar o relatório.</p>}
-        {s.complete && !s.isFinalBalance && <p role="status" className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm"><b>Subtotal preliminar:</b> {[s.directPayoutPendingCount && `${s.directPayoutPendingCount} repasse(s) direto(s) sem comprovação (não é dívida da STAYO nem quitação)`, s.classificationCount && `${s.classificationCount} reserva(s) com valor a classificar`, s.inconsistentCount && `${s.inconsistentCount} reserva(s) com dados inconsistentes no STAYO APP`].filter(Boolean).join("; ")}. Não é fechamento definitivo.</p>}
-        {s.complete ? <div className={`mt-3 rounded-md p-4 ${s.status === "a_compensar" ? "bg-destructive/10" : "payout-balance-total"}`}>
-          <p className="text-sm">{s.status === "a_repassar" ? "Falta repassar ao proprietário (até o dia 10)" : s.status === "a_compensar" ? "Saldo a compensar pelo proprietário" : "Saldo zerado"}</p>
+          <b>Valores pendentes:</b> {s.incompleteCount + s.autoIncompleteCount} reserva(s) têm valor não informado. O último valor conhecido é preservado, mas o documento e o Pix ficam bloqueados.</p>}
+        {s.complete && !s.isFinalBalance && <p role="status" className="rounded-md border bg-muted p-3 text-sm"><b>Subtotal preliminar, não é fechamento definitivo:</b> {[s.legacyCount > 0 && `${s.legacyCount} reserva(s) da integração anterior aguardam conciliação v1.2`, s.directPayoutPendingCount > 0 && `${s.directPayoutPendingCount} pagamento(s) direto(s) sem comprovação (não é dívida da STAYO nem quitação)`, s.classificationCount > 0 && `${s.classificationCount} reserva(s) com valor a classificar`, s.inconsistentCount > 0 && `${s.inconsistentCount} reserva(s) com dados inconsistentes no STAYO APP`].filter(Boolean).join("; ")}.</p>}
+        <div className={`mt-3 rounded-md p-4 ${s.status === "a_compensar" ? "bg-destructive/10" : "payout-balance-total"}`}>
+          <p className="text-sm">{!s.isFinalBalance ? "Saldo residual preliminar" : s.status === "a_repassar" ? "Saldo residual a repassar ao proprietário (até o dia 10)" : s.status === "a_compensar" ? "Saldo residual a compensar pelo proprietário" : "Saldo residual zerado"}</p>
           <p className="text-2xl font-semibold">{brl(Math.abs(s.balance))}</p>
-        </div> : <div className="mt-3 rounded-lg bg-muted p-4">
-          <p className="text-sm">Saldo do mês</p>
-          <p className="text-2xl font-semibold">Não calculado</p>
-          <p className="text-xs text-muted-foreground">Aparece quando todas as reservas tiverem valor.</p>
-        </div>}
+          {!s.isFinalBalance && <p className="mt-1 text-xs">Obrigações das reservas recebidas pela STAYO continuam incluídas; o valor não é definitivo.</p>}
+        </div>
         {data.data.tr.length > 0 && <ul className="mt-3 divide-y text-sm">{data.data.tr.map((t) => <li key={t.id} className="flex items-center gap-3 py-2"><span className="flex-1">Repasse em {br(t.paid_on)} · {t.method.toUpperCase()}</span><b>{brl(t.amount_cents)}</b><Del onClick={() => remove("payout_transfers", t.id)} /></li>)}</ul>}
-        <PayoutPaymentPanel implementationId={impl} competence={month} balance={s.balance} complete={s.complete} onSaved={refresh} />
+        <PayoutPaymentPanel implementationId={impl} competence={month} balance={s.balance} complete={s.isFinalBalance} onSaved={refresh} />
       </Section>
     </>}
   </div>;
@@ -234,7 +236,8 @@ function ResTable({ rows, feePercent = 20, onDelete, onSaved }: { rows: Res[]; f
       const splitKey = r.missing_amounts?.find(k => ["gross", "cleaning", "platform_fee"].includes(k)) ?? "gross";
       const confirmed = !r.missing_amounts?.includes("owner_direct") && r.owner_direct_cents > 0;
       const direct = r.payout_flow === "platform_auto";
-      return <tr key={r.id}><td><span className="font-semibold">{r.reservation_code || "Sem código"}</span><span className="mt-1 block text-xs text-muted-foreground">{direct ? "Pagamento pela plataforma" : "Repasse pela STAYO"}</span></td><td><span className="font-medium">{r.guest_name}</span><span className="mt-1 block text-xs text-muted-foreground" title="CPF completo no PDF do relatório">CPF {maskCpf(r.guest_cpf)}</span></td><td className="whitespace-nowrap">{br(r.checkin_date)} – {br(r.checkout_date)}</td><td className="text-right font-semibold whitespace-nowrap"><Amount r={r} k={splitKey} v={split.base} /></td><td className="text-right whitespace-nowrap"><Amount r={r} k={splitKey} v={split.stayo} /></td><td className="text-right font-semibold whitespace-nowrap"><span className="inline-flex items-center justify-end gap-1.5"><Amount r={r} k={splitKey} v={split.owner} />{direct && <span title={confirmed ? "Pagamento direto ao proprietário confirmado" : "Recebimento direto não confirmado"}>{confirmed ? <CircleCheck size={16} className="payout-receipt-confirmed" aria-label="Pagamento direto confirmado" /> : <CircleDashed size={16} className="text-muted-foreground" aria-label="Recebimento direto não confirmado" />}</span>}</span></td><td><span className="payout-reservation-actions inline-flex">{((r.missing_amounts?.length ?? 0) > 0 || ((r as any).manual_amounts?.length ?? 0) > 0) && <PayoutAmountEditor row={r as any} onSaved={onSaved} feePercent={feePercent} />}<Del onClick={() => onDelete(r.id)} /></span></td></tr>;
+      const legacy = !!r.central_reservation_id && !hasCurrentFinanceContract(r);
+      return <tr key={r.id}><td><span className="font-semibold">{r.reservation_code || "Sem código"}</span><span className="mt-1 block text-xs text-muted-foreground">{direct ? "Pagamento pela plataforma" : "Repasse pela STAYO"}</span>{legacy && <span className="mt-1 block text-xs font-medium text-destructive">Integração anterior · conciliação pendente</span>}</td><td><span className="font-medium">{r.guest_name}</span><span className="mt-1 block text-xs text-muted-foreground" title="CPF completo no PDF do relatório">CPF {maskCpf(r.guest_cpf)}</span></td><td className="whitespace-nowrap">{br(r.checkin_date)} – {br(r.checkout_date)}</td><td className="text-right font-semibold whitespace-nowrap"><Amount r={r} k={splitKey} v={split.base} /></td><td className="text-right whitespace-nowrap"><Amount r={r} k={splitKey} v={split.stayo} /></td><td className="text-right font-semibold whitespace-nowrap"><span className="inline-flex items-center justify-end gap-1.5"><Amount r={r} k={splitKey} v={split.owner} />{direct && <span title={confirmed ? "Pagamento direto ao proprietário confirmado" : "Recebimento direto não confirmado"}>{confirmed ? <CircleCheck size={16} className="payout-receipt-confirmed" aria-label="Pagamento direto confirmado" /> : <CircleDashed size={16} className="text-muted-foreground" aria-label="Recebimento direto não confirmado" />}</span>}</span></td><td><span className="payout-reservation-actions inline-flex">{((r.missing_amounts?.length ?? 0) > 0 || ((r as any).manual_amounts?.length ?? 0) > 0) && <PayoutAmountEditor row={r as any} onSaved={onSaved} feePercent={feePercent} />}<Del onClick={() => onDelete(r.id)} /></span></td></tr>;
     })}
     <tr className="payout-group-subtotal"><th scope="row" colSpan={3}>Subtotal · {group.channel === "direta" ? "Diretas" : CHANNELS[group.channel as keyof typeof CHANNELS] ?? "Outro"}</th>{(["base", "stayo", "owner"] as const).map(key => <td key={key} className="text-right whitespace-nowrap">{group.complete ? brl(group.totals[key]) : "Não informado"}</td>)}<td /></tr>
     </tbody>)}</table></div>;

@@ -1,7 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { findReceivable, readFinanceContract } from "./finance-contract";
+import { readFinanceContract } from "./finance-contract";
+import { FINANCE_RECEIVABLE_PATH, hasCurrentFinanceContract, writeFinanceContractMarker } from "../finance-contract-version";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { isValidCpf } from "../owner-form-validation";
 
@@ -50,53 +51,73 @@ async function syncProjectMonth(context: any, http: any, proj: { id: string; cor
     const all = cache ?? await listAll(http, "reservations", { property_id: proj.core_property_id ?? "" });
     const rows = all.filter((r) => r.property_id === proj.core_property_id && !r.is_block && r.status !== "cancelled" && String(r.checkin_date).startsWith(data.month));
 
-    const { data: existing } = await context.supabase.from("payout_reservations").select("central_reservation_id,payout_flow,manual_amounts")
+    const { data: existing } = await context.supabase.from("payout_reservations").select("central_reservation_id,payout_flow,manual_amounts,notes")
       .in("central_reservation_id", rows.length ? rows.map((r) => r.id) : ["00000000-0000-0000-0000-000000000000"]);
     const known = new Set((existing ?? []).map((e: any) => e.central_reservation_id));
 
-    let imported = 0, updated = 0;
+    let imported = 0, updated = 0, legacy = 0;
     for (const r of rows) {
-      const st = await http.get(`/admin/reservations/${r.id}/statement`, loose);
+      // Campos v1.2 na raiz de data do endpoint financeiro; statement só traz titular e legado.
+      const [st, financeResult] = await Promise.all([
+        http.get(`/admin/reservations/${r.id}/statement`, loose),
+        http.get(`${FINANCE_RECEIVABLE_PATH}/${r.id}`, loose),
+      ]);
       const fin = st.ok ? st.data.data?.finance : null;
       const has = fin && fin.status !== "unavailable";
+      const existingRow = existing?.find((e: any) => e.central_reservation_id === r.id) as any;
       const base: Record<string, any> = {
         implementation_id: proj.id, central_reservation_id: r.id, channel: channelOf(r.channel),
         reservation_code: r.reservation_code ?? r.external_reservation_id ?? null,
         guest_name: (st.ok && st.data.data?.titular_guest?.name) || r.guest_name || "Hóspede",
         checkin_date: r.checkin_date, checkout_date: r.checkout_date,
       };
-      // Only the provider's resolved titular supplies the document. An omitted,
-      // restricted or invalid CPF must not erase a previously saved document.
+      // Um CPF omitido, restrito ou inválido nunca apaga o documento salvo.
       const titular = st.ok ? st.data.data?.titular_guest : null;
       if (titular?.status === "resolved" && typeof titular.cpf === "string" && isValidCpf(titular.cpf)) {
         base["guest_cpf"] = titular.cpf.replace(/\D/g, "");
       }
-      // Valor ausente no Guia nunca vira zero real: grava 0 técnico e marca em missing_amounts.
       const missing: string[] = [];
-      // Valores lançados manualmente pela equipe (com histórico na ficha) nunca são sobrescritos pela sincronização.
-      const manual: string[] = (existing?.find((e: any) => e.central_reservation_id === r.id) as any)?.manual_amounts ?? [];
-      const pick = (key: string, m: any) => { const v = has ? cents(m) : null; if (v === null) missing.push(key); return v ?? 0; };
-      const flow = existing?.find((e: any) => e.central_reservation_id === r.id)?.payout_flow ?? (auto && base["channel"] === "airbnb" ? "platform_auto" : "stayo");
-      if (flow === "platform_auto") {
-        // Only the individual recipient amount is a direct payment; aggregate net and economic share are not receipts.
-        const owner = fin?.payout?.owner_payout;
-        base["owner_direct_cents"] = pick("owner_direct", owner?.origin !== "estimated" && owner?.reliability === "confirmed" ? owner : null);
-      }
-      // Contrato finance-v1.2: quando presente, distingue desconhecido, zero confirmado, classificação pendente
-      // e repasse direto comprovado x pendente. Sem os campos novos, segue o caminho legado acima.
-      const contract = st.ok ? readFinanceContract(findReceivable(st.data.data)) : null;
+      const manual: string[] = existingRow?.manual_amounts ?? [];
+      const flow = existingRow?.payout_flow ?? (auto && base["channel"] === "airbnb" ? "platform_auto" : "stayo");
+      const receivable = financeResult.ok && financeResult.data.data?.reservation_id === r.id ? financeResult.data.data : null;
+      const contract = receivable ? readFinanceContract(receivable) : null;
+      const malformedContract = financeResult.ok && !contract;
+      const canUseLegacy = !financeResult.ok && !hasCurrentFinanceContract(existingRow);
+      const setKnown = (key: string, value: number | null) => {
+        if (value !== null) base[`${key}_cents`] = value;
+        else if (!existingRow) base[`${key}_cents`] = 0;
+        // Campo desconhecido preserva o último valor, mas o marcador mantém o saldo preliminar.
+      };
       if (contract) {
-        const v = contract.values;
-        missing.length = 0;
         missing.push(...contract.markers);
-        Object.assign(base, { gross_cents: v.gross ?? 0, cleaning_cents: v.cleaning ?? 0, platform_fee_cents: v.platform_fee ?? 0, missing_amounts: missing });
-        if (flow === "platform_auto") base["owner_direct_cents"] = contract.ownerReceivedDirect ?? 0;
-      } else Object.assign(base, {
-        gross_cents: pick("gross", fin?.gross), cleaning_cents: pick("cleaning", fin?.cleaning),
-        platform_fee_cents: pick("platform_fee", fin?.platform_fee), missing_amounts: missing,
-      });
-      // Falha de consulta nunca apaga valores já importados.
-      if (!st.ok && known.has(r.id)) { for (const k of ["gross_cents", "cleaning_cents", "platform_fee_cents", "owner_direct_cents", "missing_amounts"]) delete base[k]; }
+        for (const key of ["gross", "cleaning", "platform_fee"] as const) setKnown(key, contract.values[key] ?? null);
+        if (flow === "platform_auto") setKnown("owner_direct", contract.ownerReceivedDirect);
+        base["notes"] = writeFinanceContractMarker(existingRow?.notes, true);
+        base["missing_amounts"] = missing;
+      } else if (malformedContract) {
+        // HTTP 200 divergente é inconsistência; nunca recai no legado nem apaga valores existentes.
+        missing.push("inconsistent");
+        if (!existingRow) for (const k of ["gross", "cleaning", "platform_fee", "owner_direct"]) base[`${k}_cents`] = 0;
+        base["missing_amounts"] = missing;
+      } else if (canUseLegacy) {
+        // Compatibilidade documentada até o App publicar/liberar finance:read.
+        const pick = (key: string, m: any) => { const v = has ? cents(m) : null; if (v === null) missing.push(key); return v ?? 0; };
+        base["gross_cents"] = pick("gross", fin?.gross);
+        base["cleaning_cents"] = pick("cleaning", fin?.cleaning);
+        base["platform_fee_cents"] = pick("platform_fee", fin?.platform_fee);
+        if (flow === "platform_auto") {
+          const owner = fin?.payout?.owner_payout;
+          base["owner_direct_cents"] = pick("owner_direct", owner?.origin !== "estimated" && owner?.reliability === "confirmed" ? owner : null);
+        }
+        missing.push("legacy_unreconciled");
+        base["notes"] = writeFinanceContractMarker(existingRow?.notes, false);
+        base["missing_amounts"] = missing;
+        legacy++;
+      }
+      // Falha de consulta ou indisponibilidade após uma leitura v1.2 preserva todos os valores.
+      if ((!st.ok && existingRow && !contract) || (!contract && !malformedContract && !canUseLegacy)) {
+        for (const k of ["gross_cents", "cleaning_cents", "platform_fee_cents", "owner_direct_cents", "missing_amounts", "notes"]) delete base[k];
+      }
       for (const k of manual) { delete base[`${k}_cents`]; const i = missing.indexOf(k); if (i >= 0) missing.splice(i, 1); }
       if (known.has(r.id)) {
         const { error: e } = await context.supabase.from("payout_reservations").update(base as any).eq("central_reservation_id", r.id);
@@ -122,7 +143,7 @@ async function syncProjectMonth(context: any, http: any, proj: { id: string; cor
       const { error: e } = await context.supabase.from("payout_reservations").delete().eq("id", row.id);
       if (!e) removed++;
     }
-    return { imported, updated, found: rows.length, removed, kept };
+    return { imported, updated, found: rows.length, removed, kept, legacy };
 }
 
 export const monthsFrom = (today: string, n: number) => Array.from({ length: n }, (_, i) => {
@@ -145,13 +166,13 @@ export async function runUpcomingSync(context: { supabase: any }, http: any, tod
     const { data: projects, error } = await context.supabase.from("implementation_projects")
       .select("id, core_property_id").eq("operational_status", "operacao").not("core_property_id", "is", null);
     if (error) throw new Error("Não foi possível ler os imóveis.");
-    const total = { properties: 0, imported: 0, updated: 0, removed: 0, kept: 0, failed: 0 };
+    const total = { properties: 0, imported: 0, updated: 0, removed: 0, kept: 0, failed: 0, legacy: 0 };
     for (const proj of projects ?? []) {
       try {
         const all = await listAll(http, "reservations", { property_id: proj.core_property_id });
         for (const month of monthsFrom(today, months)) {
           const r = await syncProjectMonth(context, http, proj, month, all);
-          total.imported += r.imported; total.updated += r.updated; total.removed += r.removed; total.kept += r.kept;
+          total.imported += r.imported; total.updated += r.updated; total.removed += r.removed; total.kept += r.kept; total.legacy += r.legacy;
         }
         total.properties++;
       } catch { total.failed++; }
@@ -180,7 +201,7 @@ export const syncCentralReservationsYear = createServerFn({ method: "POST" }).mi
     const { data: proj, error } = await context.supabase.from("implementation_projects")
       .select("id, core_property_id").eq("id", data.implementationId).maybeSingle();
     if (error || !proj) throw new Error("Ficha não encontrada.");
-    const total = { imported: 0, updated: 0, found: 0, removed: 0, kept: 0 };
+    const total = { imported: 0, updated: 0, found: 0, removed: 0, kept: 0, legacy: 0 };
     if (!proj.core_property_id) return { ok: false as const, ...total };
     const cache = await listAll(http, "reservations", { property_id: proj.core_property_id });
     for (let m = 1; m <= 12; m++) {

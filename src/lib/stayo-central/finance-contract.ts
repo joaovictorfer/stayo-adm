@@ -1,14 +1,16 @@
+import { FINANCE_CONTRACT_VERSION } from "../finance-contract-version";
+
 /**
- * Adaptador do contrato financeiro STAYO App → ADM `finance-v1.2.0-2026-12-08` (prévia, ainda não publicado no App).
- * Puro e tolerante: sem os campos novos devolve null e a sincronização segue o caminho legado,
- * então versão antiga, campo ausente ou falha nunca apagam valores anteriores.
+ * Adaptador do contrato financeiro STAYO App → ADM, confirmado no código do App.
+ * Entrada: `response.data` de GET /api/v1/finance/receivables/:reservation_id.
+ * O demonstrativo legado não contém estes campos; sua ausência nunca confirma conciliação.
  * Marcadores gravados em missing_amounts:
  *  - "gross" | "cleaning" | "platform_fee" | "owner_direct": valor desconhecido ("Não informado").
  *  - "classify:<campo>": valor conhecido, mas precisa de classificação (ex.: zero sem confirmação).
  *  - "payout_pending": repasse direto configurado e ainda não comprovado (não é dívida da STAYO nem quitação).
  *  - "inconsistent": os campos do contrato se contradizem.
  */
-export const FINANCE_CONTRACT_VERSION = "finance-v1.2.0-2026-12-08";
+export { FINANCE_CONTRACT_VERSION };
 type FieldStatus = "known" | "unknown" | "confirmed_zero" | "needs_classification";
 const FIELD_MAP = { gross: "gross", cleaning: "cleaning", channel_commission: "platform_fee" } as const;
 export type AdmField = (typeof FIELD_MAP)[keyof typeof FIELD_MAP];
@@ -23,14 +25,6 @@ export interface ContractReading {
 }
 
 const c = (m: any): number | null => (typeof m?.cents === "number" && Number.isFinite(m.cents) && m.cents >= 0 ? Math.round(m.cents) : null);
-
-/** Localiza o recebível v1.2 dentro do demonstrativo (sem presumir o caminho final em produção). */
-export function findReceivable(statementData: any): any | null {
-  for (const cand of [statementData?.receivable, statementData?.finance?.receivable, statementData?.finance, statementData]) {
-    if (cand && typeof cand === "object" && (cand.field_status || cand.financial_completeness)) return cand;
-  }
-  return null;
-}
 
 export function readFinanceContract(rec: any): ContractReading | null {
   if (!rec || typeof rec !== "object" || !rec.field_status || !rec.financial_completeness) return null;
