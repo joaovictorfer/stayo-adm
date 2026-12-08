@@ -42,8 +42,15 @@ export function computeStatement(
   /** Reservas STAYO com valor ausente no Guia: o saldo é provisório, não definitivo. */
   const incompleteCount = stayo.filter((r) => (r.missing_amounts?.length ?? 0) > 0).length;
   const autoIncompleteCount = auto.filter((r) => r.missing_amounts?.includes("gross")).length;
+  /** Repasse direto sem comprovação: nem dívida da STAYO nem quitação; mantém o subtotal preliminar. */
+  const directPayoutPendingCount = auto.filter((r) => r.missing_amounts?.includes("owner_direct")).length;
+  const classificationCount = inMonth.filter((r) => r.missing_amounts?.some((m) => m.startsWith("classify:"))).length;
+  const inconsistentCount = inMonth.filter((r) => r.missing_amounts?.includes("inconsistent")).length;
+  const isFinalBalance = incompleteCount === 0 && autoIncompleteCount === 0 && directPayoutPendingCount === 0 && classificationCount === 0 && inconsistentCount === 0;
   return {
     incompleteCount, autoIncompleteCount, complete: incompleteCount === 0,
+    directPayoutPendingCount, classificationCount, inconsistentCount, isFinalBalance,
+    subtotalKind: (isFinalBalance ? "final" : "preliminary") as "final" | "preliminary",
     autoCount: auto.length, autoGross, autoOwnerDirect,
     stayoCount: stayo.length, stayoGross, platformFees, cleaning, adminFee, ownerShare,
     expenseTotal, transferred, balance,
@@ -83,5 +90,7 @@ export function computeAnnualStatement(
     },
     hasForecast: months.some(m => m.forecast),
     incompleteMonths: months.filter(m => !m.statement.complete || m.statement.autoIncompleteCount > 0).map(m => m.competence),
+    preliminaryMonths: months.filter(m => !m.statement.isFinalBalance).map(m => m.competence),
+    isFinalBalance: months.every(m => m.statement.isFinalBalance) && !months.some(m => m.forecast),
   };
 }

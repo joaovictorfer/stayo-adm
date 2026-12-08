@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
+import { findReceivable, readFinanceContract } from "./finance-contract";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { isValidCpf } from "../owner-form-validation";
 
@@ -81,10 +82,21 @@ async function syncProjectMonth(context: any, http: any, proj: { id: string; cor
         const owner = fin?.payout?.owner_payout;
         base["owner_direct_cents"] = pick("owner_direct", owner?.origin !== "estimated" && owner?.reliability === "confirmed" ? owner : null);
       }
-      Object.assign(base, {
+      // Contrato finance-v1.2: quando presente, distingue desconhecido, zero confirmado, classificação pendente
+      // e repasse direto comprovado x pendente. Sem os campos novos, segue o caminho legado acima.
+      const contract = st.ok ? readFinanceContract(findReceivable(st.data.data)) : null;
+      if (contract) {
+        const v = contract.values;
+        missing.length = 0;
+        missing.push(...contract.markers);
+        Object.assign(base, { gross_cents: v.gross ?? 0, cleaning_cents: v.cleaning ?? 0, platform_fee_cents: v.platform_fee ?? 0, missing_amounts: missing });
+        if (flow === "platform_auto") base["owner_direct_cents"] = contract.ownerReceivedDirect ?? 0;
+      } else Object.assign(base, {
         gross_cents: pick("gross", fin?.gross), cleaning_cents: pick("cleaning", fin?.cleaning),
         platform_fee_cents: pick("platform_fee", fin?.platform_fee), missing_amounts: missing,
       });
+      // Falha de consulta nunca apaga valores já importados.
+      if (!st.ok && known.has(r.id)) { for (const k of ["gross_cents", "cleaning_cents", "platform_fee_cents", "owner_direct_cents", "missing_amounts"]) delete base[k]; }
       for (const k of manual) { delete base[`${k}_cents`]; const i = missing.indexOf(k); if (i >= 0) missing.splice(i, 1); }
       if (known.has(r.id)) {
         const { error: e } = await context.supabase.from("payout_reservations").update(base as any).eq("central_reservation_id", r.id);

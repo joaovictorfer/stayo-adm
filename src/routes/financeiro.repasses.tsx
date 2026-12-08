@@ -192,6 +192,7 @@ function Page() {
         </dl>
         {!s.complete && <p role="alert" className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">
           <b>Saldo provisório:</b> {s.incompleteCount} reserva(s) recebidas pela STAYO estão sem valor no Guia STAYO. Elas não foram contadas como R$ 0,00 reais — complete os valores antes de repassar ou gerar o relatório.</p>}
+        {s.complete && !s.isFinalBalance && <p role="status" className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm"><b>Subtotal preliminar:</b> {[s.directPayoutPendingCount && `${s.directPayoutPendingCount} repasse(s) direto(s) sem comprovação (não é dívida da STAYO nem quitação)`, s.classificationCount && `${s.classificationCount} reserva(s) com valor a classificar`, s.inconsistentCount && `${s.inconsistentCount} reserva(s) com dados inconsistentes no STAYO APP`].filter(Boolean).join("; ")}. Não é fechamento definitivo.</p>}
         {s.complete ? <div className={`mt-3 rounded-md p-4 ${s.status === "a_compensar" ? "bg-destructive/10" : "payout-balance-total"}`}>
           <p className="text-sm">{s.status === "a_repassar" ? "Falta repassar ao proprietário (até o dia 10)" : s.status === "a_compensar" ? "Saldo a compensar pelo proprietário" : "Saldo zerado"}</p>
           <p className="text-2xl font-semibold">{brl(Math.abs(s.balance))}</p>

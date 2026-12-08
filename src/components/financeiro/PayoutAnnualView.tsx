@@ -52,9 +52,10 @@ export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId }
       <label className="flex items-center gap-3 text-sm"><Switch checked={includeFuture} onCheckedChange={setIncludeFuture} aria-label="Incluir meses futuros" />Incluir meses futuros (previstos)</label>
       <Button className="payout-primary h-11" disabled={generating || data.isFetching} onClick={runPdf}><FileDown />{generating ? "Gerando PDF…" : `Gerar informe anual ${year}`}</Button>
     </div>
-    {(a.hasForecast || a.incompleteMonths.length > 0) && <p role="status" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">
+    {(a.hasForecast || a.incompleteMonths.length > 0 || a.preliminaryMonths.length > 0) && <p role="status" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">
       {a.hasForecast && "Inclui meses previstos, com valores sujeitos a alteração. "}
-      {a.incompleteMonths.length > 0 && `Meses com valores ainda não informados: ${a.incompleteMonths.map(monthName).join(", ")}.`}</p>}
+      {a.incompleteMonths.length > 0 && `Meses com valores ainda não informados: ${a.incompleteMonths.map(monthName).join(", ")}. `}
+      {a.preliminaryMonths.length > 0 && `Subtotal preliminar, não é fechamento definitivo: ${a.preliminaryMonths.map(monthName).join(", ")} têm repasse direto sem comprovação, valor a classificar ou dado inconsistente.`}</p>}
     <div className="payout-metrics grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <M tone="navy" icon={<CalendarDays />} label={`Reservas em ${year}`} value={String(T.reservationCount)} />
       <M tone="received" icon={<CreditCard />} label="Recebido pela STAYO" value={brl(T.stayoGross)} />
@@ -64,7 +65,7 @@ export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId }
     <section className="rounded-md border bg-card p-4">
       <h3 className="mb-3 font-semibold">Resumo do ano</h3>
       <dl className="grid gap-1 text-sm">
-        {([["Valor bruto das reservas STAYO", T.stayoGross], ["(−) Taxas das plataformas", -T.platformFees], ["(−) Limpeza", -T.cleaning], [`(−) Administração STAYO (${data.data?.fee}%)`, -T.adminFee], ["= Parte do proprietário", T.ownerShare], ["Recebido direto via plataforma", T.autoOwnerDirect], ["(−) Despesas do proprietário", -T.expenseTotal], ["Repasses realizados pela STAYO", T.transferred], [T.balance < 0 ? "Saldo a compensar" : "Saldo a repassar", Math.abs(T.balance)]] as const).map(([l, v]) =>
+        {([["Valor bruto das reservas STAYO", T.stayoGross], ["(−) Taxas das plataformas", -T.platformFees], ["(−) Limpeza", -T.cleaning], [`(−) Administração STAYO (${data.data?.fee}%)`, -T.adminFee], ["= Parte do proprietário", T.ownerShare], ["Recebido direto via plataforma", T.autoOwnerDirect], ["(−) Despesas do proprietário", -T.expenseTotal], ["Repasses realizados pela STAYO", T.transferred], [`${a.isFinalBalance ? "" : "Subtotal preliminar · "}${T.balance < 0 ? "Saldo a compensar" : "Saldo a repassar"}`, Math.abs(T.balance)]] as const).map(([l, v]) =>
           <div key={l} className="flex justify-between gap-4 border-b py-2 last:border-0"><dt>{l}</dt><dd className="tabular-nums">{brl(v)}</dd></div>)}
       </dl>
     </section>
@@ -81,7 +82,7 @@ export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId }
         <ul className="divide-y text-sm">{shown.map(r => <li key={r.reservation_code ?? `${r.checkin_date}${r.guest_name}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
           <span className="w-24 capitalize text-muted-foreground">{monthName(competenceOf(r.checkin_date))}</span>
           <span className="min-w-0 flex-1"><b>{r.guest_name}</b> · {CHANNELS[r.channel] ?? "Outro"} · {br(r.checkin_date)}–{br(r.checkout_date)}</span>
-          <b className="tabular-nums">{(r.missing_amounts?.length ?? 0) > 0 ? "Não informado" : brl(r.gross_cents)}</b></li>)}</ul>}
+          <b className="tabular-nums">{r.missing_amounts?.includes("gross") ? "Não informado" : `${brl(r.gross_cents)}${r.missing_amounts?.some(m => m.startsWith("classify:")) ? " · a classificar" : ""}`}</b></li>)}</ul>}
     </section>
   </div>;
 }
