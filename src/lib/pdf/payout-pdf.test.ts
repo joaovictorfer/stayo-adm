@@ -57,6 +57,13 @@ describe("PDF mensal de repasse", () => {
     expect(result.airbnbReceived).toBe(0);
     expect(result.statement.balance).toBe(176000);
   });
+  it("modalidade pendente não confirma zero no PDF nem altera obrigação operacional", () => {
+    const result = payoutPdfBalance({ ...input, reservations: [{ ...reservation, channel: "airbnb", missing_amounts: ["payout_flow_pending"] }] });
+    expect(result.airbnbReceived).toBeNull();
+    expect(result.totalReceived).toBeNull();
+    expect(result.statement.balance).toBe(176000);
+    expect(result.statement.isFinalBalance).toBe(false);
+  });
   it("Airbnb usa a mesma divisão 20/80 e mantém o recebimento comprovado separado", () => {
     const auto: PayoutPdfReservation = { ...reservation, payout_flow: "platform_auto", channel: "airbnb", gross_cents: 461526, cleaning_cents: 30000, platform_fee_cents: 54000, owner_direct_cents: 281976 };
     expect(payoutPdfSplit(auto, 20)).toMatchObject({ base: 377526, stayo: 75505, owner: 302021 });

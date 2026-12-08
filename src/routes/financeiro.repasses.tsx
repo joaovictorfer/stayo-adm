@@ -25,7 +25,7 @@ import { listPayoutReceipts } from "@/lib/api/core-client";
 
 import { PayoutAnnualView } from "@/components/financeiro/PayoutAnnualView";
 import { PayoutClosingReminder } from "@/components/financeiro/PayoutClosingReminder";
-import { payoutPresentation } from "@/lib/payout-presentation";
+import { payoutPresentation, payoutHasUnresolvedFlow } from "@/lib/payout-presentation";
 import { runSyncPeriods, type PeriodResult } from "@/lib/stayo-central/sync-periods";
 import { hasCurrentFinanceContract } from "@/lib/finance-contract-version";
 
@@ -123,6 +123,7 @@ function Page() {
   const closing = data.data ? payoutPdfBalance({ competence: month, adminFeePercent: data.data.fee, reservations: data.data.res as PayoutPdfReservation[], expenses: data.data.exp, transfers: data.data.tr }) : null;
 
   const amounts = payoutPresentation((data.data?.res ?? []) as PayoutPdfReservation[], data.data?.fee ?? 20);
+  const flowPending = payoutHasUnresolvedFlow((data.data?.res ?? []) as PayoutPdfReservation[]);
   const displayAmount = (value: number | null) => value === null ? "Não informado" : brl(value);
 
   const selectedProperty = props.data?.find((p) => p.id === impl);
@@ -193,7 +194,7 @@ function Page() {
         <Metric tone="navy" icon={<CalendarDays />} label="Reservas do mês" value={String(data.data.res.filter(r => !isStatementExcluded(r as never)).length)} />
         <Metric tone="received" icon={<CreditCard />} label="Parte STAYO · calculada" value={displayAmount(amounts.stayo)} />
         <Metric tone="neutral" icon={<Coins />} label="Proprietário · pagamento direto confirmado" value={displayAmount(amounts.ownerDirectConfirmed)} />
-        <Metric tone={s.status === "a_compensar" ? "danger" : "balance"} icon={<Wallet />} label={`${s.isFinalBalance ? "" : "Preliminar · "}${s.status === "a_compensar" ? "Saldo residual a compensar" : s.status === "zerado" ? "Saldo residual zerado" : "Saldo residual a repassar"}`} value={brl(Math.abs(s.balance))} />
+        <Metric tone={s.status === "a_compensar" ? "danger" : "balance"} icon={<Wallet />} label={`${s.isFinalBalance ? "" : "Preliminar · "}${s.status === "a_compensar" ? "Saldo residual a compensar" : s.status === "zerado" ? "Saldo residual zerado" : "Saldo residual a repassar"}`} value={displayAmount(flowPending ? null : Math.abs(s.balance))} />
       </div>
       <Section title="Reservas do mês" count={data.data.res.length}>
         <ResTable rows={(data.data.res as Res[]).filter(r => !isStatementExcluded(r))} feePercent={data.data.fee} onDelete={(id) => remove("payout_reservations", id)} onSaved={() => { refresh(); qc.invalidateQueries({ queryKey: ["payout-adjustments", impl] }); }} />
@@ -216,11 +217,11 @@ function Page() {
         {!s.complete && <p role="alert" className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">
           <b>Valores pendentes:</b> {s.incompleteCount + s.autoIncompleteCount} reserva(s) têm valor não informado. O último valor conhecido é preservado; o PDF sai parcial e o Pix fica bloqueado.</p>}
         {s.pendingRecords.length > 0 && <div role="status" className="mt-3 rounded-md border p-3 text-sm"><b>Registros que impedem o fechamento ({s.pendingRecords.length}):</b><ul className="mt-2 list-disc pl-5">{s.pendingRecords.map(p => <li key={p.code + p.guest}>{p.code} · {p.guest || "Sem nome"} — {p.reasons.join("; ")}</li>)}</ul></div>}
-        {s.autoCount > 0 && <dl className="mt-3 grid gap-1 rounded-md border p-3 text-sm"><Line l="Recebido direto pela plataforma · valor calculado" v={s.autoOwnerCalculated} /><Line l="Pagamento confirmado" v={closing?.autoConfirmed ?? 0} /><Line l="Pendente de comprovação (não é dívida da STAYO)" v={s.autoOwnerUnproven} strong /></dl>}
+        {s.autoCount > 0 && <dl className="mt-3 grid gap-1 rounded-md border p-3 text-sm"><Line l="Recebido direto pela plataforma · valor calculado" v={s.autoOwnerCalculated} /><div className="flex justify-between gap-4 py-2"><dt>Pagamento confirmado</dt><dd>{displayAmount(closing?.autoConfirmed ?? null)}</dd></div><Line l="Pendente de comprovação (não é dívida da STAYO)" v={s.autoOwnerUnproven} strong /></dl>}
         {s.complete && !s.isFinalBalance && <p role="status" className="rounded-md border bg-muted p-3 text-sm"><b>Subtotal preliminar, não é fechamento definitivo:</b> {[s.legacyCount > 0 && `${s.legacyCount} reserva(s) da integração anterior aguardam conciliação v1.2`, s.directPayoutPendingCount > 0 && `${s.directPayoutPendingCount} pagamento(s) direto(s) sem comprovação (não é dívida da STAYO nem quitação)`, s.classificationCount > 0 && `${s.classificationCount} reserva(s) com valor a classificar`, s.inconsistentCount > 0 && `${s.inconsistentCount} reserva(s) com dados inconsistentes no STAYO APP`].filter(Boolean).join("; ")}.</p>}
         <div className={`mt-3 rounded-md p-4 ${s.status === "a_compensar" ? "bg-destructive/10" : "payout-balance-total"}`}>
           <p className="text-sm">{!s.isFinalBalance ? "Saldo residual preliminar" : s.status === "a_repassar" ? "Saldo residual a repassar ao proprietário (até o dia 10)" : s.status === "a_compensar" ? "Saldo residual a compensar pelo proprietário" : "Saldo residual zerado"}</p>
-          <p className="text-2xl font-semibold">{brl(Math.abs(s.balance))}</p>
+          <p className="text-2xl font-semibold">{displayAmount(flowPending ? null : Math.abs(s.balance))}</p>
           {!s.isFinalBalance && <p className="mt-1 text-xs">Obrigações das reservas recebidas pela STAYO continuam incluídas; o valor não é definitivo.</p>}
         </div>
         {data.data.tr.length > 0 && <ul className="mt-3 divide-y text-sm">{data.data.tr.map((t) => <li key={t.id} className="flex items-center gap-3 py-2"><span className="flex-1">Repasse em {br(t.paid_on)} · {t.method.toUpperCase()}</span><b>{brl(t.amount_cents)}</b><Del onClick={() => remove("payout_transfers", t.id)} /></li>)}</ul>}

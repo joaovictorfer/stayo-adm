@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { payoutPresentation } from "./payout-presentation";
+import { payoutPresentation, payoutHasUnresolvedFlow } from "./payout-presentation";
 import { computeStatement, type StatementReservation } from "./payout-statement";
 
 const row: StatementReservation = { payout_flow: "platform_auto", checkin_date: "2026-07-01", gross_cents: 100000, cleaning_cents: 25000, platform_fee_cents: 15000, owner_direct_cents: 48000 };
@@ -17,5 +17,16 @@ describe("líquido das reservas e parcelas dos recebedores", () => {
   });
   it("não substitui valores desconhecidos por zero", () => {
     expect(payoutPresentation([{ ...row, missing_amounts: ["gross"] }], 20)).toMatchObject({ net: null, stayo: null, owner: null });
+  });
+  it("modalidade pendente não apresenta zero como recebimento confirmado", () => {
+    const pending = { ...row, payout_flow: "stayo" as const, missing_amounts: ["payout_flow_pending"] };
+    expect(payoutPresentation([pending], 20).ownerDirectConfirmed).toBeNull();
+    expect(payoutHasUnresolvedFlow([pending])).toBe(true);
+    expect(payoutPresentation([pending], 20).owner).toBe(48000);
+  });
+  it("reserva excluída não torna recebimentos válidos desconhecidos", () => {
+    const excluded = { ...row, notes: "[statement-excluded]", missing_amounts: ["payout_flow_pending"] };
+    expect(payoutHasUnresolvedFlow([row, excluded])).toBe(false);
+    expect(payoutPresentation([row, excluded], 20).ownerDirectConfirmed).toBe(48000);
   });
 });

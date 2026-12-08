@@ -2,7 +2,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 import fontkit from "@pdf-lib/fontkit";
 import { computeAnnualStatement, competenceOf, compactCompetences } from "../payout-statement";
 import { payoutDeclarations, payoutPdfCpf, payoutPdfSplit, type PayoutPdfReservation, type PayoutPdfExpense, type PayoutPdfTransfer, type PayoutPdfPalette } from "./payout-pdf";
-import { payoutPresentation } from "../payout-presentation";
+import { payoutPresentation, payoutHasUnresolvedFlow } from "../payout-presentation";
 import type { PayoutSignature } from "./payout-signature";
 
 export interface AnnualPdfInput {
@@ -100,7 +100,7 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
     ["Recebido pelo proprietário diretamente na plataforma · confirmado", amounts.ownerDirectConfirmed, true],
     ["(−) Despesas cobradas do proprietário", -T.expenseTotal],
     ["(−) Repasses realizados pela STAYO", -T.transferred],
-    [`${annual.isFinalBalance ? "" : "Preliminar · "}${T.balance < 0 ? "Saldo residual a compensar" : "Saldo residual a repassar"}`, Math.abs(T.balance), true],
+    [`${annual.isFinalBalance ? "" : "Preliminar · "}${T.balance < 0 ? "Saldo residual a compensar" : "Saldo residual a repassar"}`, payoutHasUnresolvedFlow(included) ? null : Math.abs(T.balance), true],
   ];
   for (const [l, v, strong] of rows) {
     space(26);
@@ -165,6 +165,16 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
     y += h;
   });
   y += 14;
+  const pending = annual.months.flatMap(m => m.statement.pendingRecords.map(p => ({ competence: m.competence, record: p })));
+  if (pending.length) {
+    section("Registros pendentes · documento parcial");
+    for (const { competence, record } of pending) {
+      const label = `${monthName(competence)} · ${record.code} · ${record.guest || "Sem nome"} — ${record.reasons.join("; ")}`;
+      space(wrap(label, 9, body, CW).length * 13 + 6);
+      y += text(label, M, y, 9, body, C.ink, CW) + 6;
+    }
+    y += 8;
+  }
   const decl = payoutDeclarations({ hasAirbnbDirect: inYear.some(r => r.payout_flow === "platform_auto" && r.channel === "airbnb"), partial: !annual.isFinalBalance });
   space(decl.reduce((a, d) => a + wrap(d, 9, body, CW).length * 13 + 6, 50));
   section("Declarações");

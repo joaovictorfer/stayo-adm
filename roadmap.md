@@ -174,3 +174,8 @@
 - [x] Anual soma apenas meses incluídos, futuros filtrados/marcados e pendências herdadas; mensal mantém bloqueio, anual pendente é preliminar.
 - [x] Prévias mensal/anual refinadas e inspecionadas em todas as páginas, sem cortes; upload local PNG/JPG, prévia e encerramento com João Victor. Sem imagem real, documento declara não assinado. Tela B103 conferida em 390/1280 sem sincronizar/pagar.
 - [x] Prévias salvas em Files e dependências objetivas documentadas em `docs/FINANCE-V1.2-ADAPTATION.md`; nenhuma publicação, pagamento, sincronização produtiva ou alteração histórica. Integração real aguarda publicação/escopo no App e imagem real da assinatura.
+
+## Falhas do relatório (08/12, 21h06)
+- [x] Reproduzir B103 anual na conta real e consultar somente presença de documentos: 32 statements HTTP 200, 19 com CPF e 13 sem CPF; dados locais ainda com fluxo antigo.
+- [x] Corrigir mensal/anual/PDF: modalidade pendente não confirma zero nem dívida STAYO; anual enumera registros pendentes. 63 testes passaram; downloads reais mensal/anual B103 (3/5 páginas), telas 780/390 sem transbordamento/erros. Sem importar, pagar ou publicar.
+- [ ] Conciliação histórica B103 e atualização dos documentos: exige revisão autorizada por registro, sem sobrescrever história nesta análise; 13 documentos ausentes dependem do STAYO APP/cadastro válido.

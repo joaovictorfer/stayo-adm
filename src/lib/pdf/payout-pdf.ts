@@ -2,7 +2,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 import fontkit from "@pdf-lib/fontkit";
 import { computeStatement, competenceOf, isStatementExcluded, reservationSplit, type StatementReservation, type StatementExpense, type StatementTransfer } from "../payout-statement";
 import { hasCurrentFinanceContract } from "../finance-contract-version";
-import { payoutPresentation } from "../payout-presentation";
+import { payoutPresentation, payoutHasUnresolvedFlow } from "../payout-presentation";
 import type { PayoutSignature } from "./payout-signature";
 
 export interface PayoutPdfReservation extends StatementReservation {
@@ -56,7 +56,7 @@ export function payoutPdfBalance(input: Pick<PayoutPdfInput, "competence" | "adm
   const rows = input.reservations.filter(r => competenceOf(r.checkin_date) === input.competence && !isStatementExcluded(r));
   const statement = computeStatement(input.competence, input.adminFeePercent, rows, input.expenses, input.transfers);
   const direct = rows.filter(r => r.payout_flow === "platform_auto");
-  const received = (reservations: PayoutPdfReservation[]) => reservations.some(r => r.missing_amounts?.includes("owner_direct") || r.missing_amounts?.includes("payout_pending"))
+  const received = (reservations: PayoutPdfReservation[]) => payoutHasUnresolvedFlow(rows) || reservations.some(r => r.missing_amounts?.includes("owner_direct") || r.missing_amounts?.includes("payout_pending"))
     ? null : reservations.reduce((sum, r) => sum + r.owner_direct_cents, 0);
   const directReceived = received(direct);
   return {
@@ -95,6 +95,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   const balance = payoutPdfBalance(input);
   const s = balance.statement;
   const amounts = payoutPresentation(rows, input.adminFeePercent);
+  const flowPending = payoutHasUnresolvedFlow(rows);
   const W = 595.28, H = 841.89, M = 27, CW = W - M * 2;
   let page: PDFPage = doc.addPage([W, H]);
   let y = 0;
@@ -281,7 +282,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   text("Airbnb · pagamento direto confirmado", M + 34, y + 12, 9, body, colors.muted, summaryWidth - 46);
   text(balance.airbnbReceived === null ? "Não informado" : money(balance.airbnbReceived), M + 12, y + 34, 18, heading, colors.navy, summaryWidth - 24);
   text(partial ? "Saldo residual preliminar · a conciliar" : s.balance < 0 ? "Saldo residual a compensar" : "Saldo residual a repassar", saldoX + 12, y + 12, 9, heading, colors.onSolid, summaryWidth - 24);
-  text(money(Math.abs(s.balance)), saldoX + 12, y + 34, 18, heading, colors.onSolid, summaryWidth - 24);
+  text(flowPending ? "Não informado" : money(Math.abs(s.balance)), saldoX + 12, y + 34, 18, heading, colors.onSolid, summaryWidth - 24);
   y += 87;
 
   text("COMPOSIÇÃO DO REPASSE", M, y, 9, heading, colors.navy);
@@ -293,10 +294,10 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   rounded(M + 3, y + 10, CW - 6, 54, colors.cobalt, 6, true);
   text(balance.closingAmount < 0 ? "= VALOR A COMPENSAR ANTES DOS PAGAMENTOS" : "= VALOR APURADO ANTES DOS REPASSES STAYO", M + 15, y + 21, 10, heading, colors.onSolid, CW - 190);
   text("Participação do proprietário menos despesas", M + 15, y + 39, 8, body, colors.onSolid, CW - 190);
-  rightAt(money(Math.abs(balance.closingAmount)), W - M - 15, y + 24, 20, heading, colors.onSolid);
+  rightAt(flowPending ? "Não informado" : money(Math.abs(balance.closingAmount)), W - M - 15, y + 24, 20, heading, colors.onSolid);
   y += 72;
   if (s.transferred > 0) line("(−) Repasses STAYO já realizados", money(s.transferred));
-  line(partial ? "= Saldo residual preliminar · a conciliar" : s.balance < 0 ? "= Saldo residual a compensar" : "= Saldo residual a repassar", money(Math.abs(s.balance)), true);
+  line(partial ? "= Saldo residual preliminar · a conciliar" : s.balance < 0 ? "= Saldo residual a compensar" : "= Saldo residual a repassar", flowPending ? "Não informado" : money(Math.abs(s.balance)), true);
 
   const decl = payoutDeclarations({ hasAirbnbDirect: rows.some(r => r.payout_flow === "platform_auto" && r.channel === "airbnb"), partial });
   space(decl.reduce((a, d) => a + wrap(d, 9, body, CW).length * 13 + 6, 190));
