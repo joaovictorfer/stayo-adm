@@ -1,7 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import { computeAnnualStatement, competenceOf, compactCompetences } from "../payout-statement";
-import { payoutPdfCpf, payoutPdfSplit, type PayoutPdfReservation, type PayoutPdfExpense, type PayoutPdfTransfer, type PayoutPdfPalette } from "./payout-pdf";
+import { payoutDeclarations, payoutPdfCpf, payoutPdfSplit, type PayoutPdfReservation, type PayoutPdfExpense, type PayoutPdfTransfer, type PayoutPdfPalette } from "./payout-pdf";
 import type { PayoutSignature } from "./payout-signature";
 
 export interface AnnualPdfInput {
@@ -56,7 +56,7 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
   const header = () => {
     rect(0, 0, W, 58, C.navy);
     if (logo) { const d = logo.scaleToFit(52, 38); page.drawImage(logo, { x: M, y: H - 29 - d.height / 2, width: d.width, height: d.height }); }
-    text("INFORME ANUAL DE REPASSES", M + 88, 17, 15, heading, C.onSolid, CW - 100);
+    text(annual.isFinalBalance ? "INFORME ANUAL DE REPASSES" : "INFORME ANUAL DE REPASSES · PARCIAL", M + 88, 17, 15, heading, C.onSolid, CW - 100);
     rect(M + 88, 38, 44, 2, C.gold);
     y = 72;
   };
@@ -126,37 +126,46 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
     const s = m.statement;
     const label = `${monthName(m.competence)}${m.forecast ? " · previsto" : ""}${!s.complete ? " · incompleto" : !s.isFinalBalance ? " · preliminar" : ""}`;
     text(label, M + 6, y + 5, 8.5, body, m.forecast ? C.muted : C.ink, 150);
-    const vals = [String(m.reservationCount), money(s.autoGross + s.stayoGross), money(s.autoOwnerDirect), money(s.ownerShare), money(s.transferred)];
+    const vals = [String(m.reservationCount), money(s.autoGross + s.stayoGross), money(s.autoOwnerDirect), money(s.ownerShare + s.autoOwnerCalculated), money(s.transferred)];
     vals.forEach((v, i) => rightAt(v, cols[i + 1]!.e!, y + 5, 8.5, body, m.forecast ? C.muted : C.ink));
     page.drawLine({ start: { x: M, y: H - y - 20 }, end: { x: W - M, y: H - y - 20 }, thickness: 0.4, color: C.border });
     y += 20;
   }
   y += 14;
-  // Reservas
-  section("Reservas do ano");
+  // Reservas: mesma tabela do mensal; % só no cabeçalho, salvo exceção da reserva.
+  section("Informe por hóspede");
+  const pct = input.adminFeePercent;
   const inYear = input.reservations.filter(r => annual.months.some(m => m.competence === competenceOf(r.checkin_date))).sort((a, b) => a.checkin_date.localeCompare(b.checkin_date));
   if (!inYear.length) y += text("Nenhuma reserva no período.", M, y, 10, body, C.muted);
+  const rc = [
+    { l: "Hóspede", x: M + 6, w: 118 }, { l: "CPF", x: M + 128, w: 70 }, { l: "Entrada e saída", x: M + 200, w: 62 },
+    { l: "Plataforma", x: M + 264, w: 50 }, { l: "Bruto para divisão", x: M + 316, w: 72, r: true },
+    { l: `STAYO (${pct}%)`, x: M + 392, w: 70, r: true }, { l: `Proprietário (${100 - pct}%)`, x: M + 466, w: CW - 472, r: true },
+  ];
+  const cell = (v: string, c: (typeof rc)[number], top: number, size: number, font: PDFFont, color: ReturnType<typeof rgb>) => {
+    const lines = wrap(v, size, font, c.w);
+    lines.forEach((l, i) => page.drawText(l, { x: c.r ? c.x + c.w - font.widthOfTextAtSize(l, size) : c.x, y: H - top - size - i * (size + 3), size, font, color }));
+  };
+  const head = () => { rect(M, y, CW, 24, C.navy); rc.forEach(c => cell(c.l, c, y + 8, 7, heading, C.onSolid)); y += 26; };
   let current = "";
-  for (const r of inYear) {
+  inYear.forEach((r, i) => {
     const comp = competenceOf(r.checkin_date);
-    const newMonth = comp !== current;
-    const split = payoutPdfSplit(r, input.adminFeePercent);
-    const direct = r.payout_flow === "platform_auto";
-    const grossMissing = r.missing_amounts?.includes("gross") === true;
-    const ownerMissing = r.missing_amounts?.includes("owner_direct") === true;
-    const left = `${r.guest_name} · CPF ${payoutPdfCpf(r.guest_cpf)}`;
-    const sub = `${r.reservation_code || "Sem código"} · ${channels[r.channel] || "Outro"} · ${date(r.checkin_date)}–${date(r.checkout_date)} · ${direct ? "pagamento pela plataforma" : "recebida pela STAYO"}`;
-    const h = (wrap(left, 9, heading, CW - 180).length + wrap(sub, 8, body, CW - 180).length) * 12 + (direct ? 38 : 26);
-    if (newMonth) { current = comp; space(32 + h); y += 6; y += text(monthName(comp).toUpperCase(), M, y, 9, heading, C.cobalt) + 2; }
-    space(h);
-    text(left, M + 6, y + 5, 9, heading, C.navy, CW - 180);
-    text(sub, M + 6, y + 5 + wrap(left, 9, heading, CW - 180).length * 13, 8, body, C.muted, CW - 180);
-    rightAt(grossMissing ? "Não informado" : money(r.gross_cents), W - M - 6, y + 5, 9, heading, C.navy);
-    rightAt(`Participação calculada ${money(split.owner)}`, W - M - 6, y + 19, 8, body, C.muted);
-    if (direct) rightAt(ownerMissing ? "Pagamento direto não confirmado" : `Pagamento confirmado ${money(r.owner_direct_cents)}`, W - M - 6, y + 31, 8, body, ownerMissing ? C.coral : C.muted);
-    page.drawLine({ start: { x: M, y: H - y - h }, end: { x: W - M, y: H - y - h }, thickness: 0.4, color: C.border });
+    const split = payoutPdfSplit(r, pct);
+    const miss = r.missing_amounts?.some(k => ["gross", "cleaning", "platform_fee"].includes(k));
+    const vals = [r.guest_name, payoutPdfCpf(r.guest_cpf), `${date(r.checkin_date)} a ${date(r.checkout_date)}`, channels[r.channel] || "Outro",
+      miss ? "Não informado" : money(split.base), miss ? "Não informado" : split.pct === pct ? money(split.stayo) : `${split.pct}% · ${money(split.stayo)}`, miss ? "Não informado" : split.pct === pct ? money(split.owner) : `${100 - split.pct}% · ${money(split.owner)}`];
+    const h = Math.max(...vals.map((v, k) => wrap(v, 8, body, rc[k]!.w).length * 11)) + 10;
+    if (comp !== current) { current = comp; space(60 + h); y += 6; y += text(monthName(comp).toUpperCase(), M, y, 9, heading, C.cobalt) + 2; head(); }
+    else if (y + h > H - 65) { newPage(); head(); }
+    if (i % 2 === 0) rect(M, y, CW, h, C.soft);
+    vals.forEach((v, k) => cell(v, rc[k]!, y + 5, 8, k === 0 || k >= 4 ? heading : body, k === 6 ? C.cobalt : C.ink));
     y += h;
-  }
+  });
+  y += 14;
+  const decl = payoutDeclarations({ hasAirbnbDirect: inYear.some(r => r.payout_flow === "platform_auto" && r.channel === "airbnb"), partial: !annual.isFinalBalance });
+  space(decl.reduce((a, d) => a + wrap(d, 9, body, CW).length * 13 + 6, 50));
+  section("Declarações");
+  for (const d of decl) y += text(d, M, y, 9, body, C.ink, CW) + 6;
 
   // Uma única assinatura real no encerramento; sem imagem, o documento declara não assinado.
   space(116);
