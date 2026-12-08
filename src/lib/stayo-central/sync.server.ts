@@ -88,9 +88,14 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
       }
       const missing: string[] = [];
       const manual: string[] = existingRow?.manual_amounts ?? [];
-      const flow = existingRow?.payout_flow ?? (auto && base["channel"] === "airbnb" ? "platform_auto" : "stayo");
       const receivable = financeResult.ok && financeResult.data.data?.reservation_id === r.id ? financeResult.data.data : null;
       const contract = receivable ? readFinanceContract(receivable) : null;
+      // O STAYO APP é a fonte de quem recebeu: pagamento direto informado define a modalidade da reserva.
+      const appFlow = contract && base["channel"] === "airbnb"
+        ? (["confirmed", "pending_confirmation"].includes(contract.payoutStatus ?? "") ? "platform_auto" : contract.payoutStatus === "not_applicable" ? "stayo" : null)
+        : null;
+      const flow = appFlow ?? existingRow?.payout_flow ?? (auto && base["channel"] === "airbnb" ? "platform_auto" : "stayo");
+      if (appFlow) base["payout_flow"] = appFlow;
       const malformedContract = financeResult.ok && !contract;
       if (malformedContract) { totals.failed++; issue("finance", "Resposta financeira inválida; valores anteriores preservados e registro sinalizado para revisão."); }
       const canUseLegacy = !financeResult.ok && !hasCurrentFinanceContract(existingRow);
@@ -130,17 +135,18 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
         for (const k of ["gross_cents", "cleaning_cents", "platform_fee_cents", "owner_direct_cents", "missing_amounts", "notes"]) delete base[k];
       }
       for (const k of manual) { delete base[`${k}_cents`]; const i = missing.indexOf(k); if (i >= 0) missing.splice(i, 1); }
-      const flowMismatch = contract && base["channel"] === "airbnb" && ((flow === "stayo" && ["confirmed", "pending_confirmation"].includes(contract.payoutStatus ?? "")) || (flow === "platform_auto" && contract.payoutStatus === "not_applicable"));
-      if (flowMismatch) issue("flow", "Modalidade local diverge do pagamento direto informado pelo STAYO APP; não alterada automaticamente.");
-      const flowUnconfigured = !cond?.payout_mode && base["channel"] === "airbnb";
-      if (flowUnconfigured) issue("flow", "Modalidade do imóvel não configurada; fluxo anterior preservado para revisão.");
-      if (flowMismatch || flowUnconfigured) base["missing_amounts"] = [...new Set([...(base["missing_amounts"] ?? existingRow?.missing_amounts ?? []), "payout_flow_pending"])];
+      // Sem classificação do App, a reserva Airbnb segue pendente de confirmação de quem recebeu.
+      const flowUnknown = !appFlow && !cond?.payout_mode && base["channel"] === "airbnb";
+      if (flowUnknown) issue("flow", "STAYO APP ainda não informou quem recebeu; modalidade mantida para revisão.");
+      const pendingBase: string[] = base["missing_amounts"] ?? existingRow?.missing_amounts ?? [];
+      if (flowUnknown) base["missing_amounts"] = [...new Set([...pendingBase, "payout_flow_pending"])];
+      else if (appFlow) base["missing_amounts"] = pendingBase.filter(k => k !== "payout_flow_pending");
       if ((!financeResult.ok || !st.ok) && existingRow) totals.preserved++;
       if (known.has(r.id)) {
         const { error: e } = await context.supabase.from("payout_reservations").update(base as any).eq("central_reservation_id", r.id);
         if (!e) totals.updated++; else { totals.failed++; issue("write", "Falha ao salvar a atualização; confira este registro."); }
       } else {
-        base["payout_flow"] = auto && base["channel"] === "airbnb" ? "platform_auto" : "stayo";
+        base["payout_flow"] = flow;
         base["created_by"] = context.userId;
         const { error: e } = await context.supabase.from("payout_reservations").insert(base as any);
         if (!e) { totals.imported++; known.set(r.id, base); } else { totals.failed++; issue("write", "Falha ao incluir a reserva; confira este registro."); }

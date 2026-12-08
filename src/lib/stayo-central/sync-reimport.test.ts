@@ -134,4 +134,15 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     await runSync(); expect(rows[0].gross_cents).toBe(before); expect(rows[0].missing_amounts).toContain("gross");
   });
 
+  it("adota o pagamento direto informado pelo STAYO APP sem pendência de modalidade", async () => {
+    remoteItems = [{ ...remote, channel: "airbnb" }];
+    financeBody = { ...receivable(), direct_payout: { payout_status: "confirmed", stayo_liability_recognized: false, owner_received_direct: { cents: 72000 } } };
+    await runSync(); rows[0].payout_flow = "stayo"; rows[0].missing_amounts = ["payout_flow_pending"];
+    const result = await runSync();
+    expect(rows[0].payout_flow).toBe("platform_auto");
+    expect(rows[0].missing_amounts).not.toContain("payout_flow_pending");
+    expect(result.issues.filter((i: any) => i.kind === "flow")).toHaveLength(0);
+  });
+
+
 });
