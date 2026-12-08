@@ -51,3 +51,37 @@ export function computeStatement(
     status: balance > 0 ? "a_repassar" : balance < 0 ? "a_compensar" : "zerado",
   } as const;
 }
+
+export interface AnnualMonth { competence: string; forecast: boolean; statement: ReturnType<typeof computeStatement>; reservationCount: number }
+/**
+ * Informe anual: soma dos 12 balancetes mensais (nunca armazenado).
+ * Meses após o último mês fechado são "previstos"; com includeFuture=false ficam de fora.
+ */
+export function computeAnnualStatement(
+  year: number, adminFeePercent: number,
+  reservations: StatementReservation[], expenses: StatementExpense[], transfers: StatementTransfer[],
+  opts: { includeFuture: boolean; lastClosed?: string },
+) {
+  const lastClosed = opts.lastClosed ?? previousCompetence();
+  const months: AnnualMonth[] = [];
+  for (let m = 1; m <= 12; m++) {
+    const competence = `${year}-${String(m).padStart(2, "0")}`;
+    const forecast = competence > lastClosed;
+    if (forecast && !opts.includeFuture) continue;
+    const statement = computeStatement(competence, adminFeePercent, reservations, expenses, transfers);
+    months.push({ competence, forecast, statement, reservationCount: statement.autoCount + statement.stayoCount });
+  }
+  const t = (f: (s: ReturnType<typeof computeStatement>) => number) => months.reduce((a, m) => a + f(m.statement), 0);
+  return {
+    months,
+    totals: {
+      reservationCount: months.reduce((a, m) => a + m.reservationCount, 0),
+      autoGross: t(s => s.autoGross), autoOwnerDirect: t(s => s.autoOwnerDirect),
+      stayoGross: t(s => s.stayoGross), platformFees: t(s => s.platformFees), cleaning: t(s => s.cleaning),
+      adminFee: t(s => s.adminFee), ownerShare: t(s => s.ownerShare), expenseTotal: t(s => s.expenseTotal),
+      transferred: t(s => s.transferred), balance: t(s => s.balance),
+    },
+    hasForecast: months.some(m => m.forecast),
+    incompleteMonths: months.filter(m => !m.statement.complete || m.statement.autoIncompleteCount > 0).map(m => m.competence),
+  };
+}

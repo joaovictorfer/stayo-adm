@@ -50,3 +50,12 @@ export async function downloadPayoutPdf(input: Omit<PayoutPdfInput, "palette" | 
   anchor.download = `STAYO-Repasse-${input.property.replace(/[^\p{L}\p{N}]+/gu, "-")}-${input.competence}.pdf`;
   anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
+export async function downloadAnnualPayoutPdf(input: Omit<import("./payout-annual-pdf").AnnualPdfInput, "palette" | "assets">) {
+  const { generateAnnualPayoutPdf } = await import("./payout-annual-pdf");
+  const [logo, body, heading] = await Promise.all([bytes(officialLogo.url), bytes(bodyFont.url), bytes(headingFont.url)]);
+  const pdf = await generateAnnualPayoutPdf({ ...input, palette: printPalette(), assets: { logo, bodyFont: body, headingFont: heading } });
+  const url = URL.createObjectURL(new Blob([new Uint8Array(pdf)], { type: "application/pdf" }));
+  const anchor = document.createElement("a"); anchor.href = url;
+  anchor.download = `Informe-anual-${input.year}-${input.property.replace(/[^\p{L}\p{N}]+/gu, "-")}.pdf`;
+  anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}

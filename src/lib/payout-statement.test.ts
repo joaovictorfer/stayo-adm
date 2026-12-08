@@ -43,3 +43,26 @@ describe("balancete de repasse", () => {
     expect(s.complete).toBe(true);
   });
 });
+
+import { computeAnnualStatement } from "./payout-statement";
+describe("informe anual", () => {
+  const res = [r({ checkin_date: "2026-03-05", gross_cents: 125000, cleaning_cents: 25000 }), r({ checkin_date: "2026-12-20", gross_cents: 50000 })];
+  const tr = [{ competence: "2026-03", amount_cents: 80000 }];
+  it("soma anual é a soma dos meses", () => {
+    const a = computeAnnualStatement(2026, 20, res, [], tr, { includeFuture: true, lastClosed: "2026-11" });
+    expect(a.months).toHaveLength(12);
+    expect(a.totals.reservationCount).toBe(2);
+    expect(a.totals.ownerShare).toBe(80000 + 40000);
+    expect(a.totals.transferred).toBe(80000);
+  });
+  it("meses depois do último fechado são previstos", () => {
+    const a = computeAnnualStatement(2026, 20, res, [], tr, { includeFuture: true, lastClosed: "2026-11" });
+    expect(a.months.find(m => m.competence === "2026-12")?.forecast).toBe(true);
+    expect(a.months.find(m => m.competence === "2026-11")?.forecast).toBe(false);
+  });
+  it("só meses fechados exclui os futuros", () => {
+    const a = computeAnnualStatement(2026, 20, res, [], tr, { includeFuture: false, lastClosed: "2026-11" });
+    expect(a.months).toHaveLength(11);
+    expect(a.totals.reservationCount).toBe(1);
+  });
+});

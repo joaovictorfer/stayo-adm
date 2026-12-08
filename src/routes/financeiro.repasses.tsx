@@ -23,6 +23,7 @@ import { PayoutAmountEditor } from "@/components/admin/PayoutAmountEditor";
 import { PayoutPaymentPanel } from "@/components/admin/PayoutPaymentPanel";
 import { listPayoutReceipts } from "@/lib/api/core-client";
 
+import { PayoutAnnualView } from "@/components/financeiro/PayoutAnnualView";
 import { PayoutClosingReminder } from "@/components/financeiro/PayoutClosingReminder";
 
 export const Route = createFileRoute("/financeiro/repasses")({
@@ -53,6 +54,9 @@ function Page() {
   const setSearch = (q: string) => navigate({ search: { q }, replace: true });
   const [chosenImpl, setImpl] = useState(historyProperty ?? "");
   const [month, setMonth] = useState(historyMonth ?? previousCompetence());
+  const [period, setPeriod] = useState<"mes" | "ano">("mes");
+  const [year, setYear] = useState(() => Number(previousCompetence().slice(0, 4)));
+  const yearOptions = Array.from({ length: 5 }, (_, i) => new Date().getFullYear() + 1 - i);
   const props = useQuery({ queryKey: ["payout", "props"], queryFn: async () => {
     const { data, error } = await db().from("implementation_projects").select("id, code, nickname, condominium_name, unit, owner_id, status, core_property_id").order("code");
     if (error) throw error; return data.filter(isPayoutPropertyEligible);
@@ -125,18 +129,24 @@ function Page() {
     <AdminPageHeader title="Relatório de repasse" description={propertyTitle ? `${propertyTitle} · ${monthTitle}` : "Reservas, despesas e repasses por imóvel"} actions={<Link to="/financeiro" className="admin-inline-link">Financeiro</Link>} />
     <div className={`payout-filters${!impl ? " is-browsing" : ""}`}>
       {impl ? <PayoutPropertyPicker properties={props.data ?? []} covers={covers.data ?? {}} value={impl} onChange={setImpl} loading={props.isPending} error={props.isError} /> : <div className="payout-catalog-search"><Search aria-hidden="true" /><Input aria-label="Pesquisar imóveis" placeholder="Buscar imóvel, unidade ou código" value={q} onChange={e => setSearch(e.target.value)} />{q && <Button variant="ghost" size="icon" aria-label="Limpar pesquisa" onClick={() => setSearch("")}><X /></Button>}</div>}
-      <label className="payout-month-field grid gap-2 text-xs font-semibold text-muted-foreground">Mês de referência
-        <MonthPicker aria-label="Mês de referência" className="h-11 text-foreground" value={month} onValueChange={setMonth} required /></label>
+      {impl && <div className="grid gap-2 text-xs font-semibold text-muted-foreground">Período
+        <div className="inline-flex h-11 rounded-md border bg-card p-1" role="group" aria-label="Período do relatório">
+          {(["mes", "ano"] as const).map(v => <button key={v} type="button" aria-pressed={period === v} onClick={() => setPeriod(v)} className={`rounded px-4 text-sm font-semibold transition-colors ${period === v ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-muted"}`}>{v === "mes" ? "Mês" : "Ano inteiro"}</button>)}
+        </div></div>}
+      {period === "ano" && impl ? <label className="payout-month-field grid gap-2 text-xs font-semibold text-muted-foreground">Ano
+        <select aria-label="Ano" className="h-11 rounded-md border bg-card px-3 text-sm text-foreground" value={year} onChange={e => setYear(Number(e.target.value))}>{yearOptions.map(y => <option key={y} value={y}>{y}</option>)}</select></label>
+      : <label className="payout-month-field grid gap-2 text-xs font-semibold text-muted-foreground">Mês de referência
+        <MonthPicker aria-label="Mês de referência" className="h-11 text-foreground" value={month} onValueChange={setMonth} required /></label>}
       {impl && <div className="payout-filter-actions">
         <Button variant="outline" size="icon" className="h-11 w-11" disabled={syncing} onClick={runOwners} title="Importar proprietários vinculados" aria-label="Importar proprietários vinculados"><Users /></Button>
         <Button className="payout-primary h-11" disabled={!impl || syncing} onClick={runSync}><RefreshCw className={syncing ? "animate-spin" : ""} /> Atualizar reservas</Button>
-        <Button variant="outline" className="h-11" disabled={!impl || !pdfReady || data.isFetching || generating || syncing} onClick={runPdf} title={!pdfReady && impl ? "Complete os valores ausentes antes de gerar o PDF" : "Baixar relatório mensal com CPF completo"}><FileDown />{generating ? "Gerando PDF…" : "Gerar PDF"}</Button>
+        {period === "mes" && <Button variant="outline" className="h-11" disabled={!impl || !pdfReady || data.isFetching || generating || syncing} onClick={runPdf} title={!pdfReady && impl ? "Complete os valores ausentes antes de gerar o PDF" : "Baixar relatório mensal com CPF completo"}><FileDown />{generating ? "Gerando PDF…" : "Gerar PDF"}</Button>}
       </div>}
     </div>
 
     {selectedProperty && <div className="payout-selected-property">
       <PayoutPropertyPhoto url={covers.data?.[impl]} name={propertyTitle} large />
-      <div className="min-w-0 flex-1"><p className="text-xs font-medium text-muted-foreground">{selectedProperty.code}</p><h2 className="mt-1 text-xl font-semibold">{propertyTitle}</h2><p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground"><CalendarDays size={14} />{monthTitle}</p></div>
+      <div className="min-w-0 flex-1"><p className="text-xs font-medium text-muted-foreground">{selectedProperty.code}</p><h2 className="mt-1 text-xl font-semibold">{propertyTitle}</h2><p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground"><CalendarDays size={14} />{period === "ano" ? `Ano de ${year}` : monthTitle}</p></div>
       <Link to="/implantacao/$id" params={{ id: impl }} className="admin-inline-link shrink-0" aria-label={`Abrir ficha de ${propertyTitle}`}>Ficha do imóvel <ArrowUpRight size={15} /></Link>
     </div>}
 
@@ -148,6 +158,7 @@ function Page() {
         <span className="payout-tile-body"><span className="payout-tile-code">{p.code}</span><span className="payout-tile-name">{payoutPropertyName(p)}</span><span className="payout-tile-footer"><span>{monthTitle}</span><span className="payout-tile-arrow"><ArrowRight size={18} /></span></span></span>
       </Button>)}</div>}
     </section>
+    : period === "ano" && selectedProperty ? <PayoutAnnualView impl={impl} year={year} property={propertyTitle} propertyCode={selectedProperty.code} ownerId={selectedProperty.owner_id} />
     : data.isError ? <p role="alert" className="text-sm text-destructive">Não foi possível carregar. Verifique se você tem acesso ao financeiro.</p>
     : !data.data || !s ? <p className="text-sm text-muted-foreground">Carregando…</p> : <>
       <div className="payout-metrics grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
