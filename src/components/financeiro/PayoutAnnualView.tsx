@@ -6,9 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
 import { computeAnnualStatement, competenceOf, compactCompetences, isStatementExcluded } from "@/lib/payout-statement";
+import { payoutPresentation } from "@/lib/payout-presentation";
 import type { PayoutPdfReservation } from "@/lib/pdf/payout-pdf";
 
-const brl = (c: number) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const brl = (c: number | null) => c === null ? "Não informado" : (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const br = (d: string) => d.split("-").reverse().join("/");
 const monthName = (c: string) => new Date(`${c}-01T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", timeZone: "UTC" });
 const CHANNELS: Record<string, string> = { airbnb: "Airbnb", booking: "Booking", decolar: "Decolar", direta: "Reserva direta", outro: "Outro" };
@@ -47,6 +48,7 @@ export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId }
   if (data.isError) return <p role="alert" className="text-sm text-destructive">Não foi possível carregar o ano.</p>;
   if (!a) return <p className="text-sm text-muted-foreground">Carregando…</p>;
   const T = a.totals;
+  const amounts = payoutPresentation(shown, data.data?.fee ?? 20);
   return <div className="grid gap-4">
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-card p-4">
       <label className="flex items-center gap-3 text-sm"><Switch checked={includeFuture} onCheckedChange={setIncludeFuture} aria-label="Incluir meses futuros" />Incluir meses futuros (previstos)</label>
@@ -58,23 +60,23 @@ export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId }
       {a.preliminaryMonths.length > 0 && `Subtotal preliminar, não é fechamento definitivo: ${compactCompetences(a.preliminaryMonths)} têm integração anterior não conciliada, pagamento direto sem comprovação, valor a classificar ou dado inconsistente.`}</p>}
     <div className="payout-metrics grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <M tone="navy" icon={<CalendarDays />} label={`Reservas em ${year}`} value={String(T.reservationCount)} />
-      <M tone="received" icon={<CreditCard />} label="Recebido pela STAYO" value={brl(T.stayoGross)} />
-      <M tone="neutral" icon={<Coins />} label="Pagamento direto confirmado" value={brl(T.autoOwnerDirect)} />
+      <M tone="received" icon={<CreditCard />} label="Parte STAYO · calculada" value={brl(amounts.stayo)} />
+      <M tone="neutral" icon={<Coins />} label="Proprietário · pagamento direto confirmado" value={brl(amounts.ownerDirectConfirmed)} />
       <M tone="balance" icon={<Wallet />} label="Repassado pela STAYO" value={brl(T.transferred)} />
     </div>
     <section className="rounded-md border bg-card p-4">
       <h3 className="mb-3 font-semibold">Resumo do ano</h3>
       <dl className="grid gap-1 text-sm">
-        {([["Base líquida recebida pela STAYO", T.stayoGross - T.platformFees - T.cleaning], [`(−) Administração calculada STAYO (${data.data?.fee}%)`, -T.adminFee], ["= Participação calculada do proprietário · STAYO", T.ownerShare], ["Participação calculada do proprietário · plataforma", T.autoOwnerCalculated], ["Pagamento direto confirmado", T.autoOwnerDirect], ["(−) Despesas do proprietário", -T.expenseTotal], ["(−) Repasses realizados pela STAYO", -T.transferred], [`${a.isFinalBalance ? "" : "Preliminar · "}${T.balance < 0 ? "Saldo residual a compensar" : "Saldo residual a repassar"}`, Math.abs(T.balance)]] as const).map(([l, v]) =>
+        {([["Valor líquido de hospedagem das reservas", amounts.net], [`Parte STAYO (${data.data?.fee}%) · calculada`, amounts.stayo], [`Parte do proprietário (${100 - (data.data?.fee ?? 20)}%) · calculada`, amounts.owner], ["Recebido pelo proprietário diretamente na plataforma · confirmado", amounts.ownerDirectConfirmed], ["(−) Despesas do proprietário", -T.expenseTotal], ["(−) Repasses realizados pela STAYO", -T.transferred], [`${a.isFinalBalance ? "" : "Preliminar · "}${T.balance < 0 ? "Saldo residual a compensar" : "Saldo residual a repassar"}`, Math.abs(T.balance)]] as const).map(([l, v]) =>
           <div key={l} className="flex justify-between gap-4 border-b py-2 last:border-0"><dt>{l}</dt><dd className="tabular-nums">{brl(v)}</dd></div>)}
       </dl>
     </section>
     <section className="overflow-x-auto rounded-md border bg-card p-4">
       <h3 className="mb-1 font-semibold">Mês a mês</h3><p className="mb-3 text-xs text-muted-foreground">Somente os meses incluídos entram nos totais. Competência definida pela data de check-in.</p>
-      <table className="w-full min-w-[560px] text-sm"><thead><tr className="text-left text-xs text-muted-foreground"><th className="py-2">Mês</th><th className="text-right">Reservas</th><th className="text-right">Bruto</th><th className="text-right">Recebido direto</th><th className="text-right">Parte do prop.</th><th className="text-right">Repassado</th></tr></thead>
-        <tbody>{a.months.map(m => <tr key={m.competence} className={`border-t ${m.forecast ? "text-muted-foreground" : ""}`}>
+      <table className="w-full min-w-[560px] text-sm"><thead><tr className="text-left text-xs text-muted-foreground"><th className="py-2">Mês</th><th className="text-right">Reservas</th><th className="text-right">Líquido</th><th className="text-right">STAYO · calculada</th><th className="text-right">Proprietário · calculada</th><th className="text-right">Repassado</th></tr></thead>
+        <tbody>{a.months.map(m => { const amounts = payoutPresentation(shown.filter(r => competenceOf(r.checkin_date) === m.competence), data.data?.fee ?? 20); return <tr key={m.competence} className={`border-t ${m.forecast ? "text-muted-foreground" : ""}`}>
           <td className="py-2 capitalize">{monthName(m.competence)}{m.forecast && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs normal-case">Previsto</span>}{!m.statement.complete ? <span className="ml-2 rounded bg-destructive/10 px-1.5 py-0.5 text-xs normal-case text-destructive">Incompleto</span> : !m.statement.isFinalBalance && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs normal-case">Preliminar</span>}</td>
-          <td className="text-right tabular-nums">{m.reservationCount}</td><td className="text-right tabular-nums">{brl(m.statement.autoGross + m.statement.stayoGross)}</td><td className="text-right tabular-nums">{brl(m.statement.autoOwnerDirect)}</td><td className="text-right tabular-nums">{brl(m.statement.ownerShare)}</td><td className="text-right tabular-nums">{brl(m.statement.transferred)}</td></tr>)}</tbody></table>
+          <td className="text-right tabular-nums">{m.reservationCount}</td><td className="text-right tabular-nums">{brl(amounts.net)}</td><td className="text-right tabular-nums">{brl(amounts.stayo)}</td><td className="text-right tabular-nums">{brl(amounts.owner)}</td><td className="text-right tabular-nums">{brl(m.statement.transferred)}</td></tr>; })}</tbody></table>
     </section>
     <section className="rounded-md border bg-card p-4">
       <h3 className="mb-3 font-semibold">Reservas do ano <span className="text-muted-foreground">({shown.length})</span></h3>
@@ -82,7 +84,7 @@ export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId }
         <ul className="divide-y text-sm">{shown.map(r => <li key={r.reservation_code ?? `${r.checkin_date}${r.guest_name}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
           <span className="w-24 capitalize text-muted-foreground">{monthName(competenceOf(r.checkin_date))}</span>
           <span className="min-w-0 flex-1"><b>{r.guest_name}</b> · {CHANNELS[r.channel] ?? "Outro"} · {br(r.checkin_date)}–{br(r.checkout_date)}</span>
-          <span className="text-right"><b className="tabular-nums">{r.missing_amounts?.includes("gross") ? "Não informado" : brl(r.gross_cents)}</b><small className="block text-xs text-muted-foreground">{r.payout_flow === "platform_auto" ? r.missing_amounts?.includes("owner_direct") ? "Pagamento direto não confirmado" : `Confirmado ${brl(r.owner_direct_cents)}` : "Recebida pela STAYO"}{r.missing_amounts?.some(m => m.startsWith("classify:")) ? " · a classificar" : ""}</small></span></li>)}</ul>}
+          <span className="text-right"><b className="tabular-nums">{brl(payoutPresentation([r], data.data?.fee ?? 20).net)}</b><small className="block text-xs text-muted-foreground">{r.payout_flow === "platform_auto" ? r.missing_amounts?.some(k => ["owner_direct", "payout_pending"].includes(k)) ? "Pagamento direto não confirmado" : `Confirmado ${brl(r.owner_direct_cents)}` : "Repasse administrado pela STAYO"}{r.missing_amounts?.some(m => m.startsWith("classify:")) ? " · a classificar" : ""}</small></span></li>)}</ul>}
     </section>
   </div>;
 }

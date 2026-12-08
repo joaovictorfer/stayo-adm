@@ -2,6 +2,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 import fontkit from "@pdf-lib/fontkit";
 import { computeAnnualStatement, competenceOf, compactCompetences } from "../payout-statement";
 import { payoutDeclarations, payoutPdfCpf, payoutPdfSplit, type PayoutPdfReservation, type PayoutPdfExpense, type PayoutPdfTransfer, type PayoutPdfPalette } from "./payout-pdf";
+import { payoutPresentation } from "../payout-presentation";
 import type { PayoutSignature } from "./payout-signature";
 
 export interface AnnualPdfInput {
@@ -11,7 +12,7 @@ export interface AnnualPdfInput {
   palette: PayoutPdfPalette; issuedAt?: Date; lastClosed?: string; signature?: PayoutSignature; previewLabel?: string;
   assets?: { logo: Uint8Array; bodyFont: Uint8Array; headingFont: Uint8Array };
 }
-const money = (c: number) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const money = (c: number | null) => c === null ? "Não informado" : (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const date = (s: string) => s.slice(0, 10).split("-").reverse().join("/");
 const channels: Record<string, string> = { airbnb: "Airbnb", booking: "Booking", decolar: "Decolar", direta: "Reserva direta", outro: "Outro" };
 const monthName = (c: string) => { const n = new Date(`${c}-01T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", timeZone: "UTC" }); return n.charAt(0).toUpperCase() + n.slice(1); };
@@ -89,15 +90,14 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
   // Resumo
   section("Resumo do ano");
   const T = annual.totals;
-  const rows: [string, number, boolean?][] = [
+  const included = input.reservations.filter(r => annual.months.some(m => m.competence === competenceOf(r.checkin_date)));
+  const amounts = payoutPresentation(included, input.adminFeePercent);
+  const rows: [string, number | null, boolean?][] = [
     ["Reservas no período", -1],
-    ["Valor bruto das reservas recebidas pela STAYO", T.stayoGross],
-    ["Base líquida recebida pela STAYO (bruto menos taxas e deduções)", T.stayoGross - T.platformFees - T.cleaning],
-    [`(−) Administração calculada STAYO (${input.adminFeePercent}%)`, -T.adminFee],
-    ["= Participação calculada do proprietário · reservas STAYO", T.ownerShare, true],
-    ["Valor bruto das reservas com pagamento pela plataforma", T.autoGross],
-    ["Participação calculada do proprietário · plataforma", T.autoOwnerCalculated],
-    ["Pagamento direto confirmado ao proprietário", T.autoOwnerDirect, true],
+    ["Valor líquido de hospedagem das reservas", amounts.net, true],
+    [`Parte STAYO (${input.adminFeePercent}%) · calculada`, amounts.stayo],
+    [`Parte do proprietário (${100 - input.adminFeePercent}%) · calculada`, amounts.owner],
+    ["Recebido pelo proprietário diretamente na plataforma · confirmado", amounts.ownerDirectConfirmed, true],
     ["(−) Despesas cobradas do proprietário", -T.expenseTotal],
     ["(−) Repasses realizados pela STAYO", -T.transferred],
     [`${annual.isFinalBalance ? "" : "Preliminar · "}${T.balance < 0 ? "Saldo residual a compensar" : "Saldo residual a repassar"}`, Math.abs(T.balance), true],
@@ -114,7 +114,7 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
   y += 10;
   // Mês a mês: ao quebrar de página, repete o cabeçalho antes da próxima linha.
   section("Mês a mês");
-  const cols = [{ l: "Mês", x: M + 6 }, { l: "Reservas", e: M + 170 }, { l: "Bruto", e: M + 260 }, { l: "Recebido direto", e: M + 350 }, { l: "Parte do prop.", e: M + 430 }, { l: "Repassado", e: W - M - 6 }];
+  const cols = [{ l: "Mês", x: M + 6 }, { l: "Reservas", e: M + 170 }, { l: "Líquido", e: M + 260 }, { l: "STAYO¹", e: M + 350 }, { l: "Proprietário¹", e: M + 430 }, { l: "Repassado", e: W - M - 6 }];
   const monthHeader = () => {
     rect(M, y, CW, 20, C.navy);
     cols.forEach(c => c.e ? rightAt(c.l, c.e, y + 6, 8, heading, C.onSolid) : text(c.l, c.x!, y + 6, 8, heading, C.onSolid));
@@ -126,12 +126,15 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
     const s = m.statement;
     const label = `${monthName(m.competence)}${m.forecast ? " · previsto" : ""}${!s.complete ? " · incompleto" : !s.isFinalBalance ? " · preliminar" : ""}`;
     text(label, M + 6, y + 5, 8.5, body, m.forecast ? C.muted : C.ink, 150);
-    const vals = [String(m.reservationCount), money(s.autoGross + s.stayoGross), money(s.autoOwnerDirect), money(s.ownerShare + s.autoOwnerCalculated), money(s.transferred)];
+    const monthAmounts = payoutPresentation(included.filter(r => competenceOf(r.checkin_date) === m.competence), input.adminFeePercent);
+    const vals = [String(m.reservationCount), money(monthAmounts.net), money(monthAmounts.stayo), money(monthAmounts.owner), money(s.transferred)];
     vals.forEach((v, i) => rightAt(v, cols[i + 1]!.e!, y + 5, 8.5, body, m.forecast ? C.muted : C.ink));
     page.drawLine({ start: { x: M, y: H - y - 20 }, end: { x: W - M, y: H - y - 20 }, thickness: 0.4, color: C.border });
     y += 20;
   }
-  y += 14;
+  y += 6;
+  space(32);
+  y += text("¹ Participações calculadas sobre a hospedagem líquida; não comprovam pagamento. No Airbnb com divisão direta, cada parte é transferida pela plataforma ao respectivo recebedor.", M, y, 8, body, C.muted, CW) + 10;
   // Reservas: mesma tabela do mensal; % só no cabeçalho, salvo exceção da reserva.
   section("Informe por hóspede");
   const pct = input.adminFeePercent;
@@ -139,7 +142,7 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
   if (!inYear.length) y += text("Nenhuma reserva no período.", M, y, 10, body, C.muted);
   const rc = [
     { l: "Hóspede", x: M + 6, w: 118 }, { l: "CPF", x: M + 128, w: 70 }, { l: "Entrada e saída", x: M + 200, w: 62 },
-    { l: "Plataforma", x: M + 264, w: 50 }, { l: "Bruto para divisão", x: M + 316, w: 72, r: true },
+    { l: "Plataforma", x: M + 264, w: 50 }, { l: "Líquido hospedagem", x: M + 316, w: 72, r: true },
     { l: `STAYO (${pct}%)`, x: M + 392, w: 70, r: true }, { l: `Proprietário (${100 - pct}%)`, x: M + 466, w: CW - 472, r: true },
   ];
   const cell = (v: string, c: (typeof rc)[number], top: number, size: number, font: PDFFont, color: ReturnType<typeof rgb>) => {

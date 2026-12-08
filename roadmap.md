@@ -123,6 +123,7 @@
 - [x] Endereço voltou a ser pedido no cadastro público (CEP com preenchimento automático, obrigatório) e a ficha administrativa ganhou a seção Endereço; testes e tipos OK.
 
 ## Relatório de repasse
+- [x] Mensal/anual e PDFs mostram líquido de hospedagem e parcelas calculadas STAYO/proprietário separadas da confirmação; 50 testes e downloads reais B103 conferidos, sem transbordamento móvel. QA corrigiu assinatura isolada, agrupando declarações/assinatura; sem cortes nas páginas inspecionadas. Dados e saldos históricos não alterados; B103 continua com fluxo antigo e pendências de conciliação.
 - [x] PDF preserva o valor apurado do fechamento após pagamento; quitação e saldo pendente aparecem separados, comprovante continua anexado e saldo operacional impede novo Pix.
 - [x] Refinar janela Pix: bordas suaves, QR elevado, saldo destacado e seletor de comprovante com estado anexado; abertura real C203, seleção de arquivo e confirmação conferidas sem finalizar pagamento; 12 testes passaram. Nova abertura bloqueada pelo saldo real zerado.
 - [x] Fechamento Pix: QR com saldo exato e leitura independente, comprovante privado e confirmação explícita; fluxo autenticado descartável salvo/relido, saldo zerado, duplicidade/anon bloqueados e PDF com duas páginas de comprovante conferido. Testes QA removidos; nenhum Pix real realizado.

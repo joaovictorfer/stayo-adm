@@ -2,6 +2,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 import fontkit from "@pdf-lib/fontkit";
 import { computeStatement, competenceOf, isStatementExcluded, reservationSplit, type StatementReservation, type StatementExpense, type StatementTransfer } from "../payout-statement";
 import { hasCurrentFinanceContract } from "../finance-contract-version";
+import { payoutPresentation } from "../payout-presentation";
 import type { PayoutSignature } from "./payout-signature";
 
 export interface PayoutPdfReservation extends StatementReservation {
@@ -27,9 +28,9 @@ const airbnbPath = "M12.001 18.275c-1.353-1.697-2.148-3.184-2.413-4.457-.263-1.0
 /** Declarações da empresa no encerramento; a do Airbnb só quando há repasse direto pela plataforma. */
 export function payoutDeclarations(opts: { hasAirbnbDirect: boolean; partial: boolean }) {
   return [
-    opts.hasAirbnbDirect ? "Os repasses das reservas Airbnb foram feitos pela plataforma Airbnb diretamente para a conta bancária do proprietário; a STAYO não recebeu nem reteve esses valores." : "",
+    opts.hasAirbnbDirect ? "Nas reservas Airbnb com divisão direta, a plataforma transfere a parte STAYO à STAYO e a parte do proprietário diretamente à conta dele. A participação do proprietário não é valor recebido nem dívida da STAYO; pagamentos confirmados e pendências de comprovação são apresentados separadamente." : "",
     "A STAYO Gramado declara que as informações deste demonstrativo correspondem às reservas registradas no período, com competência pela data de entrada (check-in).",
-    "O bruto para divisão considera somente a hospedagem; limpeza e taxas da plataforma foram excluídas uma única vez.",
+    "O valor líquido das reservas considera somente a hospedagem, com taxas e deduções excluídas uma única vez. As partes STAYO e proprietário são calculadas por reserva e não comprovam recebimento.",
     opts.partial ? "Documento parcial: há registros pendentes de conciliação listados acima; os valores não representam fechamento definitivo." : "",
   ].filter(Boolean);
 }
@@ -93,6 +94,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   const transfers = input.transfers.filter(t => t.competence === input.competence);
   const balance = payoutPdfBalance(input);
   const s = balance.statement;
+  const amounts = payoutPresentation(rows, input.adminFeePercent);
   const W = 595.28, H = 841.89, M = 27, CW = W - M * 2;
   let page: PDFPage = doc.addPage([W, H]);
   let y = 0;
@@ -181,7 +183,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   /** Tabela do demonstrativo: Hóspede | CPF | Entrada e saída | Plataforma | Bruto para divisão | STAYO | Proprietário. */
   const cols = [
     { l: "Hóspede", x: M + 6, w: 118 }, { l: "CPF", x: M + 128, w: 70 }, { l: "Entrada e saída", x: M + 200, w: 62 },
-    { l: "Plataforma", x: M + 264, w: 50 }, { l: "Bruto para divisão", x: M + 316, w: 72, r: true },
+    { l: "Plataforma", x: M + 264, w: 50 }, { l: "Líquido hospedagem", x: M + 316, w: 72, r: true },
     { l: `STAYO (${input.adminFeePercent}%)`, x: M + 392, w: 70, r: true }, { l: `Proprietário (${100 - input.adminFeePercent}%)`, x: M + 466, w: CW - 472, r: true },
   ];
   const cell = (v: string, c: (typeof cols)[number], top: number, size: number, font: PDFFont, color: ReturnType<typeof rgb>) => {
@@ -222,7 +224,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
     [[sb, 4], [ss, 5], [so, 6]].forEach(([v, k]) => cell(unknown ? "Não informado" : money(v!), cols[k!]!, y + 10, 8, heading, colors.onSolid));
     y += 40;
   };
-  table("Reservas recebidas pela STAYO", "stayo");
+  table("Reservas com repasse administrado pela STAYO", "stayo");
   table("Repasse direto pela plataforma", "platform_auto");
 
   if (s.autoCount > 0) {
@@ -266,6 +268,11 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   rightAt(balance.totalOwner === null ? "Não informado" : money(balance.totalOwner), W - M - 12, y + 13, 17, heading, colors.navy);
   y += 64;
 
+  line("Valor líquido de hospedagem das reservas", amounts.net === null ? "Não informado" : money(amounts.net), true);
+  line(`Parte STAYO (${pct}%) · calculada`, amounts.stayo === null ? "Não informado" : money(amounts.stayo));
+  line(`Parte do proprietário (${100 - pct}%) · calculada`, amounts.owner === null ? "Não informado" : money(amounts.owner));
+  y += 10;
+
   const summaryWidth = (CW - 12) / 2;
   const saldoX = M + summaryWidth + 12;
   rounded(M, y, summaryWidth, 67, colors.soft, 6);
@@ -273,7 +280,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   airbnbIcon(M + 12, y + 12, 14);
   text("Airbnb · pagamento direto confirmado", M + 34, y + 12, 9, body, colors.muted, summaryWidth - 46);
   text(balance.airbnbReceived === null ? "Não informado" : money(balance.airbnbReceived), M + 12, y + 34, 18, heading, colors.navy, summaryWidth - 24);
-  text(s.balance < 0 ? "Saldo residual a compensar" : "Saldo residual a repassar", saldoX + 12, y + 12, 9, heading, colors.onSolid, summaryWidth - 24);
+  text(partial ? "Saldo residual preliminar · a conciliar" : s.balance < 0 ? "Saldo residual a compensar" : "Saldo residual a repassar", saldoX + 12, y + 12, 9, heading, colors.onSolid, summaryWidth - 24);
   text(money(Math.abs(s.balance)), saldoX + 12, y + 34, 18, heading, colors.onSolid, summaryWidth - 24);
   y += 87;
 
@@ -289,10 +296,10 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   rightAt(money(Math.abs(balance.closingAmount)), W - M - 15, y + 24, 20, heading, colors.onSolid);
   y += 72;
   if (s.transferred > 0) line("(−) Repasses STAYO já realizados", money(s.transferred));
-  line(s.balance < 0 ? "= Saldo residual a compensar" : "= Saldo residual a repassar", money(Math.abs(s.balance)), true);
+  line(partial ? "= Saldo residual preliminar · a conciliar" : s.balance < 0 ? "= Saldo residual a compensar" : "= Saldo residual a repassar", money(Math.abs(s.balance)), true);
 
   const decl = payoutDeclarations({ hasAirbnbDirect: rows.some(r => r.payout_flow === "platform_auto" && r.channel === "airbnb"), partial });
-  space(decl.reduce((a, d) => a + wrap(d, 9, body, CW).length * 13 + 6, 50));
+  space(decl.reduce((a, d) => a + wrap(d, 9, body, CW).length * 13 + 6, 190));
   y += 18; section("Declarações");
   for (const d of decl) y += text(d, M, y, 9, body, colors.ink, CW) + 6;
   // Encerramento: somente a imagem real enviada pelo usuário; nunca gerar uma assinatura.

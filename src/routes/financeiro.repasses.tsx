@@ -25,6 +25,7 @@ import { listPayoutReceipts } from "@/lib/api/core-client";
 
 import { PayoutAnnualView } from "@/components/financeiro/PayoutAnnualView";
 import { PayoutClosingReminder } from "@/components/financeiro/PayoutClosingReminder";
+import { payoutPresentation } from "@/lib/payout-presentation";
 import { hasCurrentFinanceContract } from "@/lib/finance-contract-version";
 
 export const Route = createFileRoute("/financeiro/repasses")({
@@ -106,6 +107,9 @@ function Page() {
 
   const closing = data.data ? payoutPdfBalance({ competence: month, adminFeePercent: data.data.fee, reservations: data.data.res as PayoutPdfReservation[], expenses: data.data.exp, transfers: data.data.tr }) : null;
 
+  const amounts = payoutPresentation((data.data?.res ?? []) as PayoutPdfReservation[], data.data?.fee ?? 20);
+  const displayAmount = (value: number | null) => value === null ? "Não informado" : brl(value);
+
   const selectedProperty = props.data?.find((p) => p.id === impl);
   const propertyTitle = selectedProperty ? propertyLabel(selectedProperty) : "";
   const monthTitle = new Date(`${month}-01T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -165,8 +169,8 @@ function Page() {
     : !data.data || !s ? <p className="text-sm text-muted-foreground">Carregando…</p> : <>
       <div className="payout-metrics grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric tone="navy" icon={<CalendarDays />} label="Reservas do mês" value={String(data.data.res.filter(r => !isStatementExcluded(r as never)).length)} />
-        <Metric tone="received" icon={<CreditCard />} label="Bruto recebido pela STAYO" value={data.data.res.some(r => r.payout_flow === "stayo" && r.missing_amounts?.includes("gross")) ? "Não informado" : brl(s.stayoGross)} />
-        <Metric tone="neutral" icon={<Coins />} label="Pagamento direto confirmado" value={auto.some(r => r.missing_amounts?.includes("owner_direct")) ? "Não informado" : brl(s.autoOwnerDirect)} />
+        <Metric tone="received" icon={<CreditCard />} label="Parte STAYO · calculada" value={displayAmount(amounts.stayo)} />
+        <Metric tone="neutral" icon={<Coins />} label="Proprietário · pagamento direto confirmado" value={displayAmount(amounts.ownerDirectConfirmed)} />
         <Metric tone={s.status === "a_compensar" ? "danger" : "balance"} icon={<Wallet />} label={`${s.isFinalBalance ? "" : "Preliminar · "}${s.status === "a_compensar" ? "Saldo residual a compensar" : s.status === "zerado" ? "Saldo residual zerado" : "Saldo residual a repassar"}`} value={brl(Math.abs(s.balance))} />
       </div>
       <Section title="Reservas do mês" count={data.data.res.length}>
@@ -180,10 +184,7 @@ function Page() {
       </Section>
       <Section title="Balancete" subtitle={`Competência por check-in · administração de ${data.data.fee}% sobre a base líquida.`}>
         <dl className="grid gap-1 text-sm">
-          <Line l="Base líquida total das reservas" v={closing?.totalReservations ?? 0} strong />
-          <Line l="Base líquida recebida pela STAYO" v={s.stayoGross - s.cleaning - s.platformFees} />
-          <Line l={`(−) Administração calculada STAYO (${data.data.fee}%)`} v={-s.adminFee} />
-          <Line l="= Participação calculada do proprietário · reservas STAYO" v={s.ownerShare} strong />
+          {([["Valor líquido de hospedagem das reservas", amounts.net], [`Parte STAYO (${data.data.fee}%) · calculada`, amounts.stayo], [`Parte do proprietário (${100 - data.data.fee}%) · calculada`, amounts.owner]] as const).map(([label, value]) => <div key={label} className="flex justify-between gap-4 py-2"><dt>{label}</dt><dd className="shrink-0 tabular-nums">{displayAmount(value)}</dd></div>)}
           <Line l="(−) Despesas do proprietário" v={-s.expenseTotal} />
           <div className="flex justify-between gap-4 border-t py-2"><dt className="flex items-center gap-2"><CircleCheck size={16} className="text-primary shrink-0" />Pagamento direto confirmado · Airbnb</dt><dd className="shrink-0 tabular-nums">{closing?.airbnbReceived == null ? "Não informado" : brl(closing.airbnbReceived)}</dd></div>
           {closing?.hasOtherDirect && <div className="flex justify-between gap-4 py-2"><dt>Pagamento direto confirmado · outras plataformas</dt><dd className="shrink-0 tabular-nums">{closing.otherDirectReceived == null ? "Não informado" : brl(closing.otherDirectReceived)}</dd></div>}
@@ -191,7 +192,7 @@ function Page() {
           <div className="flex justify-between gap-4 border-t py-2 font-semibold"><dt>Total pago ao proprietário (confirmado)</dt><dd className="shrink-0 tabular-nums">{closing?.totalReceived == null ? "Não informado" : brl(closing.totalReceived)}</dd></div>
         </dl>
         {!s.complete && <p role="alert" className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">
-          <b>Valores pendentes:</b> {s.incompleteCount + s.autoIncompleteCount} reserva(s) têm valor não informado. O último valor conhecido é preservado, mas o documento e o Pix ficam bloqueados.</p>}
+          <b>Valores pendentes:</b> {s.incompleteCount + s.autoIncompleteCount} reserva(s) têm valor não informado. O último valor conhecido é preservado; o PDF sai parcial e o Pix fica bloqueado.</p>}
         {s.pendingRecords.length > 0 && <div role="status" className="mt-3 rounded-md border p-3 text-sm"><b>Registros que impedem o fechamento ({s.pendingRecords.length}):</b><ul className="mt-2 list-disc pl-5">{s.pendingRecords.map(p => <li key={p.code + p.guest}>{p.code} · {p.guest || "Sem nome"} — {p.reasons.join("; ")}</li>)}</ul></div>}
         {s.autoCount > 0 && <dl className="mt-3 grid gap-1 rounded-md border p-3 text-sm"><Line l="Recebido direto pela plataforma · valor calculado" v={s.autoOwnerCalculated} /><Line l="Pagamento confirmado" v={closing?.autoConfirmed ?? 0} /><Line l="Pendente de comprovação (não é dívida da STAYO)" v={s.autoOwnerUnproven} strong /></dl>}
         {s.complete && !s.isFinalBalance && <p role="status" className="rounded-md border bg-muted p-3 text-sm"><b>Subtotal preliminar, não é fechamento definitivo:</b> {[s.legacyCount > 0 && `${s.legacyCount} reserva(s) da integração anterior aguardam conciliação v1.2`, s.directPayoutPendingCount > 0 && `${s.directPayoutPendingCount} pagamento(s) direto(s) sem comprovação (não é dívida da STAYO nem quitação)`, s.classificationCount > 0 && `${s.classificationCount} reserva(s) com valor a classificar`, s.inconsistentCount > 0 && `${s.inconsistentCount} reserva(s) com dados inconsistentes no STAYO APP`].filter(Boolean).join("; ")}.</p>}
@@ -224,7 +225,7 @@ const Amount = ({ r, k, v }: { r: Res; k: string; v: number }) => r.missing_amou
   : <>{brl(v)}</>;
 function ResTable({ rows, feePercent = 20, onDelete, onSaved }: { rows: Res[]; feePercent?: number; onDelete: (id: string) => void; onSaved: () => void }) {
   const groups = payoutChannelGroups(rows, feePercent);
-  return <div className="payout-grouped-scroll" tabIndex={0} role="region" aria-label="Reservas agrupadas por canal"><table className="payout-table payout-grouped-table w-full text-sm"><caption className="sr-only">Reservas do mês agrupadas por canal, com subtotais de Valor total, STAYO e Proprietário.</caption><thead className="text-left text-muted-foreground"><tr><th scope="col">Reserva</th><th scope="col">Hóspede titular / CPF</th><th scope="col">Período</th><th scope="col" className="text-right whitespace-nowrap">Valor total</th><th scope="col" className="text-right whitespace-nowrap">STAYO · {feePercent}%</th><th scope="col" className="text-right whitespace-nowrap">Proprietário · {100 - feePercent}%</th><th scope="col"><span className="sr-only">Ações</span></th></tr></thead>
+  return <div className="payout-grouped-scroll" tabIndex={0} role="region" aria-label="Reservas agrupadas por canal"><table className="payout-table payout-grouped-table w-full text-sm"><caption className="sr-only">Reservas do mês agrupadas por canal, com subtotais de Valor total, STAYO e Proprietário.</caption><thead className="text-left text-muted-foreground"><tr><th scope="col">Reserva</th><th scope="col">Hóspede titular / CPF</th><th scope="col">Período</th><th scope="col" className="text-right whitespace-nowrap">Líquido hospedagem</th><th scope="col" className="text-right whitespace-nowrap">STAYO · {feePercent}%</th><th scope="col" className="text-right whitespace-nowrap">Proprietário · {100 - feePercent}%</th><th scope="col"><span className="sr-only">Ações</span></th></tr></thead>
     {groups.map(group => <tbody key={group.channel} data-channel={group.channel}>
       <tr className="payout-group-heading"><th colSpan={7} scope="rowgroup"><span className="payout-group-heading-content"><span className="inline-flex items-center gap-2">{group.channel === "airbnb" ? <AirbnbMark /> : group.channel === "direta" ? <BedDouble size={18} /> : <Globe size={18} />}{group.channel === "direta" ? "Reservas diretas" : CHANNELS[group.channel as keyof typeof CHANNELS] ?? "Outro"}</span><span className="payout-group-count">{group.reservations.length} {group.reservations.length === 1 ? "reserva" : "reservas"}</span></span></th></tr>
       {group.reservations.length === 0 && <tr><td colSpan={7} className="text-muted-foreground">Nenhuma reserva neste canal no mês.</td></tr>}

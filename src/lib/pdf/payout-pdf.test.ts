@@ -21,7 +21,7 @@ describe("PDF mensal de repasse", () => {
     const r = { ...reservation, gross_cents: 0, missing_amounts: ["gross"] };
     expect(payoutPdfAmount(r, "gross", 0)).toBe("Não informado");
     expect(payoutPdfReadiness({ ...input, reservations: [r] })).toBe(false);
-    await expect(generatePayoutPdf({ ...input, reservations: [r] })).rejects.toThrow();
+    expect(payoutPdfBalance({ ...input, reservations: [r] }).statement.isFinalBalance).toBe(false);
   });
   it("cortesia de valor zero permite documento", () => { expect(payoutPdfReadiness({ ...input, reservations: [{ ...reservation, reservation_code: "RSV-00201", gross_cents: 0, cleaning_cents: 0 }] })).toBe(true); });
   it("integração anterior não vira PDF definitivo; leitura v1.2 identificada permite", () => {

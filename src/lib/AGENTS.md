@@ -13,3 +13,4 @@
 - Contract PDF printing renders the authenticated generated DOCX in an isolated local frame via dynamic docx-preview; never rebuild fixed clauses or upload private contracts, keeping Word as the source of truth.
 - Statement split base, per-reservation admin % ([admin-pct:N]), fee-netted ([fee-netted]) and exclusion ([statement-excluded]) live in payout-statement.ts reservationSplit/statementPendingRecords; pending records make the monthly PDF PARCIAL instead of blocking, so screen and PDF share one list.
 - Monthly and annual administrative PDF downloads load one shared signature asset before rendering; fail on unavailable media rather than silently exporting unsigned reports.
+- Monthly/annual screen and PDF summaries use payout-presentation for net lodging and separate contractual shares from confirmed receipts; never label the entire reservation base as STAYO receipts.
