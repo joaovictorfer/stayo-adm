@@ -7,7 +7,7 @@ import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Plus, Trash2, RefreshCw, CalendarDays, CreditCard, Coins, Wallet, BedDouble, Globe, FileDown, Users, ArrowUpRight, Search, X, Building2, ArrowRight, CircleCheck, CircleDashed } from "lucide-react";
 import { useServerFn } from "@tanstack/react-start";
-import { syncCentralReservations, importCentralOwners } from "@/lib/stayo-central/sync.functions";
+import { syncCentralReservations, syncCentralReservationsYear, importCentralOwners } from "@/lib/stayo-central/sync.functions";
 import { AdminPageHeader } from "@/components/admin/AdminPrimitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -84,15 +84,16 @@ function Page() {
     if (error) toast.error("Não foi possível excluir."); else refresh();
   };
   const syncFn = useServerFn(syncCentralReservations);
+  const yearSyncFn = useServerFn(syncCentralReservationsYear);
   const ownersFn = useServerFn(importCentralOwners);
   const receiptsFn = useServerFn(listPayoutReceipts);
   const [syncing, setSyncing] = useState(false);
   const runSync = async () => {
     setSyncing(true);
     try {
-      const r = await syncFn({ data: { implementationId: impl, month } });
+      const r = period === "ano" ? await yearSyncFn({ data: { implementationId: impl, year } }) : await syncFn({ data: { implementationId: impl, month } });
       if (!r.ok) toast.error("Esta ficha ainda não está vinculada a um imóvel do Guia STAYO (aba Imóvel).");
-      else { toast.success(`${r.found} reserva(s) no mês · ${r.imported} nova(s), ${r.updated} atualizada(s)${r.removed ? `, ${r.removed} removida(s) por cancelamento ou mudança` : ""}${r.kept ? ` · ${r.kept} com ajuste manual não está mais no Guia, revise` : ""}.`); refresh(); }
+      else { toast.success(`${r.found} reserva(s) ${period === "ano" ? `em ${year}` : "no mês"} · ${r.imported} nova(s), ${r.updated} atualizada(s)${r.removed ? `, ${r.removed} removida(s) por cancelamento ou mudança` : ""}${r.kept ? ` · ${r.kept} com ajuste manual não está mais no Guia, revise` : ""}.`); refresh(); qc.invalidateQueries({ queryKey: ["payout-annual", impl] }); }
     } catch (e) { toast.error(e instanceof Error ? e.message : "Falha ao consultar o Guia."); } finally { setSyncing(false); }
   };
   const runOwners = async () => {
@@ -126,12 +127,12 @@ function Page() {
   };
 
   return <div className="payout-workspace">
-    <AdminPageHeader title="Relatório de repasse" description={propertyTitle ? `${propertyTitle} · ${monthTitle}` : "Reservas, despesas e repasses por imóvel"} actions={<Link to="/financeiro" className="admin-inline-link">Financeiro</Link>} />
+    <AdminPageHeader title="Relatório de repasse" description={propertyTitle ? `${propertyTitle} · ${period === "ano" ? `Ano de ${year}` : monthTitle}` : "Reservas, despesas e repasses por imóvel"} actions={<Link to="/financeiro" className="admin-inline-link">Financeiro</Link>} />
     <div className={`payout-filters${!impl ? " is-browsing" : ""}`}>
       {impl ? <PayoutPropertyPicker properties={props.data ?? []} covers={covers.data ?? {}} value={impl} onChange={setImpl} loading={props.isPending} error={props.isError} /> : <div className="payout-catalog-search"><Search aria-hidden="true" /><Input aria-label="Pesquisar imóveis" placeholder="Buscar imóvel, unidade ou código" value={q} onChange={e => setSearch(e.target.value)} />{q && <Button variant="ghost" size="icon" aria-label="Limpar pesquisa" onClick={() => setSearch("")}><X /></Button>}</div>}
       {impl && <div className="grid gap-2 text-xs font-semibold text-muted-foreground">Período
-        <div className="inline-flex h-11 rounded-md border bg-card p-1" role="group" aria-label="Período do relatório">
-          {(["mes", "ano"] as const).map(v => <button key={v} type="button" aria-pressed={period === v} onClick={() => setPeriod(v)} className={`rounded px-4 text-sm font-semibold transition-colors ${period === v ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-muted"}`}>{v === "mes" ? "Mês" : "Ano inteiro"}</button>)}
+        <div className="flex h-11 rounded-md border bg-card p-1" role="group" aria-label="Período do relatório">
+          {(["mes", "ano"] as const).map(v => <button key={v} type="button" aria-pressed={period === v} onClick={() => setPeriod(v)} className={`flex-1 rounded px-4 text-sm font-semibold transition-colors ${period === v ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-muted"}`}>{v === "mes" ? "Mês" : "Ano inteiro"}</button>)}
         </div></div>}
       {period === "ano" && impl ? <label className="payout-month-field grid gap-2 text-xs font-semibold text-muted-foreground">Ano
         <select aria-label="Ano" className="h-11 rounded-md border bg-card px-3 text-sm text-foreground" value={year} onChange={e => setYear(Number(e.target.value))}>{yearOptions.map(y => <option key={y} value={y}>{y}</option>)}</select></label>

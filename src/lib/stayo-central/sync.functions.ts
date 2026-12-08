@@ -159,6 +159,25 @@ export const syncCentralReservations = createServerFn({ method: "POST" }).middle
     return { ok: true as const, reason: null, ...(await syncProjectMonth(context, http, proj, data.month)) };
   });
 
+/** Ano inteiro: uma única leitura do Guia e importação mês a mês (mesmas regras do mês). */
+export const syncCentralReservationsYear = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
+  .inputValidator((i) => z.object({ implementationId: z.string().uuid(), year: z.number().int().min(2020).max(2100) }).parse(i))
+  .handler(async ({ context, data }) => {
+    setResponseHeader("Cache-Control", "private, no-store");
+    const http = await gate(context);
+    const { data: proj, error } = await context.supabase.from("implementation_projects")
+      .select("id, core_property_id").eq("id", data.implementationId).maybeSingle();
+    if (error || !proj) throw new Error("Ficha não encontrada.");
+    const total = { imported: 0, updated: 0, found: 0, removed: 0, kept: 0 };
+    if (!proj.core_property_id) return { ok: false as const, ...total };
+    const cache = await listAll(http, "reservations", { property_id: proj.core_property_id });
+    for (let m = 1; m <= 12; m++) {
+      const r = await syncProjectMonth(context, http, proj, `${data.year}-${String(m).padStart(2, "0")}`, cache);
+      for (const k of Object.keys(total) as (keyof typeof total)[]) total[k] += r[k];
+    }
+    return { ok: true as const, ...total };
+  });
+
 /** Importa apenas proprietários dos imóveis já vinculados; nunca sobrescreve dados do Admin. */
 export const importCentralOwners = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
   setResponseHeader("Cache-Control", "private, no-store");
