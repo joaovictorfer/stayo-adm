@@ -167,6 +167,7 @@
 - [x] Próximas reservas do Guia na Agenda e na Limpeza (botão Puxar próximas reservas)
 
 ## Adaptação financeira v1.2 (08/12)
+- [x] Busca com progresso/retry mensal e pool de três reservas, paginação/falhas explícitas, valores/ajustes/quitados protegidos, avisos operacionais sem sobreposição. 136 testes e fluxos simulados em 1280/390 passaram; 32 consultas reais somente de leitura B103: 31 completas, 28 pagamentos diretos confirmados e Josiane 404. Diagnóstico por registro em docs/RESERVATION-SYNC-AUDIT-2026-12-08.md; nenhuma reimportação, alteração histórica ou publicação. Configuração B103 e falhas 503 publicadas continuam pendentes de conciliação/validação externa.
 - [x] Contrato confirmado no STAYO APP 96b2f299: `GET /api/v1/finance/receivables/{id}`, `response.data`, escopo `finance:read`, versão de código `finance-v1.2.0-2026-12-08`; statement antigo apenas para titular/legado, sem caminhos presumidos.
 - [x] Apuração única em tela, lembrete e Pix; servidor valida preparação/confirmação, saldo residual preserva obrigações STAYO e origem legada permanece preliminar. Sem migração: ferramenta desativada; campos existentes preservam observações e identificam a última leitura v1.2.
 - [x] Reimportação simulada em memória: duas importações sem duplicar, atualização, ajuste manual/observação, campo ausente e falhas sem perda; 93 arquivos/582 testes e tipos passaram. Não é homologação real.

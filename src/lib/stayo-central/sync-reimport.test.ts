@@ -26,6 +26,11 @@ let rows: any[];
 let financeBody: any;
 let statementOk: boolean;
 let financeOk: boolean;
+let writeError: boolean;
+let transfers: any[];
+let tasks: any[];
+let remoteItems: any[];
+let malformedPage: boolean;
 
 async function runSync() {
   const supabase = {
@@ -33,13 +38,11 @@ async function runSync() {
     from: (table: string) => {
       if (table === "implementation_projects") return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: projectId, core_property_id: propertyId }, error: null }) }) }) };
       if (table === "implementation_contract_conditions") return { select: () => ({ eq: () => ({ limit: () => ({ maybeSingle: async () => ({ data: { payout_mode: "stayo" } }) }) }) }) };
+      if (table === "payout_transfers" || table === "op_tasks") return { select: () => ({ eq: () => ({ limit: async () => ({ data: table === "payout_transfers" ? transfers : tasks, error: null }) }) }) };
       return {
-        select: () => ({
-          in: async (_key: string, ids: string[]) => ({ data: rows.filter(r => ids.includes(r.central_reservation_id)), error: null }),
-          eq: (_key: string, id: string) => ({ not: () => ({ gte: (_k: string, from: string) => ({ lt: async (_k2: string, to: string) => ({ data: rows.filter(r => r.implementation_id === id && r.checkin_date >= from && r.checkin_date < to), error: null }) }) }) }),
-        }),
-        update: (patch: any) => ({ eq: async (_key: string, id: string) => { const index = rows.findIndex(r => r.central_reservation_id === id); if (index >= 0) rows[index] = { ...rows[index], ...patch }; return { error: null }; } }),
-        insert: async (value: any) => { rows.push({ ...value, id: `local-${rows.length + 1}` }); return { error: null }; },
+        select: () => ({ eq: (_key: string, id: string) => ({ limit: async () => ({ data: rows.filter(r => r.implementation_id === id), error: null }) }) }),
+        update: (patch: any) => ({ eq: async (_key: string, id: string) => { if (writeError) return { error: { code: "write-failed" } }; const index = rows.findIndex(r => r.central_reservation_id === id); if (index >= 0) rows[index] = { ...rows[index], ...patch }; return { error: null }; } }),
+        insert: async (value: any) => { if (writeError) return { error: { code: "write-failed" } }; rows.push({ ...value, id: `local-${rows.length + 1}` }); return { error: null }; },
         delete: () => ({ eq: async (_key: string, id: string) => { rows = rows.filter(r => r.id !== id); return { error: null }; } }),
       };
     },
@@ -50,12 +53,12 @@ async function runSync() {
 
 describe("reimportação financeira isolada (somente dados simulados)", () => {
   beforeEach(() => {
-    rows = []; financeBody = receivable(); statementOk = true; financeOk = true;
+    rows = []; financeBody = receivable(); statementOk = true; financeOk = true; writeError = false; transfers = []; tasks = []; remoteItems = [remote]; malformedPage = false;
     vi.clearAllMocks(); vi.stubEnv("STAYO_API_TOKEN", "synthetic-test-token");
     mocks.get.mockImplementation(async (path: string) => {
       if (path.endsWith("/statement")) return { ok: statementOk, data: { data: statement } };
       if (path.includes("/finance/receivables/")) return financeOk ? { ok: true, data: { data: financeBody } } : { ok: false, kind: "unavailable", status: 503 };
-      return { ok: true, data: { data: { items: [remote], page: { has_more: false } } } };
+      return { ok: true, data: { data: { items: remoteItems, page: { has_more: malformedPage } } } };
     });
   });
 
@@ -100,7 +103,35 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     await runSync();
     const before = structuredClone(rows[0]);
     statementOk = false; financeOk = false;
-    await runSync();
+    const result = await runSync();
+    expect(result).toMatchObject({ failed: 1, preserved: 1 });
     expect(rows[0]).toMatchObject({ gross_cents: before.gross_cents, cleaning_cents: before.cleaning_cents, platform_fee_cents: before.platform_fee_cents, missing_amounts: before.missing_amounts, notes: before.notes });
   });
+  it("erro de gravação é explícito e não anuncia importação", async () => {
+    writeError = true;
+    expect(await runSync()).toMatchObject({ imported: 0, failed: 1, issues: [{ kind: "write", code: "Sem código", reason: expect.any(String) }] });
+    expect(rows).toHaveLength(0);
+  });
+  it("lista incompleta interrompe o mês sem gravar nem remover", async () => {
+    await runSync(); const before = structuredClone(rows); malformedPage = true;
+    await expect(runSync()).rejects.toThrow("Paginação"); expect(rows).toEqual(before);
+  });
+  it("preserva competência com pagamento, inclusive cancelamento", async () => {
+    await runSync(); const before = structuredClone(rows); transfers = [{ competence: "2026-10" }]; remoteItems = [];
+    await runSync(); expect(rows).toEqual(before);
+    remoteItems = [remote]; financeBody = receivable(999999);
+    expect(await runSync()).toMatchObject({ protected: 1, updated: 0 }); expect(rows).toEqual(before);
+  });
+  it("preserva reserva com rotina concluída", async () => {
+    await runSync(); const before = structuredClone(rows);
+    tasks = [{ payout_reservation_id: rows[0].id, status: "concluida", completed_at: "2026-10-11T10:00:00Z" }];
+    financeBody = receivable(999999); await runSync(); expect(rows).toEqual(before);
+    remoteItems = []; await runSync(); expect(rows).toEqual(before);
+  });
+  it("campo legado ausente preserva valor salvo em vez de zerar", async () => {
+    await runSync(); rows[0].notes = null; const before = rows[0].gross_cents; financeOk = false;
+    mocks.get.mockImplementation(async (path: string) => path.endsWith("/statement") ? { ok: true, data: { data: { finance: { status: "unavailable" } } } } : path.includes("/finance/") ? { ok: false, kind: "unavailable" } : { ok: true, data: { data: { items: [remote], page: { has_more: false } } } });
+    await runSync(); expect(rows[0].gross_cents).toBe(before); expect(rows[0].missing_amounts).toContain("gross");
+  });
+
 });

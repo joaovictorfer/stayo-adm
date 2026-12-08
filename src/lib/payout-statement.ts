@@ -32,7 +32,7 @@ export function reservationSplit(r: StatementReservation, fallbackPercent: numbe
   const stayo = Math.round((base * pct) / 100);
   return { base, stayo, owner: base - stayo, pct, fee };
 }
-const REASONS: Record<string, string> = { gross: "valor bruto não informado", cleaning: "limpeza não informada", platform_fee: "taxa da plataforma a confirmar", owner_direct: "pagamento direto não informado", payout_pending: "pagamento direto sem comprovação", inconsistent: "dados inconsistentes no STAYO APP" };
+const REASONS: Record<string, string> = { gross: "valor bruto não informado", cleaning: "limpeza não informada", platform_fee: "taxa da plataforma a confirmar", owner_direct: "pagamento direto não informado", payout_pending: "pagamento direto sem comprovação", payout_flow_pending: "modalidade de repasse não configurada ou divergente; conciliação necessária", inconsistent: "dados inconsistentes no STAYO APP" };
 export interface PendingRecord { code: string; guest: string; reasons: string[] }
 /** Registros que impedem o fechamento definitivo; a lista é a mesma na tela e no PDF. */
 export function statementPendingRecords(rows: (StatementReservation & { reservation_code?: string | null; guest_name?: string; checkout_date?: string })[]): PendingRecord[] {

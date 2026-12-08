@@ -23,10 +23,10 @@ export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId }
       c.from("payout_reservations").select("*").eq("implementation_id", impl).gte("checkin_date", `${year}-01-01`).lte("checkin_date", `${year}-12-31`).order("checkin_date"),
       c.from("property_expenses").select("*").eq("implementation_id", impl).gte("occurred_on", `${year}-01-01`).lte("occurred_on", `${year}-12-31`).order("occurred_on"),
       c.from("payout_transfers").select("*").eq("implementation_id", impl).gte("competence", `${year}-01`).lte("competence", `${year}-12`).order("paid_on"),
-      c.from("implementation_contract_conditions").select("administration_fee").eq("implementation_id", impl).maybeSingle(),
+      c.from("implementation_contract_conditions").select("administration_fee,payout_mode").eq("implementation_id", impl).maybeSingle(),
     ]);
     for (const r of [res, exp, tr, cond]) if (r.error) throw r.error;
-    return { res: ((res.data ?? []) as unknown as PayoutPdfReservation[]).filter(r => !isStatementExcluded(r)), exp: exp.data ?? [], tr: tr.data ?? [], fee: Number(cond.data?.administration_fee ?? 20) };
+    return { res: ((res.data ?? []) as unknown as PayoutPdfReservation[]).filter(r => !isStatementExcluded(r)), exp: exp.data ?? [], tr: tr.data ?? [], fee: Number(cond.data?.administration_fee ?? 20), payoutMode: cond.data?.payout_mode };
   } });
   const a = useMemo(() => data.data ? computeAnnualStatement(year, data.data.fee, data.data.res, data.data.exp, data.data.tr, { includeFuture }) : null, [data.data, year, includeFuture]);
   const shown = useMemo(() => !a || !data.data ? [] : data.data.res.filter(r => a.months.some(m => m.competence === competenceOf(r.checkin_date))), [a, data.data]);
@@ -50,6 +50,7 @@ export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId }
   const T = a.totals;
   const amounts = payoutPresentation(shown, data.data?.fee ?? 20);
   return <div className="grid gap-4">
+    {!data.data?.payoutMode && shown.some(r => r.channel === "airbnb") && <p role="alert" className="border-l-2 border-destructive bg-muted p-3 text-sm"><b>Modalidade de repasse não configurada.</b> As reservas Airbnb mantêm o fluxo anterior; atualizar valores não confirma quem recebeu nem altera automaticamente a modalidade. Confira a divisão direta no STAYO APP antes do fechamento.</p>}
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-card p-4">
       <label className="flex items-center gap-3 text-sm"><Switch checked={includeFuture} onCheckedChange={setIncludeFuture} aria-label="Incluir meses futuros" />Incluir meses futuros (previstos)</label>
       <Button className="payout-primary h-11" disabled={generating || data.isFetching} onClick={runPdf}><FileDown />{generating ? "Gerando PDF…" : `Gerar informe anual${a.isFinalBalance ? "" : " preliminar"} ${year}`}</Button>
@@ -65,6 +66,7 @@ export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId }
       <M tone="balance" icon={<Wallet />} label="Repassado pela STAYO" value={brl(T.transferred)} />
     </div>
     <section className="rounded-md border bg-card p-4">
+      <details className="mb-4 border-b pb-3"><summary className="cursor-pointer text-sm font-semibold">Registros pendentes ({a.months.reduce((count, m) => count + m.statement.pendingRecords.length, 0)})</summary><ul className="mt-3 grid gap-2 text-xs">{a.months.flatMap(m => m.statement.pendingRecords.map(p => <li key={m.competence + p.code}>{monthName(m.competence)} · {p.code} · {p.guest || "Sem nome"} — {p.reasons.join("; ")}</li>))}</ul></details>
       <h3 className="mb-3 font-semibold">Resumo do ano</h3>
       <dl className="grid gap-1 text-sm">
         {([["Valor líquido de hospedagem das reservas", amounts.net], [`Parte STAYO (${data.data?.fee}%) · calculada`, amounts.stayo], [`Parte do proprietário (${100 - (data.data?.fee ?? 20)}%) · calculada`, amounts.owner], ["Recebido pelo proprietário diretamente na plataforma · confirmado", amounts.ownerDirectConfirmed], ["(−) Despesas do proprietário", -T.expenseTotal], ["(−) Repasses realizados pela STAYO", -T.transferred], [`${a.isFinalBalance ? "" : "Preliminar · "}${T.balance < 0 ? "Saldo residual a compensar" : "Saldo residual a repassar"}`, Math.abs(T.balance)]] as const).map(([l, v]) =>

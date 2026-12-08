@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { toast } from "sonner";
+import { useServerFn } from "@tanstack/react-start";
 
 import { Button } from "@/components/ui/button";
 import { localISODate } from "@/lib/local-date";
@@ -11,18 +12,20 @@ import { syncUpcomingReservations } from "@/lib/stayo-central/sync.functions";
 export function SyncUpcomingButton() {
   const qc = useQueryClient();
   const silent = useRef(false);
+  const [warning, setWarning] = useState<string | null>(null);
+  const sync = useServerFn(syncUpcomingReservations);
   const run = useMutation({
-    mutationFn: () => syncUpcomingReservations({ data: { today: localISODate(), months: 3 } }),
+    mutationFn: () => sync({ data: { today: localISODate(), months: 3 } }),
     onSuccess: (r) => {
-      if (silent.current) { silent.current = false; for (const k of ["op-cleaning", "op-tasks", "op-movements"]) qc.invalidateQueries({ queryKey: [k] }); if (r.imported) toast.success(`${r.imported} reserva(s) nova(s) do Guia.`); return; }
+      if (silent.current) { silent.current = false; for (const k of ["op-cleaning", "op-tasks", "op-movements"]) qc.invalidateQueries({ queryKey: [k] }); if (r.failed) { sessionStorage.removeItem("stayo-sync-upcoming-at"); setWarning("Busca automática parcial; tente puxar novamente."); } else { setWarning(null); if (r.imported) toast.success(`${r.imported} reserva(s) nova(s) do Guia.`); } return; }
       for (const k of ["op-cleaning", "op-tasks", "op-movements"]) qc.invalidateQueries({ queryKey: [k] });
       const parts = [`${r.imported} nova(s)`, `${r.updated} atualizada(s)`];
       if (r.removed) parts.push(`${r.removed} removida(s) por cancelamento`);
-      toast.success(`Reservas de ${r.properties} imóvel(is): ${parts.join(", ")}.`);
+      if (r.failed) setWarning(`Busca parcial: ${r.failed} falha(s); registros anteriores preservados.`);
+      else { setWarning(null); toast.success(`Reservas de ${r.properties} imóvel(is): ${parts.join(", ")}.`); }
       if (r.kept) toast.warning(`${r.kept} reserva(s) com valor ajustado não está(ão) mais no Guia; revise nos repasses.`);
-      if (r.failed) toast.error(`${r.failed} imóvel(is) não puderam ser consultados agora.`);
     },
-    onError: (e) => { if (silent.current) { silent.current = false; return; } toast.error((e as Error).message); },
+    onError: (e) => { sessionStorage.removeItem("stayo-sync-upcoming-at"); silent.current = false; setWarning((e as Error).message); },
   });
   // Busca sozinha ao abrir a tela (no máximo a cada 5 min por navegador); a recorrência de 15 min cobre o resto.
   useEffect(() => {
@@ -31,7 +34,7 @@ export function SyncUpcomingButton() {
     sessionStorage.setItem(k, String(Date.now())); silent.current = true; run.mutate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  return <Button variant="outline" disabled={run.isPending} onClick={() => run.mutate()}>
+  return <div className="grid max-w-full gap-1"><Button variant="outline" disabled={run.isPending} onClick={() => run.mutate()}>
     <RefreshCw className={`size-4 ${run.isPending ? "animate-spin" : ""}`} />{run.isPending ? "Buscando reservas…" : "Puxar próximas reservas"}
-  </Button>;
+  </Button>{warning && <p role="status" className="max-w-72 text-xs text-destructive">{warning}</p>}</div>;
 }

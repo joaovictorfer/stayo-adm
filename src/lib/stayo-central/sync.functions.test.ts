@@ -33,7 +33,8 @@ async function sync(titular: Record<string, unknown>, existing = true, statement
     from: (table: string) => {
       if (table === "implementation_projects") return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: projectId, core_property_id: propertyId }, error: null }) }) }) };
       if (table === "implementation_contract_conditions") return { select: () => ({ eq: () => ({ limit: () => ({ maybeSingle: async () => ({ data: { payout_mode: "platform_auto" } }) }) }) }) };
-      return { ...writes, delete: deleteRow, select: () => ({ in: async () => ({ data: existing ? [{ central_reservation_id: reservationId }] : [] }), eq: () => ({ not: () => ({ gte: () => ({ lt: async () => ({ data: localRows }) }) }) }) }) };
+      if (table === "payout_transfers" || table === "op_tasks") return { select: () => ({ eq: () => ({ limit: async () => ({ data: [], error: null }) }) }) };
+      return { ...writes, delete: deleteRow, select: () => ({ eq: () => ({ limit: async () => ({ data: [...(existing ? [{ id: "r-valid", implementation_id: projectId, checkin_date: "2026-10-07", central_reservation_id: reservationId, payout_flow: "platform_auto", owner_direct_cents: 0 }] : []), ...localRows] }) }) }) };
     },
   };
   mocks.get.mockImplementation(async (path: string) => path.endsWith("/statement")
@@ -53,7 +54,7 @@ describe("Central reservation CPF import", () => {
   });
 
   it("marks missing individual payment instead of retaining a real-looking zero", async () => {
-    expect(await sync({ status: "resolved" })).toMatchObject({ owner_direct_cents: 0, missing_amounts: expect.arrayContaining(["owner_direct", "legacy_unreconciled"]) });
+    expect(await sync({ status: "resolved" }, false)).toMatchObject({ owner_direct_cents: 0, missing_amounts: expect.arrayContaining(["owner_direct", "legacy_unreconciled"]) });
   });
 
   it("imports the titular CPF on new reservations without changing payout routing", async () => {
@@ -69,13 +70,15 @@ describe("Central reservation CPF import", () => {
   });
   it("removes imported reservations no longer valid in the Guide, keeping manually adjusted ones", async () => {
     localRows = [
-      { id: "r-valid", central_reservation_id: reservationId, manual_amounts: [] },
-      { id: "r-cancelled", central_reservation_id: "cancelled-id", manual_amounts: [] },
-      { id: "r-manual", central_reservation_id: "moved-id", manual_amounts: ["gross"] },
+      { id: "r-valid", central_reservation_id: reservationId, manual_amounts: [], checkin_date: "2026-10-07" },
+      { id: "r-cancelled", central_reservation_id: "cancelled-id", manual_amounts: [], checkin_date: "2026-10-07" },
+      { id: "r-manual", central_reservation_id: "moved-id", manual_amounts: ["gross"], checkin_date: "2026-10-07" },
     ];
     await sync({});
     expect(lastDelete).toHaveBeenCalledTimes(1);
-    const eq = lastDelete!.mock.results[0]!.value.eq;
+    const result = lastDelete?.mock.results[0];
+    expect(result).toBeDefined();
+    const eq = result?.value.eq;
     expect(eq).toHaveBeenCalledWith("id", "r-cancelled");
   });
 });
