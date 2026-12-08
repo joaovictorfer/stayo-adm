@@ -34,6 +34,14 @@ const channelOf = (c: string) => {
 const cents = (m: any): number | null => (typeof m?.cents === "number" && m.cents >= 0 ? m.cents : null);
 
 /** Importa (sem duplicar, por central_reservation_id) as reservas de um imóvel num mês; preserva valores ajustados manualmente. */
+/** CPF válido ou documento estrangeiro informado pelo App; ausência nunca apaga o que já está salvo. */
+export function titularIdentity(titular: any): Record<string, string> {
+  if (titular?.status !== "resolved") return {};
+  if (typeof titular.cpf === "string" && isValidCpf(titular.cpf)) return { guest_cpf: titular.cpf.replace(/\D/g, "") };
+  if (titular.document_status === "non_cpf_document" && typeof titular.document === "string" && titular.document.trim()) return { guest_document: titular.document.trim().slice(0, 40) };
+  return {};
+}
+
 export async function syncProjectMonth(context: any, http: any, proj: { id: string; core_property_id: string | null }, month: string, cache?: any[], options: { fresh?: boolean } = {}) {
   const data = { month };
   const totals = emptySyncTotals();
@@ -58,7 +66,7 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
   // Provider reads run in a three-slot pool; database writes happen afterwards.
   const readings = await mapSyncPool(rows, async (r: any) => {
     const saved = known.get(r.id);
-    if (protectedRow(saved)) return { r, protected: true as const };
+    if (protectedRow(saved)) return { r, protected: true as const, st: await http.get(`/admin/reservations/${r.id}/statement`, loose) };
     const [st, financeResult] = await Promise.all([
       http.get(`/admin/reservations/${r.id}/statement`, loose),
       http.get(`${FINANCE_RECEIVABLE_PATH}/${r.id}`, loose),
@@ -70,7 +78,13 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
   totals.found -= outsideFinance.size;
   for (const reading of readings) {
       const { r } = reading;
-      if (reading.protected) { totals.protected++; continue; }
+      if (reading.protected) {
+        totals.protected++;
+        // Registro protegido só recebe a identidade do titular (CPF/documento); valores ficam intactos.
+        const identity = reading.st.ok ? titularIdentity(reading.st.data.data?.titular_guest) : {};
+        if (Object.keys(identity).length) await context.supabase.from("payout_reservations").update(identity).eq("central_reservation_id", r.id);
+        continue;
+      }
       if (outsideFinance.has(r.id)) continue;
       const { st, financeResult } = reading;
       const issue = (kind: SyncIssue["kind"], reason: string) => totals.issues.push({ code: r.reservation_code ?? r.external_reservation_id ?? "Sem código", kind, reason });
@@ -90,9 +104,7 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
       };
       // Um CPF omitido, restrito ou inválido nunca apaga o documento salvo.
       const titular = st.ok ? st.data.data?.titular_guest : null;
-      if (titular?.status === "resolved" && typeof titular.cpf === "string" && isValidCpf(titular.cpf)) {
-        base["guest_cpf"] = titular.cpf.replace(/\D/g, "");
-      }
+      Object.assign(base, titularIdentity(titular));
       const missing: string[] = [];
       const manual: string[] = savedRow?.manual_amounts ?? [];
       const receivable = financeResult.ok && financeResult.data.data?.reservation_id === r.id ? financeResult.data.data : null;

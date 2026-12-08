@@ -6,7 +6,7 @@ import { payoutPresentation, payoutHasUnresolvedFlow } from "../payout-presentat
 import type { PayoutSignature } from "./payout-signature";
 
 export interface PayoutPdfReservation extends StatementReservation {
-  reservation_code: string | null; channel: string; guest_name: string; guest_cpf: string | null; checkout_date: string;
+  reservation_code: string | null; channel: string; guest_name: string; guest_cpf: string | null; guest_document?: string | null; checkout_date: string;
 }
 export interface PayoutPdfExpense extends StatementExpense { description: string; category: string }
 export interface PayoutPdfTransfer extends StatementTransfer { paid_on: string; method: string }
@@ -34,9 +34,10 @@ export function payoutDeclarations(opts: { hasAirbnbDirect: boolean; partial: bo
     opts.partial ? "Documento parcial: há registros pendentes de conciliação listados acima; os valores não representam fechamento definitivo." : "",
   ].filter(Boolean);
 }
-export function payoutPdfCpf(value: string | null) {
+export function payoutPdfCpf(value: string | null, foreignDocument?: string | null) {
   const digits = value?.replace(/\D/g, "") ?? "";
-  return digits.length === 11 ? digits.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4") : "Não informado";
+  if (digits.length === 11) return digits.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4");
+  return foreignDocument ? `Doc. estrangeiro ${foreignDocument}` : "Não informado";
 }
 export function payoutPdfAmount(r: PayoutPdfReservation, key: string, cents: number) {
   return r.missing_amounts?.includes(key) ? "Não informado" : money(cents);
@@ -210,7 +211,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
       const split = payoutPdfSplit(r, pct);
       const miss = r.missing_amounts?.some(k => ["gross", "cleaning", "platform_fee"].includes(k));
       if (miss) unknown = true;
-      const vals = [r.guest_name, payoutPdfCpf(r.guest_cpf), `${date(r.checkin_date)} a ${date(r.checkout_date)}`, channels[r.channel] || "Outro",
+      const vals = [r.guest_name, payoutPdfCpf(r.guest_cpf, r.guest_document), `${date(r.checkin_date)} a ${date(r.checkout_date)}`, channels[r.channel] || "Outro",
         miss ? "Não informado" : money(split.base), miss ? "Não informado" : split.pct === pct ? money(split.stayo) : `${split.pct}% · ${money(split.stayo)}`, miss ? "Não informado" : split.pct === pct ? money(split.owner) : `${100 - split.pct}% · ${money(split.owner)}`];
       const h = Math.max(...vals.map((v, k) => { const c = cols[k]!; return wrap(v, 8, body, c.w).length * 11; })) + 10;
       if (y + h > H - 70) { newPage(); tableHead(); }

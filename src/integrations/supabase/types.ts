@@ -3617,6 +3617,7 @@ export type Database = {
           created_by: string | null
           gross_cents: number
           guest_cpf: string | null
+          guest_document: string | null
           guest_name: string
           id: string
           implementation_id: string
@@ -3640,6 +3641,7 @@ export type Database = {
           created_by?: string | null
           gross_cents?: number
           guest_cpf?: string | null
+          guest_document?: string | null
           guest_name: string
           id?: string
           implementation_id: string
@@ -3662,6 +3664,7 @@ export type Database = {
           created_by?: string | null
           gross_cents?: number
           guest_cpf?: string | null
+          guest_document?: string | null
           guest_name?: string
           id?: string
           implementation_id?: string

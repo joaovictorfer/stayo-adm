@@ -155,7 +155,7 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
     const comp = competenceOf(r.checkin_date);
     const split = payoutPdfSplit(r, pct);
     const miss = r.missing_amounts?.some(k => ["gross", "cleaning", "platform_fee"].includes(k));
-    const vals = [r.guest_name, payoutPdfCpf(r.guest_cpf), `${date(r.checkin_date)} a ${date(r.checkout_date)}`, channels[r.channel] || "Outro",
+    const vals = [r.guest_name, payoutPdfCpf(r.guest_cpf, r.guest_document), `${date(r.checkin_date)} a ${date(r.checkout_date)}`, channels[r.channel] || "Outro",
       miss ? "Não informado" : money(split.base), miss ? "Não informado" : split.pct === pct ? money(split.stayo) : `${split.pct}% · ${money(split.stayo)}`, miss ? "Não informado" : split.pct === pct ? money(split.owner) : `${100 - split.pct}% · ${money(split.owner)}`];
     const h = Math.max(...vals.map((v, k) => wrap(v, 8, body, rc[k]!.w).length * 11)) + 10;
     if (comp !== current) { current = comp; space(60 + h); y += 6; y += text(monthName(comp).toUpperCase(), M, y, 9, heading, C.cobalt) + 2; head(); }

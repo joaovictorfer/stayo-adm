@@ -1,0 +1,1 @@
+ALTER TABLE public.payout_reservations ADD COLUMN IF NOT EXISTS guest_document text;
