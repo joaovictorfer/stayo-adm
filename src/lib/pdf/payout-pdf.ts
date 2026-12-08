@@ -1,6 +1,6 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
-import { computeStatement, competenceOf, type StatementReservation, type StatementExpense, type StatementTransfer } from "../payout-statement";
+import { computeStatement, competenceOf, isStatementExcluded, reservationSplit, type StatementReservation, type StatementExpense, type StatementTransfer } from "../payout-statement";
 import { hasCurrentFinanceContract } from "../finance-contract-version";
 import type { PayoutSignature } from "./payout-signature";
 
@@ -32,28 +32,28 @@ export function payoutPdfAmount(r: PayoutPdfReservation, key: string, cents: num
   return r.missing_amounts?.includes(key) ? "Não informado" : money(cents);
 }
 export function payoutPdfReadiness(input: Pick<PayoutPdfInput, "reservations" | "competence">) {
-  return input.reservations.filter(r => competenceOf(r.checkin_date) === input.competence)
+  return input.reservations.filter(r => competenceOf(r.checkin_date) === input.competence && !isStatementExcluded(r))
     .every(r => (r.missing_amounts?.length ?? 0) === 0 && (!r.central_reservation_id || hasCurrentFinanceContract(r)));
 }
 /** Divisão contratual por reserva: base = diárias líquidas (bruto − limpeza − taxa do canal). */
 export function payoutPdfSplit(r: PayoutPdfReservation, adminFeePercent: number) {
-  const base = Math.max(0, r.gross_cents - r.cleaning_cents - r.platform_fee_cents);
-  const stayo = Math.round((base * adminFeePercent) / 100);
-  return { base, stayo, owner: base - stayo };
+  const { base, stayo, owner, pct } = reservationSplit(r, adminFeePercent);
+  return { base, stayo, owner, pct };
 }
 
 /** Presentation totals reuse the selected statement; receipts are never inferred from a contractual split. */
 export function payoutPdfBalance(input: Pick<PayoutPdfInput, "competence" | "adminFeePercent" | "reservations" | "expenses" | "transfers">) {
-  const rows = input.reservations.filter(r => competenceOf(r.checkin_date) === input.competence);
+  const rows = input.reservations.filter(r => competenceOf(r.checkin_date) === input.competence && !isStatementExcluded(r));
   const statement = computeStatement(input.competence, input.adminFeePercent, rows, input.expenses, input.transfers);
   const direct = rows.filter(r => r.payout_flow === "platform_auto");
-  const received = (reservations: PayoutPdfReservation[]) => reservations.some(r => r.missing_amounts?.includes("owner_direct"))
+  const received = (reservations: PayoutPdfReservation[]) => reservations.some(r => r.missing_amounts?.includes("owner_direct") || r.missing_amounts?.includes("payout_pending"))
     ? null : reservations.reduce((sum, r) => sum + r.owner_direct_cents, 0);
   const directReceived = received(direct);
   return {
     reservationCount: rows.length,
     totalReservations: rows.reduce((sum, r) => sum + payoutPdfSplit(r, input.adminFeePercent).base, 0),
     airbnbReceived: received(direct.filter(r => r.channel === "airbnb")),
+    autoConfirmed: directReceived,
     totalReceived: directReceived === null ? null : directReceived + statement.transferred,
     closingAmount: statement.ownerShare - statement.expenseTotal,
     // Automatic flows are settled outside STAYO; use documented receipts, not an estimated contractual entitlement.
@@ -66,7 +66,8 @@ export function payoutPdfBalance(input: Pick<PayoutPdfInput, "competence" | "adm
 
 /** Browser-safe renderer: no database, public link, upload or financial writes. */
 export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Array> {
-  if (!payoutPdfReadiness(input)) throw new Error("Resolva as pendências financeiras e a conciliação da integração antes de gerar o PDF mensal.");
+  // Com pendências o documento é emitido como PARCIAL e lista os registros; nunca é apresentado como definitivo.
+  const partial = !payoutPdfReadiness(input) || !payoutPdfBalance(input).statement.isFinalBalance;
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   const body = await doc.embedFont(input.assets?.bodyFont ?? StandardFonts.Helvetica, { subset: true });
@@ -78,7 +79,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   const colors = Object.fromEntries(Object.entries(input.palette).map(([k, v]) => [k, rgb(...v)])) as Record<keyof PayoutPdfPalette, ReturnType<typeof rgb>>;
   const issued = input.issuedAt ?? new Date();
   const monthLabel = new Date(`${input.competence}-01T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
-  const rows = input.reservations.filter(r => competenceOf(r.checkin_date) === input.competence);
+  const rows = input.reservations.filter(r => competenceOf(r.checkin_date) === input.competence && !isStatementExcluded(r));
   const expenses = input.expenses.filter(e => competenceOf(e.occurred_on) === input.competence);
   const transfers = input.transfers.filter(t => t.competence === input.competence);
   const balance = payoutPdfBalance(input);
@@ -124,7 +125,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
     const headerHeight = 58;
     rect(0, 0, W, headerHeight, colors.navy);
     if (logo) { const d = logo.scaleToFit(52, 38); page.drawImage(logo, { x: M, y: H - headerHeight / 2 - d.height / 2, width: d.width, height: d.height }); }
-    text("RELATÓRIO DE REPASSE", M + 88, 17, 15, heading, colors.onSolid, CW - 100);
+    text(partial ? "RELATÓRIO DE REPASSE · PARCIAL" : "RELATÓRIO DE REPASSE", M + 88, 17, 15, heading, colors.onSolid, CW - 100);
     rect(M + 88, 38, 44, 2, colors.gold);
     y = headerHeight + 14;
     if (first) {
@@ -167,67 +168,71 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   const pct = input.adminFeePercent;
   const rightAt = (value: string, edge: number, top: number, size: number, font: PDFFont, color: ReturnType<typeof rgb>) =>
     text(value, edge - font.widthOfTextAtSize(value, size), top, size, font, color);
-  /** Compact bands share the same measured layout for both payout capabilities. */
+  /** Tabela do demonstrativo: Hóspede | CPF | Entrada e saída | Plataforma | Bruto para divisão | STAYO | Proprietário. */
+  const cols = [
+    { l: "Hóspede", x: M + 6, w: 118 }, { l: "CPF", x: M + 128, w: 70 }, { l: "Entrada e saída", x: M + 200, w: 62 },
+    { l: "Plataforma", x: M + 264, w: 50 }, { l: "Bruto para divisão", x: M + 316, w: 72, r: true },
+    { l: "STAYO", x: M + 392, w: 70, r: true }, { l: "Proprietário", x: M + 466, w: CW - 472, r: true },
+  ];
+  const cell = (v: string, c: (typeof cols)[number], top: number, size: number, font: PDFFont, color: ReturnType<typeof rgb>) => {
+    if (!c.r) return text(v, c.x, top, size, font, color, c.w);
+    const lines = wrap(v, size, font, c.w);
+    lines.forEach((l, i) => page.drawText(l, { x: c.x + c.w - font.widthOfTextAtSize(l, size), y: H - top - size - i * (size + 3), size, font, color }));
+    return lines.length * (size + 3);
+  };
+  const tableHead = () => {
+    rounded(M, y, CW, 24, colors.navy, 4);
+    cols.forEach(c => cell(c.l, c, y + 8, 7, heading, colors.onSolid));
+    y += 28;
+  };
   const table = (title: string, flow: "stayo" | "platform_auto") => {
     const selected = rows.filter(r => r.payout_flow === flow);
     if (!selected.length) return;
-    const directFlow = flow === "platform_auto";
-    space(110);
-    const titleHeight = text(title, M, y, 11, heading, colors.navy, CW * 0.55);
-    right(`PARTICIPAÇÃO CALCULADA · STAYO ${pct}% / PROPRIETÁRIO ${100 - pct}%`, y + 2, 7, body, colors.muted);
-    y += titleHeight + 12;
-    if (directFlow) y += text("A divisão abaixo é calculada; somente o símbolo verde indica pagamento direto confirmado.", M, y, 8, body, colors.muted) + 6;
-    const firstEdge = M + 288, midEdge = M + 397, lastEdge = W - M - 10;
-    const columns = [{ label: "Valor total", edge: firstEdge }, { label: `STAYO · ${pct}%`, edge: midEdge }, { label: `Proprietário · ${100 - pct}%`, edge: lastEdge }];
-    const labelW = 190;
-    let sumFirst = 0, sumMid = 0, sumLast = 0;
+    space(90);
+    y += text(title, M, y, 11, heading, colors.navy, CW) + 4;
+    if (flow === "platform_auto") y += text("Recebido pelo proprietário diretamente na plataforma: valores calculados, não são dívida da STAYO.", M, y, 8, body, colors.muted, CW) + 4;
+    tableHead();
+    let sb = 0, ss = 0, so = 0, unknown = false;
     selected.forEach((r, i) => {
-      const nameLines = wrap(r.guest_name, 11, heading, labelW).length;
-      const cpfText = `CPF ${payoutPdfCpf(r.guest_cpf)} · ${date(r.checkin_date).slice(0, 5)}–${date(r.checkout_date).slice(0, 5)}`;
-      const codeText = `${r.reservation_code || "Sem código"} · ${channels[r.channel] || "Outro"}`;
-      const codeHeight = wrap(codeText, 8, heading, labelW - (r.channel === "airbnb" ? 16 : 0)).length * 12;
-      const cpfLines = wrap(cpfText, 9, body, labelW).length;
-      const height = Math.max(56, 18 + codeHeight + nameLines * 15 + cpfLines * 13);
-      space(height + (i === selected.length - 1 ? 48 : 7));
-      rounded(M, y, CW, height, colors.soft, 5);
-      const channelColor = r.channel === "airbnb" ? colors.coral : r.channel === "direta" ? colors.gold : colors.cobalt;
-      rounded(M + 2, y + 9, 2.5, height - 18, channelColor, 1.25);
-      if (r.channel === "airbnb") airbnbIcon(M + 10, y + 7, 11);
-      text(codeText, M + (r.channel === "airbnb" ? 26 : 10), y + 8, 8, heading, channelColor, labelW - (r.channel === "airbnb" ? 16 : 0));
-      text(r.guest_name, M + 10, y + 8 + codeHeight, 11, heading, colors.navy, labelW);
-      text(cpfText, M + 10, y + 8 + codeHeight + nameLines * 15, 9, body, colors.muted, labelW);
-      columns.forEach(c => text(c.label, c.edge - 72, y + 13, 7.5, body, colors.muted));
       const split = payoutPdfSplit(r, pct);
-      const cells = [{ v: money(split.base), edge: firstEdge, last: false }, { v: money(split.stayo), edge: midEdge, last: false }, { v: money(split.owner), edge: lastEdge, last: true }];
-      cells.forEach(c => text(c.v, c.edge - 72, y + 28, 11.5, heading, c.last ? colors.cobalt : colors.navy));
-      if (directFlow) {
-        const confirmed = !r.missing_amounts?.includes("owner_direct") && r.owner_direct_cents > 0;
-        if (confirmed) {
-          const amountWidth = heading.widthOfTextAtSize(money(split.owner), 11.5);
-          const markerX = lastEdge - 72 + amountWidth + 10, markerTop = y + 31;
-          const paidColor = colors.success ?? colors.cobalt;
-          page.drawCircle({ x: markerX, y: H - markerTop - 4, size: 4.5, color: paidColor });
-          page.drawLine({ start: { x: markerX - 2, y: H - markerTop - 4 }, end: { x: markerX - 0.5, y: H - markerTop - 5.5 }, thickness: 0.8, color: colors.onSolid });
-          page.drawLine({ start: { x: markerX - 0.5, y: H - markerTop - 5.5 }, end: { x: markerX + 2.5, y: H - markerTop - 2.5 }, thickness: 0.8, color: colors.onSolid });
-        }
-      }
-      sumFirst += split.base; sumMid += split.stayo; sumLast += split.owner;
-      y += height + 7;
+      const miss = r.missing_amounts?.some(k => ["gross", "cleaning", "platform_fee"].includes(k));
+      if (miss) unknown = true;
+      const vals = [r.guest_name, payoutPdfCpf(r.guest_cpf), `${date(r.checkin_date)} a ${date(r.checkout_date)}`, channels[r.channel] || "Outro",
+        miss ? "Não informado" : money(split.base), miss ? "Não informado" : `${split.pct}% · ${money(split.stayo)}`, miss ? "Não informado" : `${100 - split.pct}% · ${money(split.owner)}`];
+      const h = Math.max(...vals.map((v, k) => { const c = cols[k]!; return wrap(v, 8, body, c.w).length * 11; })) + 10;
+      if (y + h > H - 70) { newPage(); tableHead(); }
+      if (i % 2 === 0) rect(M, y, CW, h, colors.soft);
+      vals.forEach((v, k) => cell(v, cols[k]!, y + 5, 8, k === 0 || k >= 4 ? heading : body, k === 6 ? colors.cobalt : colors.ink));
+      y += h;
+      sb += split.base; ss += split.stayo; so += split.owner;
     });
-    space(52);
-    rounded(M + 3, y, CW - 6, 38, colors.navy, 5, true);
-    text(directFlow ? "TOTAL · PAGAMENTO PELA PLATAFORMA" : "TOTAL · RECEBIDAS PELA STAYO", M + 12, y + 9, 9, heading, colors.onSolid);
-    text(`${selected.length} ${selected.length === 1 ? "reserva" : "reservas"}`, M + 12, y + 22, 8, body, colors.onSolid);
-    const totals = [{ l: "Valor total", v: sumFirst, edge: firstEdge }, { l: `STAYO · ${pct}%`, v: sumMid, edge: midEdge }, { l: `Proprietário · ${100 - pct}%`, v: sumLast, edge: lastEdge }];
-    totals.forEach(t => {
-      rightAt(t.l, t.edge, y + 8, 8, body, colors.onSolid);
-      rightAt(money(t.v), t.edge, y + 20, 12, heading, colors.onSolid);
-    });
-    y += 54;
+    space(34);
+    rounded(M, y + 2, CW, 26, colors.navy, 4);
+    text(`TOTAL · ${selected.length} ${selected.length === 1 ? "reserva" : "reservas"}`, M + 6, y + 10, 8, heading, colors.onSolid, 200);
+    [[sb, 4], [ss, 5], [so, 6]].forEach(([v, k]) => cell(unknown ? "Não informado" : money(v!), cols[k!]!, y + 10, 8, heading, colors.onSolid));
+    y += 40;
   };
   table("Reservas recebidas pela STAYO", "stayo");
   table("Repasse direto pela plataforma", "platform_auto");
 
+  if (s.autoCount > 0) {
+    space(70);
+    section("Pagamentos diretos ao proprietário");
+    line("Valor calculado do proprietário", money(s.autoOwnerCalculated));
+    line("Pagamento confirmado", balance.autoConfirmed === null ? "Não informado" : money(balance.autoConfirmed));
+    line("Pendente de comprovação", money(s.autoOwnerUnproven), true);
+    y += 10;
+  }
+  if (s.pendingRecords.length) {
+    space(60);
+    section("Registros pendentes · documento parcial");
+    for (const p of s.pendingRecords) {
+      const label = `${p.code} · ${p.guest || "Sem nome"} — ${p.reasons.join("; ")}`;
+      space(wrap(label, 9, body, CW).length * 13 + 6);
+      y += text(label, M, y, 9, body, colors.ink, CW) + 4;
+    }
+    y += 10;
+  }
   if (!rows.length) y += text("Nenhuma reserva neste mês.", M, y, 10, body, colors.muted) + 16;
   if (expenses.length) section("Despesas do mês");
   for (const e of expenses) {
@@ -294,7 +299,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   pages.forEach((p, i) => {
     page = p;
     page.drawLine({ start: { x: M, y: 44 }, end: { x: W - M, y: 44 }, thickness: 0.5, color: colors.border });
-    text(`Emitido em ${issued.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}${input.previewLabel ? " · PRÉVIA NÃO ASSINADA" : ""}`, M, H - 34, 8, body, colors.muted);
+    text(`Emitido em ${issued.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}${input.previewLabel ? " · PRÉVIA NÃO ASSINADA" : ""}${partial ? " · PARCIAL" : " · DEFINITIVO"}`, M, H - 34, 8, body, colors.muted);
     right(`Página ${i + 1} de ${pages.length}`, H - 34, 8, body, colors.muted);
   });
   doc.setTitle(`Relatório de repasse — ${input.property} — ${monthLabel}`);

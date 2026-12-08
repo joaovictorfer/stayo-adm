@@ -5,7 +5,7 @@ import { FileDown, CalendarDays, Wallet, Coins, CreditCard } from "lucide-react"
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
-import { computeAnnualStatement, competenceOf, compactCompetences } from "@/lib/payout-statement";
+import { computeAnnualStatement, competenceOf, compactCompetences, isStatementExcluded } from "@/lib/payout-statement";
 import type { PayoutPdfReservation } from "@/lib/pdf/payout-pdf";
 import type { PayoutSignature } from "@/lib/pdf/payout-signature";
 
@@ -26,7 +26,7 @@ export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId, 
       c.from("implementation_contract_conditions").select("administration_fee").eq("implementation_id", impl).maybeSingle(),
     ]);
     for (const r of [res, exp, tr, cond]) if (r.error) throw r.error;
-    return { res: (res.data ?? []) as unknown as PayoutPdfReservation[], exp: exp.data ?? [], tr: tr.data ?? [], fee: Number(cond.data?.administration_fee ?? 20) };
+    return { res: ((res.data ?? []) as unknown as PayoutPdfReservation[]).filter(r => !isStatementExcluded(r)), exp: exp.data ?? [], tr: tr.data ?? [], fee: Number(cond.data?.administration_fee ?? 20) };
   } });
   const a = useMemo(() => data.data ? computeAnnualStatement(year, data.data.fee, data.data.res, data.data.exp, data.data.tr, { includeFuture }) : null, [data.data, year, includeFuture]);
   const shown = useMemo(() => !a || !data.data ? [] : data.data.res.filter(r => a.months.some(m => m.competence === competenceOf(r.checkin_date))), [a, data.data]);

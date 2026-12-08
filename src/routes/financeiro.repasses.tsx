@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput, MoneyCentsInput, parseMoneyText, formatMoneyText } from "@/components/ui/money-input";
 import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
-import { computeStatement, competenceOf, previousCompetence, type PayoutFlow } from "@/lib/payout-statement";
+import { computeStatement, competenceOf, isStatementExcluded, previousCompetence, type PayoutFlow } from "@/lib/payout-statement";
 import { payoutPdfReadiness, payoutPdfSplit, payoutPdfBalance, type PayoutPdfReservation } from "@/lib/pdf/payout-pdf";
 import { listImplementationCoverUrls } from "@/lib/api/implementation-covers";
 import { PayoutPropertyPicker, PayoutPropertyPhoto, payoutPropertyName } from "@/components/admin/PayoutPropertyPicker";
@@ -115,7 +115,7 @@ function Page() {
   const [generating, setGenerating] = useState(false);
   const pdfReady = !!data.data && payoutPdfReadiness({ competence: month, reservations: data.data.res as PayoutPdfReservation[] });
   const runPdf = async () => {
-    if (!selectedProperty || !data.data || !pdfReady) return;
+    if (!selectedProperty || !data.data) return;
     setGenerating(true);
     try {
       const snapshot = data.data;
@@ -145,7 +145,7 @@ function Page() {
       {impl && <div className="payout-filter-actions">
         <Button variant="outline" size="icon" className="h-11 w-11" disabled={syncing} onClick={runOwners} title="Importar proprietários vinculados" aria-label="Importar proprietários vinculados"><Users /></Button>
         <Button className="payout-primary h-11" disabled={!impl || syncing} onClick={runSync}><RefreshCw className={syncing ? "animate-spin" : ""} /> Atualizar reservas</Button>
-        {period === "mes" && <Button variant="outline" className="h-11" disabled={!impl || !pdfReady || data.isFetching || generating || syncing} onClick={runPdf} title={!pdfReady && impl ? "Complete os valores ausentes antes de gerar o PDF" : "Baixar relatório mensal com CPF completo"}><FileDown />{generating ? "Gerando PDF…" : "Gerar PDF"}</Button>}
+        {period === "mes" && <Button variant="outline" className="h-11" disabled={!impl || data.isFetching || generating || syncing} onClick={runPdf} title={!pdfReady || !s?.isFinalBalance ? "Há pendências: o PDF sai como parcial, com a lista de registros" : "Baixar relatório mensal definitivo"}><FileDown />{generating ? "Gerando PDF…" : !pdfReady || !s?.isFinalBalance ? "Gerar PDF parcial" : "Gerar PDF"}</Button>}
       </div>}
     </div>
 
@@ -169,13 +169,13 @@ function Page() {
     : data.isError ? <p role="alert" className="text-sm text-destructive">Não foi possível carregar. Verifique se você tem acesso ao financeiro.</p>
     : !data.data || !s ? <p className="text-sm text-muted-foreground">Carregando…</p> : <>
       <div className="payout-metrics grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric tone="navy" icon={<CalendarDays />} label="Reservas do mês" value={String(data.data.res.length)} />
+        <Metric tone="navy" icon={<CalendarDays />} label="Reservas do mês" value={String(data.data.res.filter(r => !isStatementExcluded(r as never)).length)} />
         <Metric tone="received" icon={<CreditCard />} label="Bruto recebido pela STAYO" value={data.data.res.some(r => r.payout_flow === "stayo" && r.missing_amounts?.includes("gross")) ? "Não informado" : brl(s.stayoGross)} />
         <Metric tone="neutral" icon={<Coins />} label="Pagamento direto confirmado" value={auto.some(r => r.missing_amounts?.includes("owner_direct")) ? "Não informado" : brl(s.autoOwnerDirect)} />
         <Metric tone={s.status === "a_compensar" ? "danger" : "balance"} icon={<Wallet />} label={`${s.isFinalBalance ? "" : "Preliminar · "}${s.status === "a_compensar" ? "Saldo residual a compensar" : s.status === "zerado" ? "Saldo residual zerado" : "Saldo residual a repassar"}`} value={brl(Math.abs(s.balance))} />
       </div>
       <Section title="Reservas do mês" count={data.data.res.length}>
-        <ResTable rows={data.data.res as Res[]} feePercent={data.data.fee} onDelete={(id) => remove("payout_reservations", id)} onSaved={() => { refresh(); qc.invalidateQueries({ queryKey: ["payout-adjustments", impl] }); }} />
+        <ResTable rows={(data.data.res as Res[]).filter(r => !isStatementExcluded(r))} feePercent={data.data.fee} onDelete={(id) => remove("payout_reservations", id)} onSaved={() => { refresh(); qc.invalidateQueries({ queryKey: ["payout-adjustments", impl] }); }} />
         <div className="payout-reservation-actions"><ReservationForm impl={impl} flow="stayo" month={month} onSaved={refresh} /><ReservationForm impl={impl} flow="platform_auto" month={month} onSaved={refresh} /></div>
       </Section>
       <Section title="Despesas do mês">
@@ -197,6 +197,8 @@ function Page() {
         </dl>
         {!s.complete && <p role="alert" className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">
           <b>Valores pendentes:</b> {s.incompleteCount + s.autoIncompleteCount} reserva(s) têm valor não informado. O último valor conhecido é preservado, mas o documento e o Pix ficam bloqueados.</p>}
+        {s.pendingRecords.length > 0 && <div role="status" className="mt-3 rounded-md border p-3 text-sm"><b>Registros que impedem o fechamento ({s.pendingRecords.length}):</b><ul className="mt-2 list-disc pl-5">{s.pendingRecords.map(p => <li key={p.code + p.guest}>{p.code} · {p.guest || "Sem nome"} — {p.reasons.join("; ")}</li>)}</ul></div>}
+        {s.autoCount > 0 && <dl className="mt-3 grid gap-1 rounded-md border p-3 text-sm"><Line l="Recebido direto pela plataforma · valor calculado" v={s.autoOwnerCalculated} /><Line l="Pagamento confirmado" v={closing?.autoConfirmed ?? 0} /><Line l="Pendente de comprovação (não é dívida da STAYO)" v={s.autoOwnerUnproven} strong /></dl>}
         {s.complete && !s.isFinalBalance && <p role="status" className="rounded-md border bg-muted p-3 text-sm"><b>Subtotal preliminar, não é fechamento definitivo:</b> {[s.legacyCount > 0 && `${s.legacyCount} reserva(s) da integração anterior aguardam conciliação v1.2`, s.directPayoutPendingCount > 0 && `${s.directPayoutPendingCount} pagamento(s) direto(s) sem comprovação (não é dívida da STAYO nem quitação)`, s.classificationCount > 0 && `${s.classificationCount} reserva(s) com valor a classificar`, s.inconsistentCount > 0 && `${s.inconsistentCount} reserva(s) com dados inconsistentes no STAYO APP`].filter(Boolean).join("; ")}.</p>}
         <div className={`mt-3 rounded-md p-4 ${s.status === "a_compensar" ? "bg-destructive/10" : "payout-balance-total"}`}>
           <p className="text-sm">{!s.isFinalBalance ? "Saldo residual preliminar" : s.status === "a_repassar" ? "Saldo residual a repassar ao proprietário (até o dia 10)" : s.status === "a_compensar" ? "Saldo residual a compensar pelo proprietário" : "Saldo residual zerado"}</p>

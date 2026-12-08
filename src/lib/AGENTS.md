@@ -11,3 +11,4 @@
 - Condominium authorization letters reuse the contract DOCX package (styles/header/footer/sectPr) via the same role-guarded server function file, replacing only the body; nothing is stored.
 - Authorization-letter exporters share letterLayout and embedded rasterized outline icons; preserve the official letterhead package, measure Arial-compatible fonts before pagination, and prepare both files before download clicks so Word/PDF retain the same sections and images.
 - Contract PDF printing renders the authenticated generated DOCX in an isolated local frame via dynamic docx-preview; never rebuild fixed clauses or upload private contracts, keeping Word as the source of truth.
+- Statement split base, per-reservation admin % ([admin-pct:N]), fee-netted ([fee-netted]) and exclusion ([statement-excluded]) live in payout-statement.ts reservationSplit/statementPendingRecords; pending records make the monthly PDF PARCIAL instead of blocking, so screen and PDF share one list.

@@ -32,7 +32,7 @@ describe("PDF mensal de repasse", () => {
   it("RSV-00461 mantém bruto 2500, limpeza 300 e saldo 1760", () => { expect(computeStatement(input.competence, 20, [reservation], [], []).balance).toBe(176000); });
   it("canal Airbnb no Ravena não torna o fluxo automático", () => { const airbnb: PayoutPdfReservation = { ...reservation, channel: "airbnb" }; expect(computeStatement(input.competence, 20, [airbnb], [], []).balance).toBe(176000); });
   it("reservas automáticas têm saldo STAYO zero", () => { expect(computeStatement(input.competence, 20, [{ ...reservation, payout_flow: "platform_auto", owner_direct_cents: 176000 }], [], []).balance).toBe(0); });
-  it("divisão padrão 20/80 sobre as diárias líquidas", () => { expect(payoutPdfSplit(reservation, 20)).toEqual({ base: 220000, stayo: 44000, owner: 176000 }); });
+  it("divisão padrão 20/80 sobre as diárias líquidas", () => { expect(payoutPdfSplit(reservation, 20)).toMatchObject({ base: 220000, stayo: 44000, owner: 176000 }); });
   it("reserva direta RSV-00461 apresenta total 2200, STAYO 440 e proprietário 1760 sem alterar o saldo", () => {
     const split = payoutPdfSplit(reservation, 20);
     expect(split.base).toBe(220000);
@@ -40,7 +40,7 @@ describe("PDF mensal de repasse", () => {
     expect(split.owner).toBe(176000);
     expect(split.owner).toBe(computeStatement(input.competence, 20, [reservation], [], []).ownerShare);
   });
-  it("exceção contratual 15/85 (Delle Alpi 506B)", () => { expect(payoutPdfSplit(reservation, 15)).toEqual({ base: 220000, stayo: 33000, owner: 187000 }); });
+  it("exceção contratual 15/85 (Delle Alpi 506B)", () => { expect(payoutPdfSplit(reservation, 15)).toMatchObject({ base: 220000, stayo: 33000, owner: 187000 }); });
   it("arredondamento da parte STAYO nunca reduz a do proprietário além do centavo", () => { const s = payoutPdfSplit({ ...reservation, gross_cents: 9999, cleaning_cents: 0 }, 20); expect(s.stayo).toBe(2000); expect(s.owner).toBe(7999); });
   it("balancete soma os totais das reservas e separa recebimento Airbnb do saldo STAYO", () => {
     const auto: PayoutPdfReservation = { ...reservation, payout_flow: "platform_auto", channel: "airbnb", gross_cents: 461526, owner_direct_cents: 281975 };
@@ -59,7 +59,7 @@ describe("PDF mensal de repasse", () => {
   });
   it("Airbnb usa a mesma divisão 20/80 e mantém o recebimento comprovado separado", () => {
     const auto: PayoutPdfReservation = { ...reservation, payout_flow: "platform_auto", channel: "airbnb", gross_cents: 461526, cleaning_cents: 30000, platform_fee_cents: 54000, owner_direct_cents: 281976 };
-    expect(payoutPdfSplit(auto, 20)).toEqual({ base: 377526, stayo: 75505, owner: 302021 });
+    expect(payoutPdfSplit(auto, 20)).toMatchObject({ base: 377526, stayo: 75505, owner: 302021 });
     const result = payoutPdfBalance({ ...input, reservations: [reservation, auto] });
     expect(result.totalReservations).toBe(597526);
     expect(result.airbnbReceived).toBe(281976);

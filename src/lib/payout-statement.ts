@@ -11,6 +11,43 @@ export interface StatementReservation { payout_flow: PayoutFlow; checkin_date: s
 export interface StatementExpense { occurred_on: string; amount_cents: number; charged_to_owner: boolean }
 export interface StatementTransfer { competence: string; amount_cents: number }
 
+
+/** Marcadores em notes (sem schema novo): exclusão do demonstrativo, % vigente da reserva e taxa já descontada no líquido. */
+export const STATEMENT_EXCLUDED_MARKER = "[statement-excluded]";
+export const FEE_NETTED_MARKER = "[fee-netted]";
+export const isStatementExcluded = (r: Pick<StatementReservation, "notes">) => !!r.notes?.includes(STATEMENT_EXCLUDED_MARKER);
+export function reservationAdminPercent(r: Pick<StatementReservation, "notes">, fallback: number) {
+  const m = r.notes?.match(/\[admin-pct:(\d+(?:\.\d+)?)\]/);
+  return m?.[1] ? Number(m[1]) : fallback;
+}
+/**
+ * Bruto para divisão = só hospedagem (parte STAYO sem limpeza + parte do proprietário).
+ * Limpeza e taxa da plataforma saem uma única vez; se o valor já é o repasse líquido, a taxa não é descontada de novo.
+ */
+export function reservationSplit(r: StatementReservation, fallbackPercent: number) {
+  const pct = reservationAdminPercent(r, fallbackPercent);
+  const feeNetted = !!r.notes?.includes(FEE_NETTED_MARKER);
+  const fee = feeNetted ? 0 : r.platform_fee_cents;
+  const base = Math.max(0, r.gross_cents - r.cleaning_cents - fee);
+  const stayo = Math.round((base * pct) / 100);
+  return { base, stayo, owner: base - stayo, pct, fee };
+}
+const REASONS: Record<string, string> = { gross: "valor bruto não informado", cleaning: "limpeza não informada", platform_fee: "taxa da plataforma a confirmar", owner_direct: "pagamento direto não informado", payout_pending: "pagamento direto sem comprovação", inconsistent: "dados inconsistentes no STAYO APP" };
+export interface PendingRecord { code: string; guest: string; reasons: string[] }
+/** Registros que impedem o fechamento definitivo; a lista é a mesma na tela e no PDF. */
+export function statementPendingRecords(rows: (StatementReservation & { reservation_code?: string | null; guest_name?: string; checkout_date?: string })[]): PendingRecord[] {
+  const out: PendingRecord[] = [];
+  rows.forEach((r, i) => {
+    const reasons: string[] = [];
+    for (const m of r.missing_amounts ?? []) reasons.push(m.startsWith("classify:") ? "classificação da estadia a confirmar" : REASONS[m] ?? m);
+    if (r.central_reservation_id && !hasCurrentFinanceContract(r)) reasons.push("conciliação v1.2 pendente");
+    if (r.guest_name !== undefined && (/^h[óo]spede stays$/i.test(r.guest_name.trim()) || !r.guest_name.trim())) reasons.push("nome e documento do hóspede a recuperar");
+    if (r.checkout_date) for (const [j, o] of rows.entries()) if (j !== i && o.checkout_date && r.checkin_date < o.checkout_date && o.checkin_date < r.checkout_date) { reasons.push(`sobreposição com ${o.guest_name ?? o.reservation_code ?? "outra reserva"}`); break; }
+    if (reasons.length) out.push({ code: r.reservation_code || "Sem código", guest: r.guest_name ?? "", reasons: [...new Set(reasons)] });
+  });
+  return out;
+}
+
 /** Competência = mês do check-in (AAAA-MM). */
 export const competenceOf = (date: string) => date.slice(0, 7);
 export function previousCompetence(today = new Date()) {
@@ -25,21 +62,24 @@ export function computeStatement(
   expenses: StatementExpense[],
   transfers: StatementTransfer[],
 ) {
-  const inMonth = reservations.filter((r) => competenceOf(r.checkin_date) === competence);
+  const inMonth = reservations.filter((r) => competenceOf(r.checkin_date) === competence && !isStatementExcluded(r));
   const auto = inMonth.filter((r) => r.payout_flow === "platform_auto");
   const stayo = inMonth.filter((r) => r.payout_flow === "stayo");
   const sum = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0);
 
   const autoGross = sum(auto, (r) => r.gross_cents);
   const autoOwnerDirect = sum(auto, (r) => r.owner_direct_cents);
-  const autoAdminFee = sum(auto, (r) => Math.round((Math.max(0, r.gross_cents - r.cleaning_cents - r.platform_fee_cents) * adminFeePercent) / 100));
-  const autoOwnerCalculated = sum(auto, (r) => Math.max(0, r.gross_cents - r.cleaning_cents - r.platform_fee_cents) - Math.round((Math.max(0, r.gross_cents - r.cleaning_cents - r.platform_fee_cents) * adminFeePercent) / 100));
+  const sp = (r: StatementReservation) => reservationSplit(r, adminFeePercent);
+  const autoAdminFee = sum(auto, (r) => sp(r).stayo);
+  const autoOwnerCalculated = sum(auto, (r) => sp(r).owner);
+  /** Participação direta sem comprovação: calculada, não paga e nunca dívida da STAYO. */
+  const autoOwnerUnproven = sum(auto.filter((r) => r.missing_amounts?.includes("owner_direct") || r.missing_amounts?.includes("payout_pending") || r.owner_direct_cents <= 0), (r) => sp(r).owner);
   const stayoGross = sum(stayo, (r) => r.gross_cents);
-  const platformFees = sum(stayo, (r) => r.platform_fee_cents);
+  const platformFees = sum(stayo, (r) => sp(r).fee);
   const cleaning = sum(stayo, (r) => r.cleaning_cents);
   /** Administração calculada por reserva (diárias líquidas × %) para o relatório fechar coluna a coluna. */
-  const adminFee = sum(stayo, (r) => Math.round((Math.max(0, r.gross_cents - r.cleaning_cents - r.platform_fee_cents) * adminFeePercent) / 100));
-  const ownerShare = stayoGross - platformFees - cleaning - adminFee;
+  const adminFee = sum(stayo, (r) => sp(r).stayo);
+  const ownerShare = sum(stayo, (r) => sp(r).owner);
   const expenseTotal = sum(expenses.filter((e) => e.charged_to_owner && competenceOf(e.occurred_on) === competence), (e) => e.amount_cents);
   const transferred = sum(transfers.filter((t) => t.competence === competence), (t) => t.amount_cents);
   const balance = ownerShare - expenseTotal - transferred;
@@ -52,10 +92,11 @@ export function computeStatement(
   const classificationCount = inMonth.filter((r) => r.missing_amounts?.some((m) => m.startsWith("classify:"))).length;
   const inconsistentCount = inMonth.filter((r) => r.missing_amounts?.includes("inconsistent")).length;
   const legacyCount = inMonth.filter((r) => r.central_reservation_id && !hasCurrentFinanceContract(r)).length;
-  const isFinalBalance = incompleteCount === 0 && autoIncompleteCount === 0 && directPayoutPendingCount === 0 && classificationCount === 0 && inconsistentCount === 0 && legacyCount === 0;
+  const pendingRecords = statementPendingRecords(inMonth as never);
+  const isFinalBalance = pendingRecords.length === 0 && incompleteCount === 0 && autoIncompleteCount === 0 && directPayoutPendingCount === 0 && classificationCount === 0 && inconsistentCount === 0 && legacyCount === 0;
   return {
     incompleteCount, autoIncompleteCount, complete: incompleteCount === 0 && autoIncompleteCount === 0,
-    directPayoutPendingCount, classificationCount, inconsistentCount, legacyCount, isFinalBalance,
+    pendingRecords, autoOwnerUnproven, directPayoutPendingCount, classificationCount, inconsistentCount, legacyCount, isFinalBalance,
     subtotalKind: (isFinalBalance ? "final" : "preliminary") as "final" | "preliminary",
     autoCount: auto.length, autoGross, autoOwnerDirect, autoAdminFee, autoOwnerCalculated,
     stayoCount: stayo.length, stayoGross, platformFees, cleaning, adminFee, ownerShare,
