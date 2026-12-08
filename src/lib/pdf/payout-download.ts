@@ -3,6 +3,7 @@ import bodyFont from "../../assets/payout-figtree.ttf.asset.json";
 import headingFont from "../../assets/payout-outfit.ttf.asset.json";
 import { generatePayoutPdf, type PayoutPdfInput, type PayoutPdfPalette } from "./payout-pdf";
 import { appendPayoutReceipts } from "./payout-receipt-pdf";
+import { loadDefaultPayoutSignature } from "./payout-signature";
 
 /** Uses the light, print palette even when the administrative UI is in dark mode. */
 export function printPalette(): PayoutPdfPalette {
@@ -27,7 +28,7 @@ async function bytes(url: string) {
   return new Uint8Array(await response.arrayBuffer());
 }
 export async function downloadPayoutPdf(input: Omit<PayoutPdfInput, "palette" | "assets">, coverUrl?: string | null, receipts: {name:string;mime:string;url:string}[] = []) {
-  const [logo, body, heading] = await Promise.all([bytes(officialLogo.url), bytes(bodyFont.url), bytes(headingFont.url)]);
+  const [logo, body, heading, signature] = await Promise.all([bytes(officialLogo.url), bytes(bodyFont.url), bytes(headingFont.url), loadDefaultPayoutSignature()]);
   let cover: Uint8Array | undefined;
   if (coverUrl) {
     try {
@@ -42,7 +43,7 @@ export async function downloadPayoutPdf(input: Omit<PayoutPdfInput, "palette" | 
     } catch { /* An unavailable real cover is omitted, never replaced by another property's photo. */ }
   }
   const palette = printPalette();
-  const report = await generatePayoutPdf({ ...input, palette, assets: { logo, bodyFont: body, headingFont: heading, ...(cover ? { cover } : {}) } });
+  const report = await generatePayoutPdf({ ...input, signature, palette, assets: { logo, bodyFont: body, headingFont: heading, ...(cover ? { cover } : {}) } });
   const attachments = await Promise.all(receipts.map(async receipt=>({ ...receipt, bytes:await bytes(receipt.url) })));
   const pdf = attachments.length ? await appendPayoutReceipts(report, attachments, palette.navy) : report;
   const url = URL.createObjectURL(new Blob([new Uint8Array(pdf)], { type: "application/pdf" }));
@@ -52,8 +53,8 @@ export async function downloadPayoutPdf(input: Omit<PayoutPdfInput, "palette" | 
 }
 export async function downloadAnnualPayoutPdf(input: Omit<import("./payout-annual-pdf").AnnualPdfInput, "palette" | "assets">) {
   const { generateAnnualPayoutPdf } = await import("./payout-annual-pdf");
-  const [logo, body, heading] = await Promise.all([bytes(officialLogo.url), bytes(bodyFont.url), bytes(headingFont.url)]);
-  const pdf = await generateAnnualPayoutPdf({ ...input, palette: printPalette(), assets: { logo, bodyFont: body, headingFont: heading } });
+  const [logo, body, heading, signature] = await Promise.all([bytes(officialLogo.url), bytes(bodyFont.url), bytes(headingFont.url), loadDefaultPayoutSignature()]);
+  const pdf = await generateAnnualPayoutPdf({ ...input, signature, palette: printPalette(), assets: { logo, bodyFont: body, headingFont: heading } });
   const url = URL.createObjectURL(new Blob([new Uint8Array(pdf)], { type: "application/pdf" }));
   const anchor = document.createElement("a"); anchor.href = url;
   anchor.download = `Informe-anual-${input.year}-${input.property.replace(/[^\p{L}\p{N}]+/gu, "-")}.pdf`;

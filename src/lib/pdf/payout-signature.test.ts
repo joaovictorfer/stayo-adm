@@ -1,7 +1,25 @@
-import { describe, expect, it } from "vitest";
-import { readPayoutSignature } from "./payout-signature";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { loadDefaultPayoutSignature, readPayoutSignature } from "./payout-signature";
+import signatureAsset from "../../assets/assinatura-jv.png.asset.json";
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("assinatura manuscrita do relatório", () => {
+  it("carrega a mesma imagem padrão sem exigir um arquivo a cada relatório", async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const fetchImage = vi.fn(async () => new Response(png));
+    vi.stubGlobal("fetch", fetchImage);
+    const monthly = await loadDefaultPayoutSignature();
+    const annual = await loadDefaultPayoutSignature();
+    expect(fetchImage).toHaveBeenCalledWith(signatureAsset.url);
+    expect(monthly.bytes).toEqual(png);
+    expect(annual.bytes).toEqual(monthly.bytes);
+    expect(monthly.name).toBe("assinatura-jv.png");
+  });
+  it("não gera documento sem assinatura quando a imagem padrão falha", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 503 })));
+    await expect(loadDefaultPayoutSignature()).rejects.toThrow("assinatura padrão");
+  });
   it("aceita somente uma imagem PNG real fornecida pelo usuário", async () => {
     const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "assinatura.png", { type: "image/png" });
     const result = await readPayoutSignature(file);

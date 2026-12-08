@@ -25,8 +25,6 @@ import { listPayoutReceipts } from "@/lib/api/core-client";
 
 import { PayoutAnnualView } from "@/components/financeiro/PayoutAnnualView";
 import { PayoutClosingReminder } from "@/components/financeiro/PayoutClosingReminder";
-import { PayoutSignatureField } from "@/components/financeiro/PayoutSignatureField";
-import type { PayoutSignature } from "@/lib/pdf/payout-signature";
 import { hasCurrentFinanceContract } from "@/lib/finance-contract-version";
 
 export const Route = createFileRoute("/financeiro/repasses")({
@@ -59,7 +57,6 @@ function Page() {
   const [month, setMonth] = useState(historyMonth ?? previousCompetence());
   const [period, setPeriod] = useState<"mes" | "ano">("mes");
   const [year, setYear] = useState(() => Number(previousCompetence().slice(0, 4)));
-  const [signature, setSignature] = useState<PayoutSignature | null>(null);
   const yearOptions = Array.from({ length: 5 }, (_, i) => new Date().getFullYear() + 1 - i);
   const props = useQuery({ queryKey: ["payout", "props"], queryFn: async () => {
     const { data, error } = await db().from("implementation_projects").select("id, code, nickname, condominium_name, unit, owner_id, status, core_property_id").order("code");
@@ -124,8 +121,8 @@ function Page() {
       const covers = await listImplementationCoverUrls([selectedProperty.id]).catch(() => ({} as Record<string, string>));
       const { downloadPayoutPdf } = await import("@/lib/pdf/payout-download");
       const receipts = await receiptsFn({ data: { implementationId: impl, competence: month } });
-      await downloadPayoutPdf({ property: propertyTitle, propertyCode: selectedProperty.code, ownerName: owner?.data?.name, competence: month, adminFeePercent: snapshot.fee, reservations: snapshot.res as PayoutPdfReservation[], expenses: snapshot.exp, transfers: snapshot.tr, ...(signature ? { signature } : {}) }, covers[selectedProperty.id], receipts);
-      toast.success(signature ? "PDF gerado com a assinatura enviada." : "PDF gerado como não assinado, com o CPF completo dos hóspedes.");
+      await downloadPayoutPdf({ property: propertyTitle, propertyCode: selectedProperty.code, ownerName: owner?.data?.name, competence: month, adminFeePercent: snapshot.fee, reservations: snapshot.res as PayoutPdfReservation[], expenses: snapshot.exp, transfers: snapshot.tr }, covers[selectedProperty.id], receipts);
+      toast.success("PDF gerado com sua assinatura padrão.");
     } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível gerar o PDF."); }
     finally { setGenerating(false); }
   };
@@ -155,8 +152,6 @@ function Page() {
       <Link to="/implantacao/$id" params={{ id: impl }} className="admin-inline-link shrink-0" aria-label={`Abrir ficha de ${propertyTitle}`}>Ficha do imóvel <ArrowUpRight size={15} /></Link>
     </div>}
 
-    {selectedProperty && <PayoutSignatureField signature={signature} onChange={setSignature} />}
-
     {!impl && <PayoutClosingReminder properties={props.data ?? []} month={month} onOpen={setImpl} />}
     {!impl ? <section className="payout-property-browser">
       <div className="payout-catalog-heading"><div><span className="payout-catalog-eyebrow">FECHAMENTO MENSAL</span><h2>Imóveis em operação</h2></div><span className="payout-catalog-count">{props.data?.filter(p => matchesPayoutPropertySearch(p, q)).length ?? 0} imóveis</span></div>
@@ -165,7 +160,7 @@ function Page() {
         <span className="payout-tile-body"><span className="payout-tile-code">{p.code}</span><span className="payout-tile-name">{payoutPropertyName(p)}</span><span className="payout-tile-footer"><span>{monthTitle}</span><span className="payout-tile-arrow"><ArrowRight size={18} /></span></span></span>
       </Button>)}</div>}
     </section>
-    : period === "ano" && selectedProperty ? <PayoutAnnualView impl={impl} year={year} property={propertyTitle} propertyCode={selectedProperty.code} ownerId={selectedProperty.owner_id} signature={signature} />
+    : period === "ano" && selectedProperty ? <PayoutAnnualView impl={impl} year={year} property={propertyTitle} propertyCode={selectedProperty.code} ownerId={selectedProperty.owner_id} />
     : data.isError ? <p role="alert" className="text-sm text-destructive">Não foi possível carregar. Verifique se você tem acesso ao financeiro.</p>
     : !data.data || !s ? <p className="text-sm text-muted-foreground">Carregando…</p> : <>
       <div className="payout-metrics grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">

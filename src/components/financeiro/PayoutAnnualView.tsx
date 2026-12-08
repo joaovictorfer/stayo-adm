@@ -7,14 +7,13 @@ import { Switch } from "@/components/ui/switch";
 import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
 import { computeAnnualStatement, competenceOf, compactCompetences, isStatementExcluded } from "@/lib/payout-statement";
 import type { PayoutPdfReservation } from "@/lib/pdf/payout-pdf";
-import type { PayoutSignature } from "@/lib/pdf/payout-signature";
 
 const brl = (c: number) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const br = (d: string) => d.split("-").reverse().join("/");
 const monthName = (c: string) => new Date(`${c}-01T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", timeZone: "UTC" });
 const CHANNELS: Record<string, string> = { airbnb: "Airbnb", booking: "Booking", decolar: "Decolar", direta: "Reserva direta", outro: "Outro" };
 
-export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId, signature }: { impl: string; year: number; property: string; propertyCode: string; ownerId: string | null; signature: PayoutSignature | null }) {
+export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId }: { impl: string; year: number; property: string; propertyCode: string; ownerId: string | null }) {
   const [includeFuture, setIncludeFuture] = useState(false);
   const [generating, setGenerating] = useState(false);
   const data = useQuery({ queryKey: ["payout-annual", impl, year], queryFn: async () => {
@@ -39,8 +38,8 @@ export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId, 
       const owner = ownerId && c ? await c.from("owner_records").select("name, document").eq("id", ownerId).maybeSingle() : null;
       if (owner?.error) throw owner.error;
       const { downloadAnnualPayoutPdf } = await import("@/lib/pdf/payout-download");
-      await downloadAnnualPayoutPdf({ property, propertyCode, ownerName: owner?.data?.name ?? null, ownerDocument: owner?.data?.document ?? null, year, includeFuture, adminFeePercent: data.data.fee, reservations: data.data.res, expenses: data.data.exp as never, transfers: data.data.tr as never, ...(signature ? { signature } : {}) });
-      toast.success(`${a.isFinalBalance ? "Informe anual" : "Informe anual preliminar"} gerado ${signature ? "com a assinatura enviada" : "como não assinado"}.`);
+      await downloadAnnualPayoutPdf({ property, propertyCode, ownerName: owner?.data?.name ?? null, ownerDocument: owner?.data?.document ?? null, year, includeFuture, adminFeePercent: data.data.fee, reservations: data.data.res, expenses: data.data.exp as never, transfers: data.data.tr as never });
+      toast.success(`${a.isFinalBalance ? "Informe anual" : "Informe anual preliminar"} gerado com sua assinatura padrão.`);
     } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível gerar o PDF."); }
     finally { setGenerating(false); }
   };
