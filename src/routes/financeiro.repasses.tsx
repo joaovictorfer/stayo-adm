@@ -27,6 +27,7 @@ import { PayoutSyncProgress } from "@/components/financeiro/PayoutSyncProgress";
 import { PayoutPeriodPicker } from "@/components/financeiro/PayoutPeriodPicker";
 import { PayoutAnnualView } from "@/components/financeiro/PayoutAnnualView";
 import { PayoutClosingReminder } from "@/components/financeiro/PayoutClosingReminder";
+import { ConsolidatedReportDialog } from "@/components/financeiro/ConsolidatedReportDialog";
 import { payoutPresentation, payoutHasUnresolvedFlow } from "@/lib/payout-presentation";
 import { runSyncPeriods, type PeriodResult } from "@/lib/stayo-central/sync-periods";
 import { hasCurrentFinanceContract } from "@/lib/finance-contract-version";
@@ -45,7 +46,7 @@ export const Route = createFileRoute("/financeiro/repasses")({
 });
 
 const CHANNELS = { airbnb: "Airbnb", booking: "Booking", decolar: "Decolar", direta: "Reserva direta", outro: "Outro" } as const;
-const CATEGORIES = { manutencao: "Manutenção", lavanderia: "Lavanderia", compras: "Compras / enxoval", limpeza: "Limpeza", taxas: "Taxas", outro: "Outro" } as const;
+const CATEGORIES = { manutencao: "Manutenção", lavanderia: "Lavanderia", compras: "Compras / enxoval", limpeza: "Limpeza", taxas: "Taxas", implantacao: "Taxa de implantação", outro: "Outro" } as const;
 const brl = (c: number) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const toCents = (v: string) => parseMoneyText(v) ?? 0;
 const br = (d: string) => d.split("-").reverse().join("/");
@@ -138,6 +139,7 @@ function Page() {
   const propertyTitle = selectedProperty ? propertyLabel(selectedProperty) : "";
   const monthTitle = new Date(`${month}-01T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
   const [generating, setGenerating] = useState(false);
+  const [consolidatedOpen, setConsolidatedOpen] = useState(false);
   const pdfReady = !!data.data && payoutPdfReadiness({ competence: month, reservations: data.data.res as PayoutPdfReservation[] });
   const runPdf = async () => {
     if (!selectedProperty || !data.data) return;
@@ -162,6 +164,7 @@ function Page() {
       {impl ? <PayoutPeriodPicker disabled={syncing} period={period} month={month} year={period === "ano" ? year : Number(month.slice(0, 4))} years={yearOptions} onMonth={m => { setMonth(m); setPeriod("mes"); }} onYearTotal={y => { setYear(y); setPeriod("ano"); }} />
       : <label className="payout-month-field grid gap-2 text-xs font-semibold text-muted-foreground">Mês de referência
         <MonthPicker aria-label="Mês de referência" className="h-11 text-foreground" value={month} onValueChange={setMonth} required /></label>}
+      {!impl && <Button variant="outline" className="h-11 self-end" onClick={() => setConsolidatedOpen(true)}><FileDown />Relatório conjunto</Button>}
       {impl && <div className="payout-filter-actions">
         <Button variant="outline" size="icon" className="h-11 w-11" disabled={syncing} onClick={runOwners} title="Importar proprietários vinculados" aria-label="Importar proprietários vinculados"><Users /></Button>
         <Button className="payout-primary h-11" disabled={!impl || syncing} onClick={() => void runSync()}><RefreshCw className={syncing ? "animate-spin" : ""} />{syncing ? "Atualizando reservas…" : "Atualizar reservas"}</Button>
@@ -178,6 +181,7 @@ function Page() {
       <Link to="/implantacao/$id" params={{ id: impl }} className="admin-inline-link shrink-0" aria-label={`Abrir ficha de ${propertyTitle}`}>Ficha do imóvel <ArrowUpRight size={15} /></Link>
     </div>}
 
+    {consolidatedOpen && <ConsolidatedReportDialog open={consolidatedOpen} onOpenChange={setConsolidatedOpen} properties={props.data ?? []} initialMonth={month} />}
     {!impl && <PayoutClosingReminder properties={props.data ?? []} month={month} onOpen={setImpl} />}
     {!impl ? <section className="payout-property-browser">
       <div className="payout-catalog-heading"><div><span className="payout-catalog-eyebrow">FECHAMENTO MENSAL</span><h2>Imóveis em operação</h2></div><span className="payout-catalog-count">{props.data?.filter(p => matchesPayoutPropertySearch(p, q)).length ?? 0} imóveis</span></div>

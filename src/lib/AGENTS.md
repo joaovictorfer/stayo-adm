@@ -16,3 +16,4 @@
 - Monthly/annual screen and PDF summaries use payout-presentation for net lodging and separate contractual shares from confirmed receipts; never label the entire reservation base as STAYO receipts.
 
 - Payout presentation treats unresolved payout_flow_pending as unknown direct receipts, and annual residual balance is withheld until recipient classification; annual PDFs enumerate pending records so partial status is actionable without mutating history.
+- Consolidated payout reports (payout-consolidated.ts): deductions are real owner expenses (category implantacao) so balances and Pix stay derived from computeStatement; hidden rows, value overrides, extra lines and texts are document-only and never persisted.

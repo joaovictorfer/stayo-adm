@@ -792,6 +792,13 @@
       "when": 1796766097608,
       "tag": "0112_payout_guest_document",
       "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1796910299289,
+      "tag": "0113_expense_category_implantacao",
+      "breakpoints": true
     }
   ]
 }
