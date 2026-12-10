@@ -1,7 +1,7 @@
 import type { OwnerWorkspaceMonth, OwnerWorkspaceReservation } from '@/types/core';
 import { payoutPdfBalance, payoutPdfSplit, type PayoutPdfReservation } from './pdf/payout-pdf';
 import type { StatementExpense, StatementTransfer } from './payout-statement';
-import { hasPendingIdentity } from './payout-identity';
+import { hasPendingIdentity } from "./payout-identity";
 
 export function ownerReservationProjection(row: PayoutPdfReservation & { id: string }, fee: number): OwnerWorkspaceReservation {
   const split = payoutPdfSplit(row, fee);
