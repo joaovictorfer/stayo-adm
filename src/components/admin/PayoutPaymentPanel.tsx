@@ -8,6 +8,8 @@ import { Check, Copy, FileCheck, FileDown, QrCode, Upload, Wallet, CalendarDays,
 import { preparePayoutPayment, finalizePayoutPayment, listPayoutReceipts } from "@/lib/api/core-client";
 import type { PayoutPaymentRequest } from "@/types/core";
 import { Button } from "@/components/ui/button";
+import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
+import { ownerReportEmail } from "@/lib/owner-report-email";
 import { Input } from "@/components/ui/input";
 import { MoneyInput, parseMoneyText, formatMoneyText } from "@/components/ui/money-input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -18,7 +20,8 @@ const ACCEPTED = ["application/pdf", "image/jpeg", "image/png"];
 type Stage = "pix" | "receipt" | "done";
 
 /** Fechamento guiado: conferência → relatório → Pix → comprovante → arquivo final. Só avança com tudo validado. */
-export function PayoutPaymentPanel({ implementationId, competence, balance, complete, pendingCount, generating, onDownload, onSaved }: {
+export function PayoutPaymentPanel({ implementationId, competence, balance, complete, pendingCount, generating, onDownload, onSaved, ownerId, propertyName }: {
+  ownerId?: string | null; propertyName?: string;
   implementationId: string; competence: string; balance: number; complete: boolean; pendingCount: number;
   generating: boolean; onDownload: () => Promise<void> | void; onSaved: () => void;
 }) {
@@ -37,6 +40,9 @@ export function PayoutPaymentPanel({ implementationId, competence, balance, comp
   const [paidOn, setPaidOn] = useState(localISODate());
   const [confirmed, setConfirmed] = useState(false);
   const [reportDone, setReportDone] = useState(false);
+  const owner = useQuery({ queryKey: ["owner-contact", ownerId], enabled: !!ownerId, queryFn: async () => { const c = getSupabaseBrowserClient(); if (!c || !ownerId) return null; const { data } = await c.from("owner_records").select("name, email").eq("id", ownerId).maybeSingle(); return data; } });
+  const email = ownerReportEmail({ ownerName: owner.data?.name ?? payment?.request.snapshot.recipient.name ?? "", propertyName: propertyName ?? "", competence });
+  const copy = async (text: string, label: string) => { try { await navigator.clipboard.writeText(text); toast.success(`${label} copiado.`); } catch { toast.error("Não foi possível copiar."); } };
   const hasReceipt = (receipts.data?.length ?? 0) > 0;
   const nothingToPay = complete && balance <= 0;
 
@@ -124,6 +130,10 @@ export function PayoutPaymentPanel({ implementationId, competence, balance, comp
           <span className="grid size-16 place-items-center rounded-full bg-[color:var(--payout-success)] text-white animate-in zoom-in-50 duration-500"><Check size={32} /></span>
           <p className="text-sm">Repasse de <b>{money(parseMoneyText(amount) ?? 0)}</b> registrado com comprovante.</p>
           <Button className="payout-pix-submit" disabled={generating} onClick={() => void download()}><FileDown size={18} />{generating ? "Gerando…" : "Baixar relatório final com comprovante"}</Button>
+          <div className="mt-2 grid w-full gap-2 border-t pt-4">
+            <p className="text-xs text-muted-foreground">Enviar por e-mail{owner.data?.email ? <> para <button type="button" className="font-semibold text-foreground underline-offset-2 hover:underline" onClick={() => void copy(owner.data!.email!, "E-mail")}>{owner.data.email}</button></> : " · proprietário sem e-mail cadastrado"}</p>
+            <div className="grid grid-cols-2 gap-2"><Button variant="outline" onClick={() => void copy(email.subject, "Título")}><Copy size={16} />Copiar título</Button><Button variant="outline" onClick={() => void copy(email.body, "Texto")}><Copy size={16} />Copiar texto</Button></div>
+          </div>
           <Button variant="ghost" onClick={() => setPayment(null)}>Fechar</Button>
         </div>}
       </div>}
