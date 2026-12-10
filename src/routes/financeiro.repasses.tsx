@@ -231,7 +231,7 @@ function Page() {
           {!s.isFinalBalance && <p className="mt-1 text-xs">Obrigações das reservas recebidas pela STAYO continuam incluídas; o valor não é definitivo.</p>}
         </div>
         {data.data.tr.length > 0 && <ul className="mt-3 divide-y text-sm">{data.data.tr.map((t) => <li key={t.id} className="flex items-center gap-3 py-2"><span className="flex-1">Repasse em {br(t.paid_on)} · {t.method.toUpperCase()}</span><b>{brl(t.amount_cents)}</b><Del onClick={() => remove("payout_transfers", t.id)} /></li>)}</ul>}
-        <PayoutPaymentPanel implementationId={impl} competence={month} balance={s.balance} complete={s.isFinalBalance} onSaved={refresh} />
+        <PayoutPaymentPanel implementationId={impl} competence={month} balance={s.balance} complete={s.isFinalBalance && pdfReady} pendingCount={s.pendingRecords.length} generating={generating} onDownload={runPdf} onSaved={refresh} />
       </Section>
     </>}
   </div>;
