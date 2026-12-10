@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { readFinanceContract } from "./finance-contract";
 import { FINANCE_RECEIVABLE_PATH, hasCurrentFinanceContract, writeFinanceContractMarker } from "../finance-contract-version";
-import { isValidCpf } from "../owner-form-validation";
+import { identityPendingMarkers } from "../payout-identity";
+import { readStatementIdentity } from "./statement-identity";
 import { createCentralHttp } from "./http.server";
 import { addSyncTotals, emptySyncTotals, mapSyncPool, monthsFrom, validateSyncPage, type SyncIssue } from "./sync-support";
 
@@ -34,14 +35,6 @@ const channelOf = (c: string) => {
 const cents = (m: any): number | null => (typeof m?.cents === "number" && m.cents >= 0 ? m.cents : null);
 
 /** Importa (sem duplicar, por central_reservation_id) as reservas de um imóvel num mês; preserva valores ajustados manualmente. */
-/** CPF válido ou documento estrangeiro informado pelo App; ausência nunca apaga o que já está salvo. */
-export function titularIdentity(titular: any): Record<string, string> {
-  if (titular?.status !== "resolved") return {};
-  if (typeof titular.cpf === "string" && isValidCpf(titular.cpf)) return { guest_cpf: titular.cpf.replace(/\D/g, "") };
-  if (titular.document_status === "non_cpf_document" && typeof titular.document === "string" && titular.document.trim()) return { guest_document: titular.document.trim().slice(0, 40) };
-  return {};
-}
-
 export async function syncProjectMonth(context: any, http: any, proj: { id: string; core_property_id: string | null }, month: string, cache?: any[], options: { fresh?: boolean } = {}) {
   const data = { month };
   const totals = emptySyncTotals();
@@ -66,6 +59,9 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
   // Provider reads run in a three-slot pool; database writes happen afterwards.
   const readings = await mapSyncPool(rows, async (r: any) => {
     const saved = known.get(r.id);
+    // Uma reserva movida de competência paga também preserva a identidade histórica.
+    if (saved && paidMonths.has(String(saved.checkin_date).slice(0, 7)))
+      return { r, protected: true as const, st: null };
     if (protectedRow(saved)) return { r, protected: true as const, st: await http.get(`/admin/reservations/${r.id}/statement`, loose) };
     const [st, financeResult] = await Promise.all([
       http.get(`/admin/reservations/${r.id}/statement`, loose),
@@ -78,33 +74,74 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
   totals.found -= outsideFinance.size;
   for (const reading of readings) {
       const { r } = reading;
+    const issue = (kind: SyncIssue["kind"], reason: string) =>
+      totals.issues.push({
+        code: r.reservation_code ?? r.external_reservation_id ?? "Sem código",
+        kind,
+        reason,
+      });
+    const savedRow = known.get(r.id);
       if (reading.protected) {
         totals.protected++;
-        // Registro protegido só recebe a identidade do titular (CPF/documento); valores ficam intactos.
-        const identity = reading.st.ok ? titularIdentity(reading.st.data.data?.titular_guest) : {};
-        if (Object.keys(identity).length) await context.supabase.from("payout_reservations").update(identity).eq("central_reservation_id", r.id);
+      if (reading.st === null) continue;
+      // Identidade é um conjunto; documentos isolados nunca são anexados ao nome salvo.
+      const identity = readStatementIdentity(reading.st.ok ? reading.st.data.data : null, {
+        reservationId: r.id,
+        propertyId: proj.core_property_id,
+      });
+      if (!reading.st.ok) {
+        totals.failed++;
+        issue("statement", "Titular não consultado; nome e documento anteriores preservados.");
+      }
+      if (!identity.complete) {
+        totals.preserved++;
+        issue("identity", identity.reason);
+      }
+      const patch = {
+        ...(identity.complete ? identity.values : {}),
+        missing_amounts: identityPendingMarkers(savedRow?.missing_amounts, identity.complete),
+      };
+      const { error } = await context.supabase
+        .from("payout_reservations")
+        .update(patch)
+        .eq("central_reservation_id", r.id);
+      if (error) {
+        totals.failed++;
+        issue(
+          "write",
+          "Falha ao salvar a identidade do registro protegido; confira este registro.",
+        );
+      }
         continue;
       }
       if (outsideFinance.has(r.id)) continue;
       const { st, financeResult } = reading;
-      const issue = (kind: SyncIssue["kind"], reason: string) => totals.issues.push({ code: r.reservation_code ?? r.external_reservation_id ?? "Sem código", kind, reason });
       if (!st.ok) issue("statement", "Titular não consultado; nome e documento anteriores preservados.");
       if (!financeResult.ok) issue("finance", `Consulta financeira falhou (${financeResult.kind}); valores anteriores preservados quando existentes.`);
       if (!st.ok || !financeResult.ok) totals.failed++;
       const fin = st.ok ? st.data.data?.finance : null;
       const has = fin && fin.status !== "unavailable";
-      const savedRow = known.get(r.id);
       // Reimportação do zero: com as duas leituras válidas, nenhum valor anterior é reaproveitado (mantém só o id, para não soltar rotinas e checklists).
       const existingRow = options.fresh && st.ok && financeResult.ok ? undefined : savedRow;
       const base: Record<string, any> = {
         implementation_id: proj.id, central_reservation_id: r.id, channel: channelOf(r.channel),
         reservation_code: r.reservation_code ?? r.external_reservation_id ?? null,
-        guest_name: (st.ok && st.data.data?.titular_guest?.name) || existingRow?.guest_name || r.guest_name || "Hóspede",
         checkin_date: r.checkin_date, checkout_date: r.checkout_date,
       };
-      // Um CPF omitido, restrito ou inválido nunca apaga o documento salvo.
-      const titular = st.ok ? st.data.data?.titular_guest : null;
-      Object.assign(base, titularIdentity(titular));
+    const identity = readStatementIdentity(st.ok ? st.data.data : null, {
+      reservationId: r.id,
+      propertyId: proj.core_property_id,
+    });
+    if (identity.complete) Object.assign(base, identity.values);
+    else {
+      issue("identity", identity.reason);
+      // Inclusive em fresh, nome/CPF/documento existentes permanecem juntos.
+      if (!savedRow)
+        Object.assign(base, {
+          guest_name: r.guest_name || "Hóspede",
+          guest_cpf: null,
+          guest_document: null,
+        });
       const missing: string[] = [];
       const manual: string[] = savedRow?.manual_amounts ?? [];
       const receivable = financeResult.ok && financeResult.data.data?.reservation_id === r.id ? financeResult.data.data : null;
@@ -161,7 +198,13 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
       const pendingBase: string[] = base["missing_amounts"] ?? existingRow?.missing_amounts ?? [];
       if (flowUnknown) base["missing_amounts"] = [...new Set([...pendingBase, "payout_flow_pending"])];
       else if (appFlow) base["missing_amounts"] = pendingBase.filter(k => k !== "payout_flow_pending");
-      if ((!financeResult.ok || !st.ok) && existingRow) totals.preserved++;
+    // Por último: nenhum caminho financeiro/manual pode apagar a pendência de identidade.
+    base["missing_amounts"] = identityPendingMarkers(
+      base["missing_amounts"] ?? savedRow?.missing_amounts,
+      identity.complete,
+    );
+    if (((!financeResult.ok || !st.ok) && existingRow) || (!identity.complete && savedRow))
+      totals.preserved++;
       if (known.has(r.id)) {
         const { error: e } = await context.supabase.from("payout_reservations").update(base as any).eq("central_reservation_id", r.id);
         if (!e) totals.updated++; else { totals.failed++; issue("write", "Falha ao salvar a atualização; confira este registro."); }

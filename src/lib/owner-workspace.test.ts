@@ -14,6 +14,23 @@ describe('owner workspace publication', () => {
     const r = ownerReservationProjection(row, 15);
     expect([r.stayo, r.owner]).toEqual([33000, 187000]);
   });
+  it("publishes an explicit pending identity without a retained CPF or changing monetary values", () => {
+    const pending = ownerReservationProjection(
+      { ...row, guest_name: "Titular sintético pendente", missing_amounts: ["identity_pending"] },
+      20,
+    );
+    const complete = ownerReservationProjection(row, 20);
+    expect(pending.identityPending).toBe(true);
+    expect(pending.cpfMasked).toBeNull();
+    expect(pending.guestName).toBe("Titular sintético pendente");
+    expect([pending.total, pending.stayo, pending.owner]).toEqual([
+      complete.total,
+      complete.stayo,
+      complete.owner,
+    ]);
+    expect(JSON.stringify(pending)).not.toContain(row.guest_cpf);
+    expect(complete.identityPending).toBe(false);
+  });
   it('does not infer a payment from the Airbnb channel', () => {
     expect(ownerReservationProjection({ ...row, channel: 'airbnb' }, 20).directConfirmed).toBe(false);
     expect(ownerReservationProjection({ ...row, channel: 'airbnb', payout_flow: 'platform_auto', missing_amounts: ['owner_direct'] }, 20).directReceipt).toBeNull();

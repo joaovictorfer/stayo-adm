@@ -16,7 +16,25 @@ const projectId = "11111111-1111-4111-8111-111111111111";
 const propertyId = "22222222-2222-4222-8222-222222222222";
 const reservationId = "33333333-3333-4333-8333-333333333333";
 const remote = { id: reservationId, property_id: propertyId, status: "confirmed", channel: "direta", guest_name: "Titular Simulado", checkin_date: "2026-10-07", checkout_date: "2026-10-10" };
-const statement = { titular_guest: { status: "missing", name: "Titular Simulado" }, finance: { status: "available", gross: { cents: 100000 }, cleaning: { cents: 10000 }, platform_fee: { cents: 10000 } } };
+const statement = {
+  reservation: { id: reservationId },
+  property: { id: propertyId },
+  titular_guest: {
+    status: "resolved",
+    name: "Titular Simulado",
+    cpf: "529.982.247-25",
+    document: "529.982.247-25",
+    document_status: "valid_cpf",
+    document_visibility: "sensitive_scope",
+    identity: { version: 1, source: "reservation", source_id: reservationId },
+  },
+  finance: {
+    status: "available",
+    gross: { cents: 100000 },
+    cleaning: { cents: 10000 },
+    platform_fee: { cents: 10000 },
+  },
+};
 const receivable = (gross: number | null = 100000) => ({ reservation_id: reservationId, financial_completeness: gross === null ? "incomplete" : "complete", missing_fields: gross === null ? ["gross"] : [],
   field_status: { gross: gross === null ? "unknown" : "known", cleaning: "known", channel_commission: "known" },
   values: { gross: { cents: gross }, cleaning: { cents: 10000 }, channel_commission: { cents: 10000 } },
@@ -31,6 +49,13 @@ let transfers: any[];
 let tasks: any[];
 let remoteItems: any[];
 let malformedPage: boolean;
+let statementBody: Omit<typeof statement, "titular_guest"> & {
+  titular_guest: Omit<typeof statement.titular_guest, "cpf" | "document" | "identity"> & {
+    cpf: string | null;
+    document: string | null;
+    identity?: typeof statement.titular_guest.identity;
+  };
+};
 
 async function runSync(fresh = false) {
   const supabase = {
@@ -53,10 +78,19 @@ async function runSync(fresh = false) {
 
 describe("reimportação financeira isolada (somente dados simulados)", () => {
   beforeEach(() => {
-    rows = []; financeBody = receivable(); statementOk = true; financeOk = true; writeError = false; transfers = []; tasks = []; remoteItems = [remote]; malformedPage = false;
+    rows = [];
+    financeBody = receivable();
+    statementBody = structuredClone(statement);
+    statementOk = true;
+    financeOk = true;
+    writeError = false;
+    transfers = [];
+    tasks = [];
+    remoteItems = [remote];
+    malformedPage = false;
     vi.clearAllMocks(); vi.stubEnv("STAYO_API_TOKEN", "synthetic-test-token");
     mocks.get.mockImplementation(async (path: string) => {
-      if (path.endsWith("/statement")) return { ok: statementOk, data: { data: statement } };
+      if (path.endsWith("/statement")) return { ok: statementOk, data: { data: statementBody } };
       if (path.includes("/finance/receivables/")) return financeOk ? { ok: true, data: { data: financeBody } } : { ok: false, kind: "unavailable", status: 503 };
       return { ok: true, data: { data: { items: remoteItems, page: { has_more: malformedPage } } } };
     });
@@ -137,7 +171,13 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     statementOk = false; financeOk = false;
     const result = await runSync();
     expect(result).toMatchObject({ failed: 1, preserved: 1 });
-    expect(rows[0]).toMatchObject({ gross_cents: before.gross_cents, cleaning_cents: before.cleaning_cents, platform_fee_cents: before.platform_fee_cents, missing_amounts: before.missing_amounts, notes: before.notes });
+    expect(rows[0]).toMatchObject({
+      gross_cents: before.gross_cents,
+      cleaning_cents: before.cleaning_cents,
+      platform_fee_cents: before.platform_fee_cents,
+      missing_amounts: [...before.missing_amounts, "identity_pending"],
+      notes: before.notes,
+    });
   });
   it("erro de gravação é explícito e não anuncia importação", async () => {
     writeError = true;
@@ -176,5 +216,181 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     expect(result.issues.filter((i: any) => i.kind === "flow")).toHaveLength(0);
   });
 
+  it.each([false, true])(
+    "resposta parcial preserva o conjunto salvo, inclusive fresh=%s",
+    async (fresh) => {
+      await runSync();
+      const before = {
+        guest_name: rows[0].guest_name,
+        guest_cpf: rows[0].guest_cpf,
+        guest_document: rows[0].guest_document,
+      };
+      statementBody.titular_guest = {
+        ...statement.titular_guest,
+        name: "Outro Nome Sintético",
+        cpf: null,
+        document: null,
+        document_status: "missing",
+      };
+      financeBody = receivable(140000);
+      const result = await runSync(fresh);
+      expect(rows[0]).toMatchObject({
+        ...before,
+        gross_cents: 140000,
+        missing_amounts: ["identity_pending"],
+      });
+      expect(result.issues).toEqual(
+        expect.arrayContaining([expect.objectContaining({ kind: "identity" })]),
+      );
+    },
+  );
 
+  it("resposta legada não mistura seu nome com o CPF salvo", async () => {
+    await runSync();
+    const before = {
+      guest_name: rows[0].guest_name,
+      guest_cpf: rows[0].guest_cpf,
+      guest_document: rows[0].guest_document,
+    };
+    delete statementBody.titular_guest.identity;
+    statementBody.titular_guest.name = "Nome Legado Sintético";
+    await runSync(true);
+    expect(rows[0]).toMatchObject(before);
+    expect(rows[0].missing_amounts).toContain("identity_pending");
+  });
+
+  it("pendência sobrevive à falha financeira, sem perder pendências anteriores", async () => {
+    await runSync();
+    rows[0].missing_amounts = ["gross", "payout_pending"];
+    financeOk = false;
+    statementBody.titular_guest.document_visibility = "restricted";
+    await runSync(true);
+    expect(rows[0].missing_amounts).toEqual(["gross", "payout_pending", "identity_pending"]);
+    expect(rows[0].guest_cpf).toBe("52998224725");
+  });
+
+  it("identidade completa remove só sua pendência e troca os documentos como conjunto", async () => {
+    await runSync();
+    rows[0].missing_amounts = ["gross", "identity_pending"];
+    financeOk = false;
+    statementBody.titular_guest = {
+      ...statement.titular_guest,
+      name: "Estrangeiro Sintético",
+      cpf: null,
+      document: "TEST-PASSPORT-01",
+      document_status: "non_cpf_document",
+    };
+    await runSync();
+    expect(rows[0]).toMatchObject({
+      guest_name: "Estrangeiro Sintético",
+      guest_cpf: null,
+      guest_document: "TEST-PASSPORT-01",
+      missing_amounts: ["gross"],
+    });
+    statementBody = structuredClone(statement);
+    await runSync();
+    expect(rows[0]).toMatchObject({
+      guest_name: "Titular Simulado",
+      guest_cpf: "52998224725",
+      guest_document: null,
+      missing_amounts: ["gross"],
+    });
+  });
+
+  it("resposta de outro imóvel não altera identidade, mesmo com financeiro válido", async () => {
+    await runSync();
+    statementBody.property.id = "44444444-4444-4444-8444-444444444444";
+    statementBody.titular_guest.name = "Imóvel Diferente Sintético";
+    financeBody = receivable(170000);
+    await runSync();
+    expect(rows[0]).toMatchObject({
+      guest_name: "Titular Simulado",
+      guest_cpf: "52998224725",
+      gross_cents: 170000,
+      missing_amounts: ["identity_pending"],
+    });
+  });
+
+  it("nova reserva parcial guarda nome de origem sem documento e sinaliza pendência", async () => {
+    statementBody.titular_guest = { ...statement.titular_guest, name: "", cpf: "529.982.247-25" };
+    await runSync();
+    expect(rows[0]).toMatchObject({
+      guest_name: remote.guest_name,
+      guest_cpf: null,
+      guest_document: null,
+      missing_amounts: ["identity_pending"],
+    });
+  });
+
+  it("registro protegido atualiza identidade inteira sem consultar nem alterar valores", async () => {
+    await runSync();
+    tasks = [
+      {
+        payout_reservation_id: rows[0].id,
+        status: "concluida",
+        completed_at: "2026-10-11T10:00:00Z",
+      },
+    ];
+    rows[0].missing_amounts = ["gross", "identity_pending"];
+    statementBody.titular_guest = {
+      ...statement.titular_guest,
+      name: "Principal Sintético",
+      cpf: null,
+      document_status: "non_cpf_document",
+      document: "TEST-FOREIGN-02",
+    };
+    mocks.get.mockClear();
+    await runSync();
+    expect(rows[0]).toMatchObject({
+      guest_name: "Principal Sintético",
+      guest_cpf: null,
+      guest_document: "TEST-FOREIGN-02",
+      gross_cents: 100000,
+      missing_amounts: ["gross"],
+    });
+    expect(mocks.get.mock.calls.some(([path]) => String(path).includes("/finance/"))).toBe(false);
+  });
+
+  it("registro protegido parcial mantém identidade e explicita erro de gravação", async () => {
+    await runSync();
+    tasks = [
+      {
+        payout_reservation_id: rows[0].id,
+        status: "concluida",
+        completed_at: "2026-10-11T10:00:00Z",
+      },
+    ];
+    statementBody.titular_guest.name = "";
+    await runSync();
+    expect(rows[0]).toMatchObject({
+      guest_name: "Titular Simulado",
+      guest_cpf: "52998224725",
+      missing_amounts: ["identity_pending"],
+    });
+    writeError = true;
+    const result = await runSync();
+    expect(result.failed).toBe(1);
+    expect(result.issues).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: "write" })]),
+    );
+  });
+
+  it.each(["2026-10", "2026-09"])(
+    "competência paga %s preserva identidade sem consultar statement",
+    async (paidMonth) => {
+      await runSync();
+      rows[0].checkin_date = `${paidMonth}-07`;
+      transfers = [{ competence: paidMonth }];
+      const before = structuredClone(rows);
+      mocks.get.mockClear();
+      const result = await runSync(true);
+      expect(rows).toEqual(before);
+      expect(result).toMatchObject({ protected: 1, updated: 0 });
+      expect(
+        mocks.get.mock.calls.some(
+          ([path]) => String(path).endsWith("/statement") || String(path).includes("/finance/"),
+        ),
+      ).toBe(false);
+    },
+  );
 });
