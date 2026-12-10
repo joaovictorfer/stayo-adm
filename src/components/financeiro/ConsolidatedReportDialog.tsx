@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { FileDown, Plus, Trash2, EyeOff, Eye } from "lucide-react";
+import { FileDown, Plus, Trash2, EyeOff, Eye, RefreshCw } from "lucide-react";
+import { useServerFn } from "@tanstack/react-start";
+import { syncCentralReservations } from "@/lib/stayo-central/sync.functions";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +29,8 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
   const [ids, setIds] = useState<string[]>([]);
   const [deduction, setDeduction] = useState({ total: 0, desc: "Taxa de implantação" });
   const [saving, setSaving] = useState(false);
+  const sync = useServerFn(syncCentralReservations);
+  const [importing, setImporting] = useState<{ done: number; total: number; failed: string[] } | null>(null);
   const [generating, setGenerating] = useState(false);
   const [edits, setEdits] = useState<ConsolidatedEdits>({ hidden: [], overrides: {}, extras: [] });
   const selected = properties.filter(p => ids.includes(p.id));
@@ -82,10 +86,26 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
     } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível gerar o PDF."); } finally { setGenerating(false); }
   };
 
+  const importAll = async () => {
+    const list = [...selected];
+    setImporting({ done: 0, total: list.length, failed: [] });
+    const failed: string[] = []; let imported = 0, updated = 0;
+    for (const [i, p] of list.entries()) {
+      try { const r = await sync({ data: { implementationId: p.id, month } }); if (!r.ok) failed.push(propertyLabel(p)); else { imported += r.imported; updated += r.updated; } }
+      catch { failed.push(propertyLabel(p)); }
+      setImporting({ done: i + 1, total: list.length, failed: [...failed] });
+    }
+    await qc.invalidateQueries({ queryKey: ["payout-consolidated"] });
+    for (const p of list) void qc.invalidateQueries({ queryKey: ["payout", p.id] });
+    if (failed.length) toast.error(`Falhou em: ${failed.join(", ")}. Os valores anteriores foram mantidos.`);
+    else toast.success(`Reservas importadas: ${imported} novas, ${updated} atualizadas.`);
+    setImporting(null);
+  };
+
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent className="max-h-[92vh] max-w-4xl overflow-y-auto">
       <DialogHeader><DialogTitle>Relatório conjunto de repasse</DialogTitle>
-        <DialogDescription>Escolha os imóveis, registre abatimentos e ajuste o que vai sair no PDF. Os ajustes do documento não alteram os cadastros.</DialogDescription></DialogHeader>
+        <DialogDescription>Escolha um ou vários imóveis, importe as reservas do mês, gere o relatório e registre abatimentos e ajuste o que vai sair no PDF. Os ajustes do documento não alteram os cadastros.</DialogDescription></DialogHeader>
 
       <section className="grid gap-3">
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px]">
@@ -95,6 +115,11 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
         <div className="grid gap-2 sm:grid-cols-3">{properties.map(p => <label key={p.id} className="flex min-w-0 items-center gap-2 rounded-md border p-2 text-sm">
           <Checkbox checked={ids.includes(p.id)} onCheckedChange={() => toggle(p.id)} aria-label={`Incluir ${propertyLabel(p)}`} />
           <span className="min-w-0 truncate">{propertyLabel(p)}</span></label>)}</div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => setIds(ids.length === properties.length ? [] : properties.map(p => p.id))}>{ids.length === properties.length ? "Limpar seleção" : "Selecionar todos"}</Button>
+          <Button size="sm" disabled={!ids.length || !!importing} onClick={() => void importAll()}><RefreshCw className={importing ? "animate-spin" : ""} />{importing ? `Importando ${importing.done}/${importing.total}…` : `Importar reservas do mês (${ids.length})`}</Button>
+        </div>
+        {importing && <div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={importing.done} aria-valuemax={importing.total}><div className="h-full bg-primary transition-all" style={{ width: `${(importing.done / Math.max(1, importing.total)) * 100}%` }} /></div>}
       </section>
 
       {ids.length > 0 && <>
