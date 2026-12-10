@@ -42,7 +42,9 @@ export function payoutPdfCpf(value: string | null, foreignDocument?: string | nu
 }
 /** A retained document is not proof of the current titular while identity is pending. */
 export function payoutPdfDocument(row: PayoutPdfReservation) {
-  return hasPendingIdentity(row) ? "Identidade pendente" : payoutPdfCpf(row.guest_cpf, row.guest_document);
+  return hasPendingIdentity(row)
+    ? "Identidade pendente"
+    : payoutPdfCpf(row.guest_cpf, row.guest_document);
 }
 export function payoutPdfAmount(r: PayoutPdfReservation, key: string, cents: number) {
   return r.missing_amounts?.includes(key) ? "Não informado" : money(cents);
