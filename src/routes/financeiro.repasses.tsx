@@ -16,7 +16,8 @@ import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
 import { computeStatement, competenceOf, isStatementExcluded, previousCompetence, type PayoutFlow } from "@/lib/payout-statement";
 import { payoutPdfReadiness, payoutPdfSplit, payoutPdfBalance, type PayoutPdfReservation } from "@/lib/pdf/payout-pdf";
 import { listImplementationCoverUrls } from "@/lib/api/implementation-covers";
-import { PayoutPropertyPicker, PayoutPropertyPhoto, payoutPropertyName } from "@/components/admin/PayoutPropertyPicker";
+import { PayoutPropertyPhoto, payoutPropertyName } from "@/components/admin/PayoutPropertyPicker";
+import { PayoutPropertySelection } from "@/components/financeiro/PayoutPropertySelection";
 import { isPayoutPropertyEligible, matchesPayoutPropertySearch } from "@/lib/payout-properties";
 import { payoutChannelGroups } from "@/lib/payout-channel-groups";
 import { PayoutAmountEditor } from "@/components/admin/PayoutAmountEditor";
@@ -140,6 +141,7 @@ function Page() {
   const monthTitle = new Date(`${month}-01T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
   const [generating, setGenerating] = useState(false);
   const [consolidatedOpen, setConsolidatedOpen] = useState(false);
+  const [reportIds, setReportIds] = useState<string[]>([]);
   const pdfReady = !!data.data && payoutPdfReadiness({ competence: month, reservations: data.data.res as PayoutPdfReservation[] });
   const runPdf = async () => {
     if (!selectedProperty || !data.data) return;
@@ -160,11 +162,10 @@ function Page() {
   return <div className="payout-workspace">
     <AdminPageHeader title="Relatório de repasse" description={propertyTitle ? `${propertyTitle} · ${period === "ano" ? `Ano de ${year}` : monthTitle}` : "Reservas, despesas e repasses por imóvel"} actions={<Link to="/financeiro" className="admin-inline-link">Financeiro</Link>} />
     <div className={`payout-filters${!impl ? " is-browsing" : ""}`}>
-      {impl ? <PayoutPropertyPicker properties={props.data ?? []} covers={covers.data ?? {}} value={impl} onChange={value => { if (!syncing) setImpl(value); }} loading={props.isPending} error={props.isError} /> : <div className="payout-catalog-search"><Search aria-hidden="true" /><Input aria-label="Pesquisar imóveis" placeholder="Buscar imóvel, unidade ou código" value={q} onChange={e => setSearch(e.target.value)} />{q && <Button variant="ghost" size="icon" aria-label="Limpar pesquisa" onClick={() => setSearch("")}><X /></Button>}</div>}
+      <PayoutPropertySelection properties={props.data ?? []} covers={covers.data ?? {}} value={impl} disabled={props.isPending || props.isError || syncing} onSelect={ids => { if (ids.length === 1 && ids[0]) setImpl(ids[0]); else { setReportIds(ids); setConsolidatedOpen(true); } }} />
       {impl ? <PayoutPeriodPicker disabled={syncing} period={period} month={month} year={period === "ano" ? year : Number(month.slice(0, 4))} years={yearOptions} onMonth={m => { setMonth(m); setPeriod("mes"); }} onYearTotal={y => { setYear(y); setPeriod("ano"); }} />
       : <label className="payout-month-field grid gap-2 text-xs font-semibold text-muted-foreground">Mês de referência
         <MonthPicker aria-label="Mês de referência" className="h-11 text-foreground" value={month} onValueChange={setMonth} required /></label>}
-      {!impl && <Button variant="outline" className="h-11 self-end" onClick={() => setConsolidatedOpen(true)}><FileDown />Relatório conjunto</Button>}
       {impl && <div className="payout-filter-actions">
         <Button variant="outline" size="icon" className="h-11 w-11" disabled={syncing} onClick={runOwners} title="Importar proprietários vinculados" aria-label="Importar proprietários vinculados"><Users /></Button>
         <Button className="payout-primary h-11" disabled={!impl || syncing} onClick={() => void runSync()}><RefreshCw className={syncing ? "animate-spin" : ""} />{syncing ? "Atualizando reservas…" : "Atualizar reservas"}</Button>
@@ -181,10 +182,11 @@ function Page() {
       <Link to="/implantacao/$id" params={{ id: impl }} className="admin-inline-link shrink-0" aria-label={`Abrir ficha de ${propertyTitle}`}>Ficha do imóvel <ArrowUpRight size={15} /></Link>
     </div>}
 
-    {consolidatedOpen && <ConsolidatedReportDialog open={consolidatedOpen} onOpenChange={setConsolidatedOpen} properties={props.data ?? []} initialMonth={month} />}
+    {consolidatedOpen && <ConsolidatedReportDialog open={consolidatedOpen} onOpenChange={setConsolidatedOpen} properties={props.data ?? []} initialMonth={month} initialIds={reportIds} />}
     {!impl && <PayoutClosingReminder properties={props.data ?? []} month={month} onOpen={setImpl} />}
     {!impl ? <section className="payout-property-browser">
       <div className="payout-catalog-heading"><div><span className="payout-catalog-eyebrow">FECHAMENTO MENSAL</span><h2>Imóveis em operação</h2></div><span className="payout-catalog-count">{props.data?.filter(p => matchesPayoutPropertySearch(p, q)).length ?? 0} imóveis</span></div>
+      <div className="payout-catalog-search"><Search aria-hidden="true" /><Input aria-label="Pesquisar imóveis" placeholder="Buscar imóvel, unidade ou código" value={q} onChange={e => setSearch(e.target.value)} />{q && <Button variant="ghost" size="icon" aria-label="Limpar pesquisa" onClick={() => setSearch("")}><X /></Button>}</div>
       {props.isError ? <p role="alert" className="text-sm text-destructive">Não foi possível carregar os imóveis.</p> : props.isPending ? <div className="payout-property-grid">{[1, 2, 3, 4, 5, 6].map(n => <div key={n} className="h-72 animate-pulse rounded-md bg-muted" />)}</div> : !props.data?.some(p => matchesPayoutPropertySearch(p, q)) ? <div className="payout-catalog-empty"><Building2 /><h3>{q ? "Nenhum imóvel encontrado" : "Nenhum imóvel em operação"}</h3>{q && <Button variant="outline" onClick={() => setSearch("")}>Limpar pesquisa</Button>}</div> : <div className="payout-property-grid">{props.data?.filter(p => matchesPayoutPropertySearch(p, q)).map(p => <Button key={p.id} variant="outline" className="payout-property-tile" onClick={() => setImpl(p.id)} aria-label={`Abrir relatório de ${payoutPropertyName(p)}`}>
         <span className="payout-tile-cover"><PayoutPropertyPhoto url={covers.data?.[p.id]} name={payoutPropertyName(p)} large /><span className="payout-tile-status"><span />Em operação</span></span>
         <span className="payout-tile-body"><span className="payout-tile-code">{p.code}</span><span className="payout-tile-name">{payoutPropertyName(p)}</span><span className="payout-tile-footer"><span>{monthTitle}</span><span className="payout-tile-arrow"><ArrowRight size={18} /></span></span></span>

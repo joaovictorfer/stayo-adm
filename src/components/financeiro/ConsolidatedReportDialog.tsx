@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { FileDown, Plus, Trash2, EyeOff, Eye, RefreshCw } from "lucide-react";
+import { FileDown, Plus, Trash2, EyeOff, Eye, RefreshCw, CheckCircle2, AlertTriangle, Circle, Files, File } from "lucide-react";
 import { useServerFn } from "@tanstack/react-start";
 import { syncCentralReservations } from "@/lib/stayo-central/sync.functions";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -15,6 +15,9 @@ import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
 import { propertyLabel } from "@/lib/property-label";
 import { buildConsolidated, splitDeduction, type ConsolidatedEdits, type ConsolidatedProperty, type ConsolidatedReservation } from "@/lib/payout-consolidated";
 import { payoutPdfDocument } from "@/lib/pdf/payout-pdf";
+import { Progress } from "@/components/ui/progress";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { payoutReportBatches } from "@/lib/payout-report-batches";
 
 type Prop = { id: string; code: string; nickname: string | null; condominium_name: string | null; unit: string | null; owner_id: string | null };
 const brl = (c: number) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -23,14 +26,16 @@ const db = () => { const c = getSupabaseBrowserClient(); if (!c) throw new Error
 const range = (m: string) => { const [y = 2026, mo = 1] = m.split("-").map(Number); return [`${m}-01`, new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10)] as const; };
 
 /** Consolidated report: deductions are real owner expenses (they lower the Pix); every other edit is document-only. */
-export function ConsolidatedReportDialog({ open, onOpenChange, properties, initialMonth }: { open: boolean; onOpenChange: (v: boolean) => void; properties: Prop[]; initialMonth: string }) {
+export function ConsolidatedReportDialog({ open, onOpenChange, properties, initialMonth, initialIds = [] }: { open: boolean; onOpenChange: (v: boolean) => void; properties: Prop[]; initialMonth: string; initialIds?: string[] }) {
   const qc = useQueryClient();
   const [month, setMonth] = useState(initialMonth);
-  const [ids, setIds] = useState<string[]>([]);
+  const [ids, setIds] = useState<string[]>(initialIds);
+  const [format, setFormat] = useState<"unified" | "separate">("unified");
   const [deduction, setDeduction] = useState({ total: 0, desc: "Taxa de implantação" });
   const [saving, setSaving] = useState(false);
   const sync = useServerFn(syncCentralReservations);
-  const [importing, setImporting] = useState<{ done: number; total: number; failed: string[] } | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importRows, setImportRows] = useState<{ id: string; name: string; status: "waiting" | "running" | "done" | "failed"; detail?: string }[]>([]);
   const [generating, setGenerating] = useState(false);
   const [edits, setEdits] = useState<ConsolidatedEdits>({ hidden: [], overrides: {}, extras: [] });
   const selected = properties.filter(p => ids.includes(p.id));
@@ -81,54 +86,78 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
     setGenerating(true);
     try {
       const { downloadConsolidatedPayoutPdf } = await import("@/lib/pdf/payout-download");
-      await downloadConsolidatedPayoutPdf({ competence: month, properties: data.data, edits });
-      toast.success("PDF consolidado gerado.");
+      const batches = payoutReportBatches(data.data, edits, format);
+      for (const batch of batches) await downloadConsolidatedPayoutPdf({ competence: month, ...batch }, format === "separate" ? batch.properties[0]?.name ?? "imovel" : "consolidado");
+      toast.success(format === "separate" ? `${batches.length} PDFs gerados, um por imóvel.` : "PDF unificado gerado.");
     } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível gerar o PDF."); } finally { setGenerating(false); }
   };
 
-  const importAll = async () => {
-    const list = [...selected];
-    setImporting({ done: 0, total: list.length, failed: [] });
+  const importAll = async (retry = false) => {
+    const list = retry ? selected.filter(p => importRows.some(r => r.id === p.id && r.status === "failed")) : [...selected];
+    if (!list.length) return;
+    setImporting(true);
+    const nextRows = list.map(p => ({ id: p.id, name: propertyLabel(p), status: "waiting" as const }));
+    setImportRows(previous => retry ? previous.map(r => nextRows.find(n => n.id === r.id) ?? r) : nextRows);
     const failed: string[] = []; let imported = 0, updated = 0;
-    for (const [i, p] of list.entries()) {
-      try { const r = await sync({ data: { implementationId: p.id, month } }); if (!r.ok) failed.push(propertyLabel(p)); else { imported += r.imported; updated += r.updated; } }
-      catch { failed.push(propertyLabel(p)); }
-      setImporting({ done: i + 1, total: list.length, failed: [...failed] });
-    }
-    await qc.invalidateQueries({ queryKey: ["payout-consolidated"] });
-    for (const p of list) void qc.invalidateQueries({ queryKey: ["payout", p.id] });
-    if (failed.length) toast.error(`Falhou em: ${failed.join(", ")}. Os valores anteriores foram mantidos.`);
-    else toast.success(`Reservas importadas: ${imported} novas, ${updated} atualizadas.`);
-    setImporting(null);
+    try {
+      for (const p of list) {
+        setImportRows(rows => rows.map(row => row.id === p.id ? { ...row, status: "running", detail: "Consultando reservas e conferindo valores…" } : row));
+        try {
+          const r = await sync({ data: { implementationId: p.id, month } });
+          if (!r.ok || r.failed > 0) throw new Error("Há consultas pendentes. Dados anteriores preservados nas falhas.");
+          imported += r.imported; updated += r.updated;
+          setImportRows(rows => rows.map(row => row.id === p.id ? { ...row, status: "done", detail: `${r.found} reservas · ${r.imported} novas · ${r.updated} atualizadas` } : row));
+        } catch {
+          failed.push(propertyLabel(p));
+          setImportRows(rows => rows.map(row => row.id === p.id ? { ...row, status: "failed", detail: "Consulta incompleta · tente novamente" } : row));
+        }
+      }
+      await qc.invalidateQueries({ queryKey: ["payout-consolidated"] });
+      await qc.invalidateQueries({ queryKey: ["payout", "closing"] });
+      for (const p of list) void qc.invalidateQueries({ queryKey: ["payout", p.id] });
+      if (failed.length) toast.error(`Importação incompleta em: ${failed.join(", ")}.`);
+      else toast.success(`Reservas importadas: ${imported} novas, ${updated} atualizadas.`);
+    } finally { setImporting(false); }
   };
+  const busy = importing || generating || saving;
+  const done = importRows.filter(r => r.status === "done" || r.status === "failed").length;
+  const failedImports = importRows.filter(r => r.status === "failed").length;
 
-  return <Dialog open={open} onOpenChange={onOpenChange}>
+  return <Dialog open={open} onOpenChange={value => { if (!busy) onOpenChange(value); }}>
     <DialogContent className="max-h-[92vh] max-w-4xl overflow-y-auto">
-      <DialogHeader><DialogTitle>Relatório conjunto de repasse</DialogTitle>
-        <DialogDescription>Escolha um ou vários imóveis, importe as reservas do mês, gere o relatório e registre abatimentos e ajuste o que vai sair no PDF. Os ajustes do documento não alteram os cadastros.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>Preparar relatórios de repasse</DialogTitle>
+        <DialogDescription>{selected.length} imóveis · competência pela entrada da reserva</DialogDescription></DialogHeader>
 
       <section className="grid gap-3">
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px]">
           <h3 className="self-end text-sm font-semibold">1. Imóveis</h3>
-          <label className="grid gap-1 text-xs font-semibold text-muted-foreground">Mês de referência<MonthPicker aria-label="Mês do relatório conjunto" value={month} onValueChange={setMonth} /></label>
+          <label className="grid gap-1 text-xs font-semibold text-muted-foreground">Mês de referência<MonthPicker aria-label="Mês do relatório conjunto" value={month} disabled={busy} onValueChange={value => { setMonth(value); setImportRows([]); }} /></label>
         </div>
         <div className="grid gap-2 sm:grid-cols-3">{properties.map(p => <label key={p.id} className="flex min-w-0 items-center gap-2 rounded-md border p-2 text-sm">
-          <Checkbox checked={ids.includes(p.id)} onCheckedChange={() => toggle(p.id)} aria-label={`Incluir ${propertyLabel(p)}`} />
+          <Checkbox checked={ids.includes(p.id)} disabled={busy} onCheckedChange={() => { toggle(p.id); setImportRows([]); }} aria-label={`Incluir ${propertyLabel(p)}`} />
           <span className="min-w-0 truncate">{propertyLabel(p)}</span></label>)}</div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => setIds(ids.length === properties.length ? [] : properties.map(p => p.id))}>{ids.length === properties.length ? "Limpar seleção" : "Selecionar todos"}</Button>
-          <Button size="sm" disabled={!ids.length || !!importing} onClick={() => void importAll()}><RefreshCw className={importing ? "animate-spin" : ""} />{importing ? `Importando ${importing.done}/${importing.total}…` : `Importar reservas do mês (${ids.length})`}</Button>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => { setIds(ids.length === properties.length ? [] : properties.map(p => p.id)); setImportRows([]); }}>{ids.length === properties.length ? "Limpar seleção" : "Selecionar todos"}</Button>
+          <Button size="sm" disabled={!ids.length || busy} onClick={() => void importAll()}><RefreshCw className={importing ? "motion-safe:animate-spin" : ""} />{importing ? "Importando reservas…" : `Importar reservas do mês (${ids.length})`}</Button>
         </div>
-        {importing && <div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={importing.done} aria-valuemax={importing.total}><div className="h-full bg-primary transition-all" style={{ width: `${(importing.done / Math.max(1, importing.total)) * 100}%` }} /></div>}
+        {importRows.length > 0 && <div className="grid gap-3 border-y py-4" aria-label="Andamento da importação" aria-live="polite">
+          <div className="flex items-center justify-between gap-2 text-sm"><span className="font-semibold">{importing ? "Importação em andamento" : failedImports ? "Importação com pendências" : "Importação concluída"}</span><span className="tabular-nums text-muted-foreground">{done}/{importRows.length} imóveis · {Math.round(done / importRows.length * 100)}%</span></div>
+          <Progress value={done / importRows.length * 100} aria-label="Progresso por imóvel" className="h-2" />
+          <ul className="grid gap-2 sm:grid-cols-2">{importRows.map(row => <li key={row.id} className="flex min-w-0 items-center gap-3 rounded-md border bg-muted/20 p-3 motion-safe:transition-colors">
+            {row.status === "running" ? <RefreshCw className="size-4 shrink-0 text-primary motion-safe:animate-spin" /> : row.status === "done" ? <CheckCircle2 className="size-4 shrink-0 text-primary" /> : row.status === "failed" ? <AlertTriangle className="size-4 shrink-0 text-destructive" /> : <Circle className="size-4 shrink-0 text-muted-foreground" />}
+            <span className="min-w-0"><span className="block text-sm font-medium">{row.name}</span><span className="block text-xs text-muted-foreground">{row.detail ?? "Aguardando"}</span></span>
+          </li>)}</ul>
+          {!importing && failedImports > 0 && <Button variant="outline" size="sm" className="justify-self-start" disabled={busy} onClick={() => void importAll(true)}><RefreshCw />Repetir imóveis com falha</Button>}
+        </div>}
       </section>
 
       {ids.length > 0 && <>
-        <section className="grid gap-3 rounded-lg border p-3">
+        <section className="grid gap-3 border-y py-4">
           <h3 className="text-sm font-semibold">2. Abatimento (reduz o saldo e o Pix)</h3>
           <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_180px_auto]">
             <Input aria-label="Descrição do abatimento" value={deduction.desc} onChange={e => setDeduction(d => ({ ...d, desc: e.target.value }))} />
             <MoneyCentsInput aria-label="Valor total do abatimento" cents={deduction.total} onCentsChange={c => setDeduction(d => ({ ...d, total: c }))} />
-            <Button disabled={saving || !deduction.total} onClick={() => void recordDeduction()}>{saving ? "Registrando…" : "Registrar abatimento"}</Button>
+            <Button disabled={busy || !deduction.total} onClick={() => void recordDeduction()}>{saving ? "Registrando…" : "Registrar abatimento"}</Button>
           </div>
           {deduction.total > 0 && <p className="text-xs text-muted-foreground">Divisão: {selected.map((p, i) => `${propertyLabel(p)} ${brl(shares[i] ?? 0)}`).join(" · ")}</p>}
         </section>
@@ -181,8 +210,14 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
         </section>}
       </>}
 
-      <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Fechar</Button>
-        <Button disabled={!data.data || generating} onClick={() => void generate()}><FileDown />{generating ? "Gerando…" : "Gerar PDF conjunto"}</Button></DialogFooter>
+      <section className="grid gap-3 border-t pt-4"><h3 className="text-sm font-semibold">Formato dos relatórios</h3>
+        <RadioGroup value={format} onValueChange={value => { if (value === "unified" || value === "separate") setFormat(value); }} disabled={busy} className="grid gap-2 sm:grid-cols-2">
+          <label className="flex items-center gap-3 rounded-md border p-3 text-sm"><RadioGroupItem value="unified" /><File className="size-4 text-primary" /><span><span className="block font-semibold">PDF unificado</span><span className="text-xs text-muted-foreground">Um documento · todos os imóveis · abatimento ao final</span></span></label>
+          <label className="flex items-center gap-3 rounded-md border p-3 text-sm"><RadioGroupItem value="separate" /><Files className="size-4 text-primary" /><span><span className="block font-semibold">PDFs separados</span><span className="text-xs text-muted-foreground">Um documento por imóvel</span></span></label>
+        </RadioGroup>
+      </section>
+      <DialogFooter><Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Fechar</Button>
+        <Button disabled={!data.data || data.isFetching || data.isError || busy || !ids.length} onClick={() => void generate()}><FileDown />{generating ? "Gerando…" : format === "separate" ? `Gerar ${ids.length} PDFs separados` : "Gerar PDF unificado"}</Button></DialogFooter>
     </DialogContent>
   </Dialog>;
 }

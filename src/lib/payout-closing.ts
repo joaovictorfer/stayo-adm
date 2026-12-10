@@ -7,7 +7,7 @@ export function payoutDueDate(competence: string) {
 }
 
 export type ClosingState = "incompleto" | "preliminar" | "a_repassar" | "ok";
-export interface ClosingRow { implementationId: string; state: ClosingState; balance: number; missing: number; preliminary: number }
+export interface ClosingRow { implementationId: string; state: ClosingState; balance: number; missing: number; preliminary: number; dueDay10: boolean; reportOnly: boolean }
 
 /** Lembrete do fechamento: deriva saldos pelo mesmo computeStatement do relatório, nunca grava. */
 export function payoutClosingSummary(
@@ -17,14 +17,17 @@ export function payoutClosingSummary(
   reservations: (StatementReservation & { implementation_id: string })[],
   expenses: (StatementExpense & { implementation_id: string })[],
   transfers: (StatementTransfer & { implementation_id: string })[],
+  modes: Record<string, string | null> = {},
 ): ClosingRow[] {
   return ids.map((id) => {
     const s = computeStatement(competence, fees[id] ?? 20,
       reservations.filter((r) => r.implementation_id === id),
       expenses.filter((e) => e.implementation_id === id),
       transfers.filter((t) => t.implementation_id === id));
-    const preliminary = s.directPayoutPendingCount + s.classificationCount + s.inconsistentCount + s.legacyCount;
+    const preliminary = Math.max(s.pendingRecords.length, s.directPayoutPendingCount + s.classificationCount + s.inconsistentCount + s.legacyCount);
     const state: ClosingState = !s.complete ? "incompleto" : preliminary > 0 ? "preliminar" : s.balance > 0 ? "a_repassar" : "ok";
-    return { implementationId: id, state, balance: s.balance, missing: s.incompleteCount + s.autoIncompleteCount, preliminary };
+    const needsStayoSettlement = s.balance > 0 || s.incompleteCount > 0;
+    const reportOnly = !needsStayoSettlement && modes[id] === "day10_report" && s.autoCount + s.stayoCount > 0;
+    return { implementationId: id, state, balance: s.balance, missing: s.incompleteCount + s.autoIncompleteCount, preliminary, dueDay10: needsStayoSettlement || reportOnly, reportOnly };
   });
 }

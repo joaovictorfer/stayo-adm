@@ -179,3 +179,8 @@
 - [x] Reproduzir B103 anual na conta real e consultar somente presença de documentos: 32 statements HTTP 200, 19 com CPF e 13 sem CPF; dados locais ainda com fluxo antigo.
 - [x] Corrigir mensal/anual/PDF: modalidade pendente não confirma zero nem dívida STAYO; anual enumera registros pendentes. 63 testes passaram; downloads reais mensal/anual B103 (3/5 páginas), telas 780/390 sem transbordamento/erros. Sem importar, pagar ou publicar.
 - [ ] Conciliação histórica B103 e atualização dos documentos: exige revisão autorizada por registro, sem sobrescrever história nesta análise; 13 documentos ausentes dependem do STAYO APP/cadastro válido.
+
+## Correções de repasse — 10/12
+- [x] Separar repasses do dia 10 das pendências de comprovação de pagamento direto; saldo/valores STAYO pendentes e opção salva day10_report entram no fechamento, conferência direta fica separada.
+- [x] Lista única de seleção de um ou vários imóveis; navegador autorizado conferiu seleção D306/A206, dois downloads separados e um unificado, abertura individual e celular sem transbordamento/erros.
+- [x] Progresso por imóvel, estados e repetição de falhas conferidos com duas requisições interceptadas antes do servidor; sem importação real, pagamentos ou publicação. 26 testes passaram; PDFs renderizados: cabeçalhos sobrepostos corrigidos e declarações/assinatura agrupadas, sem cortes nas páginas finais.

@@ -60,12 +60,12 @@ export async function downloadAnnualPayoutPdf(input: Omit<import("./payout-annua
   anchor.download = `Informe-anual-${input.year}-${input.property.replace(/[^\p{L}\p{N}]+/gu, "-")}.pdf`;
   anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
-export async function downloadConsolidatedPayoutPdf(input: Omit<import("./payout-consolidated-pdf").ConsolidatedPdfInput, "palette" | "assets" | "signature">) {
+export async function downloadConsolidatedPayoutPdf(input: Omit<import("./payout-consolidated-pdf").ConsolidatedPdfInput, "palette" | "assets" | "signature">, fileLabel = "consolidado") {
   const { generateConsolidatedPayoutPdf } = await import("./payout-consolidated-pdf");
   const [logo, body, heading, signature] = await Promise.all([bytes(officialLogo.url), bytes(bodyFont.url), bytes(headingFont.url), loadDefaultPayoutSignature()]);
   const pdf = await generateConsolidatedPayoutPdf({ ...input, signature, palette: printPalette(), assets: { logo, bodyFont: body, headingFont: heading } });
   const url = URL.createObjectURL(new Blob([new Uint8Array(pdf)], { type: "application/pdf" }));
   const anchor = document.createElement("a"); anchor.href = url;
-  anchor.download = `STAYO-Repasse-consolidado-${input.competence}.pdf`;
+  anchor.download = `STAYO-Repasse-${fileLabel.replace(/[^\p{L}\p{N}]+/gu, "-")}-${input.competence}.pdf`;
   anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
