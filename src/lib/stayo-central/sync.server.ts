@@ -142,6 +142,7 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
           guest_cpf: null,
           guest_document: null,
         });
+    }
       const missing: string[] = [];
       const manual: string[] = savedRow?.manual_amounts ?? [];
       const receivable = financeResult.ok && financeResult.data.data?.reservation_id === r.id ? financeResult.data.data : null;
