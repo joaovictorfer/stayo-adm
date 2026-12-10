@@ -17,6 +17,8 @@ export type EntityId = string;
 /** Reviewed, read-only owner publication; no administrative notes or raw guest documents. */
 export interface OwnerWorkspaceReservation {
   id: string; code: string; channel: string; guestName: string; cpfMasked: string | null;
+  /** Optional for already published snapshots; true suppresses identity disclosure in the UI. */
+  identityPending?: boolean | undefined;
   checkin: string; checkout: string; total: number | null; stayo: number | null; owner: number | null;
   directReceipt: number | null; directConfirmed: boolean;
 }

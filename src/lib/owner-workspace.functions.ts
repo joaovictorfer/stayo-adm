@@ -51,7 +51,7 @@ export const prepareOwnerWorkspace = createServerFn({ method: 'POST' }).middlewa
   };
 });
 
-const reservationSchema = z.object({ id: z.string().uuid(), code: z.string(), channel: z.string(), guestName: z.string(), cpfMasked: z.string().nullable(), checkin: z.string(), checkout: z.string(), total: z.number().nullable(), stayo: z.number().nullable(), owner: z.number().nullable(), directReceipt: z.number().nullable(), directConfirmed: z.boolean() }).strict();
+const reservationSchema = z.object({ id: z.string().uuid(), code: z.string(), channel: z.string(), guestName: z.string(), cpfMasked: z.string().nullable(), identityPending: z.boolean().optional(), checkin: z.string(), checkout: z.string(), total: z.number().nullable(), stayo: z.number().nullable(), owner: z.number().nullable(), directReceipt: z.number().nullable(), directConfirmed: z.boolean() }).strict();
 const snapshotSchema = z.object({ implementationId: z.string().uuid(), propertyName: z.string(), code: z.string(), situation: z.string(), publishedAt: z.string().datetime(), fee: z.number().min(0).max(100), months: z.array(z.object({ competence: z.string(), reservations: z.array(reservationSchema), total: z.number().nullable(), ownerTotal: z.number().nullable(), airbnbReceived: z.number().nullable(), expenses: z.number(), transferred: z.number(), closingAmount: z.number().nullable(), balance: z.number().nullable() }).strict()), history: z.array(z.object({ id:z.string(), title:z.string(), date:z.string(), category:z.string(), status:z.string() }).strict()) }).strict();
 
 export const publishOwnerWorkspace = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(z.object({ snapshot: snapshotSchema })).handler(async ({ data, context }) => {

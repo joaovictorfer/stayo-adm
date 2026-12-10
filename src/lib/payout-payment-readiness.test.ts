@@ -28,6 +28,35 @@ describe("validação única do repasse", () => {
     expect(valid.reservations[0]!.notes).toContain(FINANCE_CONTRACT_VERSION);
     expect(assertPayoutPaymentReady("2026-10", valid).balance).toBe(80000);
   });
+  it("identidade pendente preserva todos os totais monetários e impede fechamento/Pix", () => {
+    const ready = payoutPaymentStatement(
+      "2026-10",
+      context([], writeFinanceContractMarker(null, true)),
+    );
+    const pendingContext = context(["identity_pending"], writeFinanceContractMarker(null, true));
+    const pending = payoutPaymentStatement("2026-10", pendingContext);
+    for (const key of [
+      "autoGross",
+      "autoOwnerDirect",
+      "autoAdminFee",
+      "autoOwnerCalculated",
+      "stayoGross",
+      "platformFees",
+      "cleaning",
+      "adminFee",
+      "ownerShare",
+      "expenseTotal",
+      "transferred",
+      "balance",
+    ] as const)
+      expect(pending[key]).toBe(ready[key]);
+    expect(pending.complete).toBe(true);
+    expect(pending.isFinalBalance).toBe(false);
+    expect(pending.pendingRecords[0]?.reasons).toContain(
+      "identificação do titular pendente; nome e documento precisam da mesma origem confirmada",
+    );
+    expect(() => assertPayoutPaymentReady("2026-10", pendingContext)).toThrow("preliminar");
+  });
   it("pagamento parcial continua descontado do saldo restante", () => {
     const valid = { ...context([], writeFinanceContractMarker(null, true)), transfers: [{ competence: "2026-10", amount_cents: 20000 }] };
     expect(assertPayoutPaymentReady("2026-10", valid).balance).toBe(60000);

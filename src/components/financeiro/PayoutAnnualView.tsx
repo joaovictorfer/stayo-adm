@@ -7,6 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
 import { computeAnnualStatement, competenceOf, compactCompetences, isStatementExcluded } from "@/lib/payout-statement";
 import { payoutPresentation, payoutHasUnresolvedFlow } from "@/lib/payout-presentation";
+import { hasPendingIdentity } from "@/lib/payout-identity";
 import type { PayoutPdfReservation } from "@/lib/pdf/payout-pdf";
 
 const brl = (c: number | null) => c === null ? "Não informado" : (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -86,7 +87,7 @@ export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId }
       {shown.length === 0 ? <p className="text-sm text-muted-foreground">Nenhuma reserva no período.</p> :
         <ul className="divide-y text-sm">{shown.map(r => <li key={r.reservation_code ?? `${r.checkin_date}${r.guest_name}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
           <span className="w-24 capitalize text-muted-foreground">{monthName(competenceOf(r.checkin_date))}</span>
-          <span className="min-w-0 flex-1"><b>{r.guest_name}</b> · {CHANNELS[r.channel] ?? "Outro"} · {br(r.checkin_date)}–{br(r.checkout_date)}</span>
+          <span className="min-w-0 flex-1"><b>{r.guest_name}</b> · {CHANNELS[r.channel] ?? "Outro"} · {br(r.checkin_date)}–{br(r.checkout_date)}{hasPendingIdentity(r) && <small className="block text-xs text-muted-foreground">Identidade pendente</small>}</span>
           <span className="text-right"><b className="tabular-nums">{brl(payoutPresentation([r], data.data?.fee ?? 20).net)}</b><small className="block text-xs text-muted-foreground">{r.payout_flow === "platform_auto" ? r.missing_amounts?.some(k => ["owner_direct", "payout_pending"].includes(k)) ? "Pagamento direto não confirmado" : `Confirmado ${brl(r.owner_direct_cents)}` : payoutHasUnresolvedFlow([r]) ? "Recebedor a conciliar · fluxo anterior" : "Repasse administrado pela STAYO"}{r.missing_amounts?.some(m => m.startsWith("classify:")) ? " · a classificar" : ""}</small></span></li>)}</ul>}
     </section>
   </div>;

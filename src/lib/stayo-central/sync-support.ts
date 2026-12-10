@@ -1,4 +1,4 @@
-export interface SyncIssue { code: string; kind: "statement" | "finance" | "write" | "remove" | "flow"; reason: string }
+export interface SyncIssue { code: string; kind: "statement" | "finance" | "write" | "remove" | "flow" | "identity"; reason: string }
 export const emptySyncTotals = () => ({ imported: 0, updated: 0, found: 0, removed: 0, kept: 0, legacy: 0, failed: 0, preserved: 0, protected: 0, issues: [] as SyncIssue[] });
 export type SyncTotals = ReturnType<typeof emptySyncTotals>;
 

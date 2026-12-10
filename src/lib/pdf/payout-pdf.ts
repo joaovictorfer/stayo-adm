@@ -3,6 +3,7 @@ import fontkit from "@pdf-lib/fontkit";
 import { computeStatement, competenceOf, isStatementExcluded, reservationSplit, type StatementReservation, type StatementExpense, type StatementTransfer } from "../payout-statement";
 import { hasCurrentFinanceContract } from "../finance-contract-version";
 import { payoutPresentation, payoutHasUnresolvedFlow } from "../payout-presentation";
+import { hasPendingIdentity } from "../payout-identity";
 import type { PayoutSignature } from "./payout-signature";
 
 export interface PayoutPdfReservation extends StatementReservation {
@@ -38,6 +39,10 @@ export function payoutPdfCpf(value: string | null, foreignDocument?: string | nu
   const digits = value?.replace(/\D/g, "") ?? "";
   if (digits.length === 11) return digits.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4");
   return foreignDocument ? `Doc. estrangeiro ${foreignDocument}` : "Não informado";
+}
+/** A retained document is not proof of the current titular while identity is pending. */
+export function payoutPdfDocument(row: PayoutPdfReservation) {
+  return hasPendingIdentity(row) ? "Identidade pendente" : payoutPdfCpf(row.guest_cpf, row.guest_document);
 }
 export function payoutPdfAmount(r: PayoutPdfReservation, key: string, cents: number) {
   return r.missing_amounts?.includes(key) ? "Não informado" : money(cents);
@@ -211,7 +216,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
       const split = payoutPdfSplit(r, pct);
       const miss = r.missing_amounts?.some(k => ["gross", "cleaning", "platform_fee"].includes(k));
       if (miss) unknown = true;
-      const vals = [r.guest_name, payoutPdfCpf(r.guest_cpf, r.guest_document), `${date(r.checkin_date)} a ${date(r.checkout_date)}`, channels[r.channel] || "Outro",
+      const vals = [r.guest_name, payoutPdfDocument(r), `${date(r.checkin_date)} a ${date(r.checkout_date)}`, channels[r.channel] || "Outro",
         miss ? "Não informado" : money(split.base), miss ? "Não informado" : split.pct === pct ? money(split.stayo) : `${split.pct}% · ${money(split.stayo)}`, miss ? "Não informado" : split.pct === pct ? money(split.owner) : `${100 - split.pct}% · ${money(split.owner)}`];
       const h = Math.max(...vals.map((v, k) => { const c = cols[k]!; return wrap(v, 8, body, c.w).length * 11; })) + 10;
       if (y + h > H - 70) { newPage(); tableHead(); }

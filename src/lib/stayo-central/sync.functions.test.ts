@@ -38,7 +38,7 @@ async function sync(titular: Record<string, unknown>, existing = true, statement
     },
   };
   mocks.get.mockImplementation(async (path: string) => path.endsWith("/statement")
-    ? { ok: statementOk, data: { data: { titular_guest: titular, finance: { status: "available", gross: { cents: 250000 }, cleaning: { cents: 30000 }, platform_fee: { cents: 0 } } } } }
+    ? { ok: statementOk, data: { data: { reservation: { id: reservationId }, property: { id: propertyId }, titular_guest: { identity: { version: 1, source: "reservation", source_id: reservationId }, document_visibility: "sensitive_scope", document_status: "valid_cpf", document: syntheticCpf, ...titular }, finance: { status: "available", gross: { cents: 250000 }, cleaning: { cents: 30000 }, platform_fee: { cents: 0 } } } } }
     : path.includes("/finance/receivables/") ? { ok: false, kind: "unavailable", status: 503 }
     : { ok: true, data: { data: { items: [{ id: reservationId, property_id: propertyId, status: "confirmed", channel: "airbnb", guest_name: "Titular sintético", checkin_date: "2026-10-07", checkout_date: "2026-10-15" }], page: { has_more: false } } } });
   const handler = syncCentralReservations as unknown as (input: unknown) => Promise<unknown>;
@@ -58,7 +58,7 @@ describe("Central reservation CPF import", () => {
   });
 
   it("imports the titular CPF on new reservations without changing payout routing", async () => {
-    expect(await sync({ status: "resolved", cpf: syntheticCpf }, false)).toMatchObject({ guest_cpf: "52998224725", payout_flow: "platform_auto" });
+    expect(await sync({ status: "resolved", name: "Titular sintético", cpf: syntheticCpf }, false)).toMatchObject({ guest_name: "Titular sintético", guest_cpf: "52998224725", guest_document: null, payout_flow: "platform_auto" });
   });
 
   it.each([{}, { status: "resolved", cpf: null }, { status: "resolved", cpf: "" }, { status: "ambiguous", cpf: syntheticCpf }, { status: "missing", cpf: syntheticCpf }, { status: "resolved", cpf: "00000000000" }])("does not erase a saved CPF for unavailable or invalid titular data: %j", async (titular) => {
