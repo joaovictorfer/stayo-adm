@@ -678,3 +678,4 @@
   .stayo-button:active, .stayo-button:hover > svg, .stayo-floating-menu [data-highlighted], .stayo-admin-theme a.admin-panel:hover,
   .admin-sidebar-nav a:hover > span { transform: none !important; translate: none !important; }
 }
+.payout-pix-fields input { text-align: left; }
