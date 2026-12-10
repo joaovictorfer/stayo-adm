@@ -7,3 +7,4 @@
 - Airbnb payout_flow follows the STAYO APP direct_payout.payout_status on each unprotected sync (confirmed/pending → platform_auto, not_applicable → stayo); only unclassified rows on unconfigured properties stay payout_flow_pending, because the App is the source of who received.
 - A reservation whose finance receivable returns 404 is outside the payout report: sync never imports it and removes an unprotected imported copy, because the App finance endpoint defines which stays count.
 - "Limpar e reimportar" (fresh) rewrites every unprotected imported row of the period from the App without reusing saved values, keeping the row id so routines/checklists stay linked; only paid competences and manual_amounts fields survive, and a failed read keeps prior values.
+- Missing receivable gross/fee falls back to the statement's channel_observation only when origin is real (issue logged); classify markers never fall back.

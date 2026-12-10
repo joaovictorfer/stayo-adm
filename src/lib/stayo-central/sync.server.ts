@@ -164,7 +164,19 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
       };
       if (contract) {
         missing.push(...contract.markers);
-        for (const key of ["gross", "cleaning", "platform_fee"] as const) setKnown(key, contract.values[key] ?? null);
+        // Recebível sem bruto/taxa, mas o App já tem o valor real lido do canal: usa esse valor em vez de "Não informado".
+        const obs = st.ok ? (st.data.data?.finance as any)?.channel_observation : null;
+        let observed = false;
+        for (const key of ["gross", "cleaning", "platform_fee"] as const) {
+          let v = contract.values[key] ?? null;
+          const o = obs?.[key];
+          if (v === null && o?.origin === "real" && Number.isInteger(o?.cents) && o.cents >= 0 && !missing.includes(`classify:${key}`)) {
+            v = o.cents; observed = true;
+            const i = missing.indexOf(key); if (i >= 0) missing.splice(i, 1);
+          }
+          setKnown(key, v);
+        }
+        if (observed) issue("finance", "Bruto/taxa ainda não conciliados no financeiro do App; usado o valor real informado pelo canal.");
         if (flow === "platform_auto") setKnown("owner_direct", contract.ownerReceivedDirect);
         base["notes"] = writeFinanceContractMarker(savedRow?.notes, true);
         base["missing_amounts"] = missing;
