@@ -40,7 +40,14 @@ export function PayoutPaymentPanel({ implementationId, competence, balance, comp
   const [paidOn, setPaidOn] = useState(localISODate());
   const [confirmed, setConfirmed] = useState(false);
   const [reportDone, setReportDone] = useState(false);
-  const owner = useQuery({ queryKey: ["owner-contact", ownerId], enabled: !!ownerId, queryFn: async () => { const c = getSupabaseBrowserClient(); if (!c || !ownerId) return null; const { data } = await c.from("owner_records").select("name, email").eq("id", ownerId).maybeSingle(); return data; } });
+  const owner = useQuery({ queryKey: ["owner-contact", ownerId, implementationId], enabled: !!ownerId, queryFn: async () => { const c = getSupabaseBrowserClient(); if (!c || !ownerId) return null; const { data } = await c.from("owner_records").select("name, email").eq("id", ownerId).maybeSingle();
+    if (data?.email?.trim()) return data;
+    // Sem e-mail na ficha do proprietário: usa o informado no cadastro do link (titular primeiro).
+    const [people, profile] = await Promise.all([
+      c.from("owner_onboarding_people").select("email").eq("implementation_id", implementationId).not("email", "is", null).order("position").limit(1),
+      c.from("owner_onboarding_profiles").select("email").eq("implementation_id", implementationId).maybeSingle(),
+    ]);
+    return { name: data?.name ?? "", email: people.data?.[0]?.email?.trim() || profile.data?.email?.trim() || null }; } });
   const email = ownerReportEmail({ ownerName: owner.data?.name ?? payment?.request.snapshot.recipient.name ?? "", propertyName: propertyName ?? "", competence });
   const copy = async (text: string, label: string) => { try { await navigator.clipboard.writeText(text); toast.success(`${label} copiado.`); } catch { toast.error("Não foi possível copiar."); } };
   const hasReceipt = (receipts.data?.length ?? 0) > 0;
