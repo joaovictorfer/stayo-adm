@@ -75,7 +75,10 @@ const syncReservationSchema = adminReservationSchema
     status: z.enum(["confirmed", "pending", "cancelled", "in_progress", "finished"]),
   });
 
-export function validateReservationList(items: unknown, propertyId: string | null) {
+export function validateReservationList(
+  items: unknown,
+  propertyId: string | null,
+): asserts items is z.infer<typeof syncReservationSchema>[] {
   const invalid =
     "Lista de reservas incompleta ou divergente. Os registros anteriores foram preservados.";
   if (!Array.isArray(items) || !referenceSchema.shape.id.safeParse(propertyId).success) {
