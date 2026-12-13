@@ -1,21 +1,24 @@
-import { conditionPendingIssues, contractRowToSnapshot } from "../../lib/contract-conditions";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { contractRowToSnapshot } from "../../lib/contract-conditions";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, ChevronDown, Eye, FileText, Info, Plus, Save, Send, Trash2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  Eye,
+  FileText,
+  Info,
+  Plus,
+  Save,
+  Trash2,
+} from "lucide-react";
 
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "../ui/alert-dialog";
+import { currentPublishedProposal } from "../../lib/journey-states";
+import { guidedProposalIssue } from "../../lib/guided-proposal";
+import { canCloseDraft, draftSource, draftSourceKey, saveProposalDraft } from "./proposal-draft";
 import { supabase } from "../../integrations/supabase/client";
 import { commercialTermsQuery, implementationQuery } from "../../lib/api/queries";
 import { commercialProposalsApi } from "../../lib/api/commercial-proposals";
@@ -146,14 +149,11 @@ function toOptions(items: DraftItem[]): ProposalItemOption[] {
     }));
 }
 
-function fromVersion(
-  v: CommercialProposalVersion | null,
-  fallbackItems: ProposalItem[],
-): DraftItem[] {
+function fromVersion(v: CommercialProposalVersion | null): DraftItem[] {
   const opts = v?.draftItemOptions;
   if (opts && opts.length)
     return opts.map((o) => ({ ...o, details: o.details ?? "", scope: o.scope ?? [], uid: uid() }));
-  const base = v ? v.items : fallbackItems;
+  const base = v?.snapshot?.items ?? v?.items ?? [];
   return base.length
     ? base.map((i) => ({
         uid: uid(),
@@ -206,7 +206,17 @@ const eyebrow = "text-[11px] font-semibold uppercase tracking-[0.14em] text-[var
 
 // ---------------------------------------------------------------------------
 
-export function ProposalTab({ implementationId, only }: { implementationId: EntityId; only?: "services" | "terms" }) {
+interface ProposalTabProps {
+  implementationId: EntityId;
+  only?: "services" | "terms";
+  closeGuard?: Ref<() => boolean>;
+}
+
+export function ProposalTab(props: ProposalTabProps) {
+  return <ProposalEditor key={props.implementationId} {...props} />;
+}
+
+function ProposalEditor({ implementationId, only, closeGuard }: ProposalTabProps) {
   const queryClient = useQueryClient();
   const versionsQuery = useQuery({
     queryKey: ["commercial-proposals", implementationId],
@@ -241,8 +251,10 @@ export function ProposalTab({ implementationId, only }: { implementationId: Enti
   });
 
   const versions = versionsQuery.data ?? [];
-  const draftVersion = versions.find((v) => v.status === "draft") ?? null;
-  const latestPublished = versions.find((v) => v.status !== "draft") ?? null;
+  const source = draftSource(versions);
+  const sourceKey = draftSourceKey(source);
+  const draftVersion = source?.status === "draft" ? source : null;
+  const latestPublished = currentPublishedProposal(versions);
   // A lista completa (com desligados) e o objeto só persistem após a migration 0025.
   const optionsSupported = true;
 
@@ -254,16 +266,13 @@ export function ProposalTab({ implementationId, only }: { implementationId: Enti
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [previewId, setPreviewId] = useState<string | "draft" | null>(null);
-  const [confirmPublish, setConfirmPublish] = useState(false);
+  const saving = useRef(false);
+  const decisionsCloseRef = useRef<(() => boolean) | null>(null);
 
   useEffect(() => {
-    const source = draftVersion ?? latestPublished;
-    const key = source
-      ? `${source.id}:${source.status}:${source.draftRevision}:${source.updatedAt}`
-      : "empty";
-    if (key === loadedKey) return;
+    if (!versionsQuery.isSuccess || dirty || sourceKey === loadedKey) return;
     const snap = !draftVersion ? latestPublished?.snapshot : null;
-    setItems(fromVersion(draftVersion, snap?.items ?? []));
+    setItems(fromVersion(source));
     setPartnershipObject(draftVersion?.draftPartnershipObject ?? snap?.partnershipObject ?? "");
     setResponsibilities(
       (draftVersion?.draftResponsibilities ?? snap?.responsibilities ?? []).map(
@@ -277,9 +286,8 @@ export function ProposalTab({ implementationId, only }: { implementationId: Enti
         role: s.role ?? "",
       })),
     );
-    setLoadedKey(key);
-    setDirty(false);
-  }, [draftVersion, latestPublished, loadedKey]);
+    setLoadedKey(sourceKey);
+  }, [dirty, draftVersion, latestPublished, loadedKey, source, sourceKey, versionsQuery.isSuccess]);
 
   const proposalItems = useMemo(() => toProposalItems(items), [items]);
   const included = items.filter((i) => i.included && i.description.trim());
@@ -289,54 +297,66 @@ export function ProposalTab({ implementationId, only }: { implementationId: Enti
   const total = roundCents(
     proposalItems.filter((i) => countsInDefinedTotal(i)).reduce((a, i) => a + i.total, 0),
   );
-  const pricingWarnings = [
-    ...included.flatMap((i) => pricingIssues(i).map((msg) => `${i.description.trim()}: ${msg}`)),
-    ...conditionPendingIssues(contractRowToSnapshot(contractQuery.data)).map(
-      (m) => `${m} — defina antes de apresentar como condição aceita`,
-    ),
-  ];
   const usedKeys = new Set(items.map((i) => i.templateKey).filter(Boolean));
   const missingTemplates = PROPOSAL_ITEM_TEMPLATES.filter((t) => !usedKeys.has(t.key));
   const excludedCount = items.filter((i) => !i.included && i.description.trim()).length;
 
-  const draftInput = () => ({
-    proposalId: draftVersion?.id ?? null,
-    implementationId,
-    expectedRevision: draftVersion?.draftRevision ?? null,
-    items: proposalItems,
-    itemOptions: toOptions(items),
-    partnershipObject: partnershipObject.trim() || null,
-    responsibilities: serializeResponsibilities(responsibilities),
-    requiredSignatories: serializeSignatories(signatoriesList),
-    commandId: crypto.randomUUID(),
-  });
-
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: ["commercial-proposals", implementationId] });
-
   const saveDraft = useMutation({
-    mutationFn: () => commercialProposalsApi.saveDraft(draftInput()),
-    onSuccess: async () => {
-      setDirty(false);
-      await invalidate();
-    },
-  });
-
-  const publish = useMutation({
     mutationFn: async () => {
-      const saved = await commercialProposalsApi.saveDraft(draftInput());
-      return commercialProposalsApi.publish({
-        proposalId: saved.id,
-        expectedRevision: saved.draftRevision,
+      await queryClient.cancelQueries({ queryKey: ["commercial-proposals", implementationId] });
+      const original = draftVersion ?? latestPublished?.snapshot;
+      return saveProposalDraft(commercialProposalsApi, loadedKey, source, {
+        implementationId,
+        items: only === "terms" && original ? original.items : proposalItems,
+        itemOptions: toOptions(items),
+        partnershipObject: partnershipObject.trim() || null,
+        responsibilities:
+          only === "services"
+            ? (draftVersion?.draftResponsibilities ??
+              latestPublished?.snapshot?.responsibilities ??
+              [])
+            : serializeResponsibilities(responsibilities),
+        requiredSignatories:
+          only === "services"
+            ? (original?.requiredSignatories ?? [])
+            : serializeSignatories(signatoriesList),
         commandId: crypto.randomUUID(),
       });
     },
-    onSuccess: async (version) => {
+    onSuccess: (saved) => {
+      queryClient.setQueryData<CommercialProposalVersion[]>(
+        ["commercial-proposals", implementationId],
+        (previous) => [saved, ...(previous ?? []).filter((v) => v.id !== saved.id)],
+      );
       setDirty(false);
-      setPreviewId(version.id);
-      await invalidate();
+      void queryClient.invalidateQueries({ queryKey: ["implementations", "journey-states"] });
+    },
+    onError: () => {
+      void versionsQuery.refetch();
+    },
+    onSettled: () => {
+      saving.current = false;
     },
   });
+
+  const confirmDiscard = () =>
+    window.confirm("Descartar as alterações não salvas? O último rascunho salvo será mantido.");
+  useImperativeHandle(
+    closeGuard,
+    () => () =>
+      canCloseDraft(dirty, saving.current, confirmDiscard) &&
+      (decisionsCloseRef.current?.() ?? true),
+    [dirty],
+  );
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
   const pdf = useMutation({
     mutationFn: async (version: CommercialProposalVersion) => {
@@ -352,60 +372,11 @@ export function ProposalTab({ implementationId, only }: { implementationId: Enti
     },
   });
 
-  const touch = () => setDirty(true);
-
-  // Janela simplificada (only): salva sozinha e, ao fechar, passa a valer para o proprietário.
-  const draftInputRef = useRef(draftInput);
-  draftInputRef.current = draftInput;
-  const revRef = useRef<{ id: string; rev: number } | null>(null);
-  const chainRef = useRef<Promise<void>>(Promise.resolve());
-  const changedRef = useRef(false);
-  const [autoStatus, setAutoStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  const runSave = (publishAfter: boolean) => {
-    chainRef.current = chainRef.current
-      .then(async () => {
-        const base = draftInputRef.current();
-        if (base.items.length === 0) return;
-        const r = revRef.current;
-        const saved = await commercialProposalsApi.saveDraft({
-          ...base,
-          proposalId: r?.id ?? base.proposalId,
-          expectedRevision: r ? r.rev : base.expectedRevision,
-        });
-        revRef.current = { id: saved.id, rev: saved.draftRevision };
-        if (publishAfter) {
-          await commercialProposalsApi.publish({
-            proposalId: saved.id,
-            expectedRevision: saved.draftRevision,
-            commandId: crypto.randomUUID(),
-          });
-          revRef.current = null;
-          await invalidate();
-          await queryClient.invalidateQueries({ queryKey: ["implementation-contract-conditions", implementationId] });
-        } else if (!publishAfter) {
-          setAutoStatus("saved");
-        }
-      })
-      .catch(() => setAutoStatus("error"));
+  const touch = () => {
+    if (saveDraft.isError) saveDraft.reset();
+    setDirty(true);
   };
-  useEffect(() => {
-    if (!only || !dirty) return;
-    changedRef.current = true;
-    setAutoStatus("saving");
-    const t = setTimeout(() => {
-      setDirty(false);
-      runSave(false);
-    }, 800);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [only, dirty, items, partnershipObject, responsibilities, signatoriesList]);
-  useEffect(() => {
-    if (!only) return;
-    return () => {
-      if (changedRef.current) runSave(true);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [only]);
+
   const updateItem = (id: string, patch: Partial<DraftItem>) => {
     setItems((cur) => cur.map((i) => (i.uid === id ? { ...i, ...patch } : i)));
     touch();
@@ -469,10 +440,10 @@ export function ProposalTab({ implementationId, only }: { implementationId: Enti
     ],
   );
 
-  if (versionsQuery.isLoading) {
+  if (loadedKey === null && !versionsQuery.isError) {
     return <div className={`${card} text-sm text-muted-foreground`}>Carregando propostas…</div>;
   }
-  if (versionsQuery.isError) {
+  if (versionsQuery.isError && loadedKey === null) {
     return (
       <div className={card}>
         <p className="text-sm font-medium text-destructive">{proposalError(versionsQuery.error)}</p>
@@ -485,30 +456,78 @@ export function ProposalTab({ implementationId, only }: { implementationId: Enti
 
   const selectedVersion =
     previewId && previewId !== "draft" ? (versions.find((v) => v.id === previewId) ?? null) : null;
-  const busy = saveDraft.isPending || publish.isPending;
-  const hasAnyItem = items.some((i) => i.description.trim()) || partnershipObject.trim() !== "";
-  const canSaveDraft = hasAnyItem && proposalItems.length > 0 && !busy;
-  const canSave = proposalItems.length > 0 && !busy;
-  const publishHint =
-    proposalItems.length === 0
-      ? items.length > 0
-        ? "Falta adicionar ao menos um serviço. Ligue um item em “Incluir na proposta”."
-        : "Falta adicionar ao menos um serviço."
-      : null;
+  const busy = saveDraft.isPending;
+  const conflict = dirty && loadedKey !== sourceKey;
+  const noServices = proposalItems.length === 0;
+  if (only === "terms" && noServices && !versionsQuery.isError) {
+    return (
+      <p role="status" className={`${card} text-sm text-muted-foreground`}>
+        Salve ao menos um serviço antes de editar o objeto da parceria.
+      </p>
+    );
+  }
+  const incompleteTerms =
+    only !== "services" &&
+    (responsibilities.some((r) => !r.text.trim()) || signatoriesList.some((s) => !s.label.trim()));
+  const hint = incompleteTerms
+    ? "Preencha ou remova as responsabilidades e partes em branco."
+    : guidedProposalIssue(items);
+  const saveButton = (
+    <Button
+      type="button"
+      variant="outline"
+      disabled={!dirty || busy || !!hint || conflict || versionsQuery.isError}
+      onClick={() => {
+        if (saving.current) return;
+        saving.current = true;
+        saveDraft.mutate();
+      }}
+    >
+      <Save className="mr-2 h-4 w-4" />
+      {busy ? "Salvando…" : "Salvar rascunho"}
+    </Button>
+  );
+  const feedback = versionsQuery.isError ? (
+    <div role="alert" className="text-xs text-destructive">
+      {proposalError(versionsQuery.error)} Os campos foram mantidos.
+      <Button variant="outline" onClick={() => void versionsQuery.refetch()}>
+        Tentar novamente
+      </Button>
+    </div>
+  ) : conflict ? (
+    <div role="alert" className="text-xs text-destructive">
+      A proposta mudou em outra sessão. Copie suas alterações antes de recarregar.
+      <Button
+        variant="outline"
+        onClick={() => {
+          if (!confirmDiscard()) return;
+          saveDraft.reset();
+          setDirty(false);
+        }}
+      >
+        Recarregar proposta
+      </Button>
+    </div>
+  ) : saveDraft.isError ? (
+    <p role="alert" className="text-xs text-destructive">
+      {proposalError(saveDraft.error)} Os campos foram mantidos.
+    </p>
+  ) : hint ? (
+    <p className="text-xs text-[var(--stayo-warning)]">{hint}</p>
+  ) : saveDraft.isSuccess && !dirty ? (
+    <p role="status" className="text-xs text-[var(--stayo-success)]">
+      Rascunho salvo. A versão do proprietário continua igual.
+    </p>
+  ) : null;
 
   return (
-    <div className={only ? "flex flex-col gap-4" : "space-y-4"}>
+    <div className={only ? "flex flex-col gap-4" : "space-y-4"} inert={busy}>
       {/* Cabeçalho da versão */}
       {only && (
-        <p className="order-last sticky bottom-0 z-10 rounded-xl border bg-white px-3 py-2 text-xs text-muted-foreground shadow-sm">
-          {autoStatus === "saving"
-            ? "Salvando…"
-            : autoStatus === "error"
-              ? "Não foi possível salvar. O que você preencheu continua na tela."
-              : autoStatus === "saved"
-                ? "Salvo · passa a valer para o proprietário ao fechar a janela."
-                : "Alterações salvam sozinhas."}
-        </p>
+        <div className="order-last sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-white px-3 py-2 text-xs text-muted-foreground shadow-sm">
+          {feedback ?? (dirty ? "Alterações não salvas." : "Rascunho interno.")}
+          {saveButton}
+        </div>
       )}
       {!only && (
       <section className={card}>
@@ -535,29 +554,13 @@ export function ProposalTab({ implementationId, only }: { implementationId: Enti
             <Button variant="outline" onClick={() => setPreviewId("draft")}>
               <Eye className="mr-2 h-4 w-4" /> Ver como o proprietário
             </Button>
-            <Button
-              variant="outline"
-              disabled={!canSaveDraft || (!dirty && Boolean(draftVersion))}
-              onClick={() => saveDraft.mutate()}
-            >
-              <Save className="mr-2 h-4 w-4" />
-              {saveDraft.isPending ? "Salvando…" : "Salvar rascunho"}
-            </Button>
-            <span className="self-center text-xs text-muted-foreground">Publica em “Salvar condições”, na aba Comercial.</span>
+            {saveButton}
+            <span className="self-center text-xs text-muted-foreground">
+              Volte ao resumo para revisar a publicação.
+            </span>
           </div>
         </div>
-        {publishHint && <p className="mt-3 text-xs text-[var(--stayo-warning)]">{publishHint}</p>}
-        {(saveDraft.isError || publish.isError) && (
-          <div
-            role="alert"
-            className="mt-4 rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive"
-          >
-            {proposalError(saveDraft.error ?? publish.error)} O que você preencheu continua na tela.
-          </div>
-        )}
-        {saveDraft.isSuccess && !dirty && (
-          <p className="mt-3 text-xs text-[var(--stayo-success)]">Rascunho salvo.</p>
-        )}
+        {feedback && <div className="mt-3">{feedback}</div>}
       </section>
       )}
 
@@ -639,7 +642,10 @@ export function ProposalTab({ implementationId, only }: { implementationId: Enti
 
         {!only && (
         <div className="mt-5">
-          <ImplementationDecisionsPanel implementationId={implementationId} />
+          <ImplementationDecisionsPanel
+            implementationId={implementationId}
+            closeGuard={decisionsCloseRef}
+          />
         </div>
         )}
 
@@ -878,6 +884,7 @@ export function ProposalTab({ implementationId, only }: { implementationId: Enti
                   Nome do serviço
                   <Input
                     value={item.description}
+                    maxLength={240}
                     placeholder="Ex.: Fotos profissionais"
                     onChange={(e) => updateItem(item.uid, { description: e.target.value })}
                     className="mt-1"
@@ -999,7 +1006,7 @@ export function ProposalTab({ implementationId, only }: { implementationId: Enti
                 {item.templateKey && <span>Cópia do modelo — editar aqui não muda o modelo.</span>}
                 {item.discount > gross(item) && (
                   <span className="text-[var(--stayo-warning)]">
-                    Desconto maior que o valor; o total fica em {formatBRL(0)}.
+                    O desconto deve ser de até {formatBRL(gross(item))}.
                   </span>
                 )}
               </div>
@@ -1145,31 +1152,6 @@ export function ProposalTab({ implementationId, only }: { implementationId: Enti
         )}
       </section>
       )}
-
-      <AlertDialog open={confirmPublish} onOpenChange={setConfirmPublish}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Publicar versão {draftSnapshot.version}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {proposalItems.length} {proposalItems.length === 1 ? "serviço incluído" : "serviços incluídos"}, total {formatBRL(total)}. Depois de
-              publicada, esta versão não pode ser alterada
-              {latestPublished?.status === "published"
-                ? ` e a versão ${latestPublished.version} passa a ser substituída`
-                : ""}
-              . Nenhuma cobrança é emitida ao publicar.
-              {pricingWarnings.length > 0 && (
-                <span className="mt-3 block rounded-md bg-[var(--stayo-gold-soft)] p-2 text-xs text-[var(--stayo-warning)]">
-                  Revise antes de publicar: {pricingWarnings.join(" ")}
-                </span>
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Voltar</AlertDialogCancel>
-            <AlertDialogAction onClick={() => publish.mutate()}>Publicar</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }
