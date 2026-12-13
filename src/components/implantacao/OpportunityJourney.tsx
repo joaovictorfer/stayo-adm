@@ -94,6 +94,21 @@ const inputStyle = {
 };
 const muted = { color: "var(--stayo-ink-muted)" };
 
+const fieldLabels: Record<FormField, string> = {
+  nickname: "Título da implantação",
+  condominium_name: "Condomínio",
+  tower: "Torre",
+  unit: "Unidade",
+  address: "Endereço",
+  city: "Cidade",
+  postal_code: "CEP",
+  property_type: "Tipo de imóvel",
+  bedrooms: "Quartos",
+  capacity: "Capacidade",
+  notes: "Observações internas",
+  owner_facing_notes: "Observações para o proprietário",
+};
+
 export function OpportunityJourney(props: {
   implementation: ImplementationProject;
   step: JourneyStep;
@@ -105,6 +120,7 @@ export function OpportunityJourney(props: {
     queryKey: ["opportunity", "form", props.implementation.id],
     queryFn: () => loadOpportunityForm(props.implementation.id),
     staleTime: Infinity,
+    gcTime: 0,
   });
   if (formQ.isPending)
     return (
@@ -142,9 +158,12 @@ function JourneyBody({
   const id = implementation.id;
   const queryClient = useQueryClient();
   const auto = useOpportunityAutosave(id, initial);
-  const v = auto.values ?? initial;
+  const { values: v, isSaving: savingFields, hasUnsaved: unsavedFields } = auto;
+  const hasConflicts = auto.conflicts.length > 0;
   const index = JOURNEY_STEPS.findIndex((s) => s.id === step);
-  const topRef = useRef<HTMLDivElement>(null);
+  const conflictRef = useRef<HTMLElement>(null);
+  const continueRef = useRef<HTMLButtonElement>(null);
+  const previousConflicts = useRef(0);
 
   // Mudar de etapa não é uma edição e não deve gerar uma gravação.
   const lastSavedStep = useRef<JourneyStep | null>(null);
@@ -408,10 +427,29 @@ function JourneyBody({
   }, [id, step]);
 
   useEffect(() => {
+    const previousCount = previousConflicts.current;
+    previousConflicts.current = auto.conflicts.length;
+    // A resposta do autosave pode chegar enquanto a pessoa ainda está digitando.
+    if (
+      document.activeElement instanceof HTMLInputElement ||
+      document.activeElement instanceof HTMLTextAreaElement
+    )
+      return;
+    if (auto.conflicts.length) conflictRef.current?.focus();
+    else if (previousCount) continueRef.current?.focus();
+  }, [auto.conflicts.length]);
+
+  useEffect(() => {
     const edits = queue.current;
-    const saving = () => Boolean(edits.running || condRunning.current || contactRunning.current);
+    const saving = () =>
+      Boolean(savingFields() || edits.running || condRunning.current || contactRunning.current);
     const unsaved = () =>
-      Boolean(edits.pending || contactDirty.current || Object.keys(condPending.current).length);
+      Boolean(
+        unsavedFields() ||
+        edits.pending ||
+        contactDirty.current ||
+        Object.keys(condPending.current).length,
+      );
     const mayClose = () => {
       if (saving()) {
         toast.info("Aguarde o salvamento do cadastro.");
@@ -433,7 +471,7 @@ function JourneyBody({
       if (proposalTimer.current) window.clearTimeout(proposalTimer.current);
       window.removeEventListener("beforeunload", beforeUnload);
     };
-  }, [closeGuard]);
+  }, [closeGuard, savingFields, unsavedFields]);
 
   const saveState: SaveState = [auto.state, contactState, condState, proposalState].includes(
     "error",
@@ -465,6 +503,8 @@ function JourneyBody({
       b &&
       c &&
       d &&
+      !savingFields() &&
+      !unsavedFields() &&
       !queue.current.pending &&
       !contactDirty.current &&
       !Object.keys(condPending.current).length &&
@@ -733,7 +773,7 @@ function JourneyBody({
           <Button
             type="button"
             className="min-h-12 bg-[var(--stayo-forest)] text-[var(--primary-foreground)] hover:bg-[var(--stayo-forest)]/90 sm:min-w-56"
-            disabled={complete.isPending || commercialError || commercialPending}
+            disabled={hasConflicts || complete.isPending || commercialError || commercialPending}
             onClick={submitComplete}
           >
             {complete.isPending ? (
@@ -755,7 +795,6 @@ function JourneyBody({
 
   return (
     <div
-      ref={topRef}
       className={`mx-auto flex w-full flex-col pb-28 sm:pb-6 ${
         propertyStep || commercialStep || preparationStep || reviewStep
           ? "max-w-5xl gap-6"
@@ -777,7 +816,7 @@ function JourneyBody({
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <SaveStatus state={saveState} onRetry={retry} compact />
+            {!hasConflicts && <SaveStatus state={saveState} onRetry={retry} compact />}
             <JourneyActions implementation={implementation} />
             <Button
               type="button"
@@ -818,6 +857,47 @@ function JourneyBody({
         </div>
       </header>
 
+      {hasConflicts && (
+        <section
+          ref={conflictRef}
+          role="alert"
+          tabIndex={-1}
+          className="space-y-3 rounded-lg border p-3 text-sm"
+        >
+          <p className="font-medium">
+            Outra sessão alterou o cadastro. Escolha o valor de cada campo para continuar.
+          </p>
+          {auto.conflicts.map(({ field, current, mine }) => (
+            <fieldset key={field} className="min-w-0 space-y-2">
+              <legend className="font-semibold">{fieldLabels[field]}</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="min-w-0 space-y-1">
+                  <p className="break-words">{current || "Em branco"}</p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => auto.resolveConflict(field, "current")}
+                  >
+                    Usar valor salvo
+                  </Button>
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <p className="break-words">{mine || "Em branco"}</p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => auto.resolveConflict(field, "mine")}
+                  >
+                    Manter o que digitei
+                  </Button>
+                </div>
+              </div>
+            </fieldset>
+          ))}
+        </section>
+      )}
       {commercialStep && proposalError && (
         <div role="alert" className="rounded-lg border p-3 text-sm text-destructive">
           {proposalError}{" "}
@@ -840,8 +920,9 @@ function JourneyBody({
             {editingFromReview ? "Voltar para revisão" : "Voltar etapa"}
           </Button>
           <Button
+            ref={continueRef}
             type="button"
-            disabled={commercialStep && (commercialError || commercialPending)}
+            disabled={hasConflicts || (commercialStep && (commercialError || commercialPending))}
             onClick={() => void next()}
             className="min-h-12 flex-1 bg-[var(--stayo-forest)] text-[var(--primary-foreground)] hover:bg-[var(--stayo-forest)]/90 sm:ml-auto sm:flex-none sm:px-8"
           >

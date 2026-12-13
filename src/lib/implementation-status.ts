@@ -1,6 +1,11 @@
 import { deriveInventoryState, type InventoryBalance } from "./inventory";
 import { nextSequentialCode } from "./sequential-code";
-import type { ImplementationItemStatus, ImplementationStatus } from "../types/core";
+import type { AuditLogInput } from "../types/audit";
+import type {
+  ImplementationItem,
+  ImplementationItemStatus,
+  ImplementationStatus,
+} from "../types/core";
 
 /** Ciclo principal do funil de implantação, na ordem em que acontece. */
 export const mainStatusFlow: ImplementationStatus[] = [
@@ -72,6 +77,31 @@ export function requiresReadinessJustification(
   target: ImplementationItemStatus,
 ) {
   return target === "nao_aplicavel" && (item.mandatory || item.blocker);
+}
+
+/** O registro autoriza a alteração. Só o item atualizado comprova a liberação. */
+export async function applyReadinessOverride<T>(
+  input: { itemId: string; reason: string; by: string; dismissing: boolean },
+  audit: (entry: AuditLogInput) => Promise<unknown>,
+  update: (itemId: string, patch: Partial<ImplementationItem>) => Promise<T>,
+) {
+  const { itemId, dismissing } = input;
+  const reason = input.reason.trim();
+  const by = input.by.trim();
+  if (!reason || !by) throw new Error("Override incompleto");
+  await audit({
+    actorId: null,
+    event: "readiness.override_authorized",
+    entityType: "implementation-item",
+    entityId: itemId,
+    metadata: { reason, by, targetStatus: dismissing ? "nao_aplicavel" : "pulado" },
+  });
+  return update(itemId, {
+    ...(dismissing ? { status: "nao_aplicavel", completedAt: null, completedBy: null } : {}),
+    readinessOverrideReason: reason,
+    readinessOverrideBy: by,
+    readinessOverrideAt: new Date().toISOString(),
+  });
 }
 
 /**

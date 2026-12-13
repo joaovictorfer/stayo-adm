@@ -152,6 +152,7 @@ import { coreConversionService, isCoreConversionEnabled } from "../lib/core-conv
 import { formatMoney } from "../lib/format";
 import {
   alternateStatuses,
+  applyReadinessOverride,
   computeProgress,
   computeReadiness,
   checkReadinessTransition,
@@ -1806,31 +1807,12 @@ function Checklist({
   const override = useMutation({
     onError: () =>
       toast.error("Não foi possível liberar o bloqueio. Confira seu acesso e tente novamente."),
-    mutationFn: async ({
-      itemId,
-      reason,
-      by,
-    }: {
-      itemId: EntityId;
-      reason: string;
-      by: string;
-    }) => {
-      const dismissing = dismissId === itemId;
-      if (!reason.trim() || !by.trim()) throw new Error("Override incompleto");
-      await adminApi.audit.log({
-        actorId: null,
-        event: "readiness.override",
-        entityType: "implementation-item",
-        entityId: itemId,
-        metadata: { reason, by, status: dismissing ? "nao_aplicavel" : "pulado" },
-      });
-      return coreApi.implementations.updateChecklistItem(itemId, {
-        ...(dismissing ? { status: "nao_aplicavel", completedAt: null, completedBy: null } : {}),
-        readinessOverrideReason: reason.trim(),
-        readinessOverrideBy: by.trim(),
-        readinessOverrideAt: new Date().toISOString(),
-      });
-    },
+    mutationFn: (input: { itemId: EntityId; reason: string; by: string }) =>
+      applyReadinessOverride(
+        { ...input, dismissing: dismissId === input.itemId },
+        adminApi.audit.log,
+        coreApi.implementations.updateChecklistItem,
+      ),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
         queryKey: ["implementations", "items", implementationId],
