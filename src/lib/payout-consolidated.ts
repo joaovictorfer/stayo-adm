@@ -46,7 +46,9 @@ export function buildConsolidated(competence: string, properties: ConsolidatedPr
   const extrasTotal = extras.reduce((a, e) => a + e.cents, 0);
   /** Real residual balance (after recorded deductions and transfers), the same one that drives Pix. */
   const realBalance = sum((s) => s.balance.statement.balance);
-  const unresolved = sections.some(s => s.balance.statement.missingFeeCount || s.balance.statement.unavailableCount);
+  const unresolved = sections.some(
+    (s) => s.balance.statement.missingFeeCount || s.balance.statement.unavailableCount,
+  );
   const partial = sections.some((s) => !s.balance.statement.isFinalBalance);
   return {
     sections, extras, extrasTotal, partial, unresolved,

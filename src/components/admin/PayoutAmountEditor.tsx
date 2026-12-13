@@ -30,7 +30,8 @@ export function PayoutAmountEditor({ row, onSaved, feePercent }: { row: Row; onS
   const cur = (f: PayoutAmountField) => fields.includes(f) ? parsed[f] : ((row as any)[`${f}_cents`] as number);
   const pg = cur("gross"), pc = cur("cleaning"), pf = cur("platform_fee");
   const net = pg === null || pc === null || pf === null ? null : Math.max(0, pg - pc - pf);
-  const stayoPart = net === null || feePercent === null ? null : Math.round((net * feePercent) / 100);
+  const stayoPart =
+    net === null || feePercent === null ? null : Math.round((net * feePercent) / 100);
   const brl = (c: number | null) => c === null ? "—" : (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   const step1Ok = fields.every(f => parsed[f] !== null) && reason.trim().length >= 5;
   const confirmParsed = Object.fromEntries(fields.map(f => [f, toCents(confirm[f] ?? "")])) as Record<PayoutAmountField, number | null>;

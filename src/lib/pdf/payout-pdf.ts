@@ -49,11 +49,19 @@ export function payoutPdfDocument(row: PayoutPdfReservation) {
 export function payoutPdfAmount(r: PayoutPdfReservation, key: string, cents: number) {
   return r.missing_amounts?.includes(key) ? "Não informado" : money(cents);
 }
-export function payoutPdfReadiness(input: Pick<PayoutPdfInput, "reservations" | "competence" | "adminFeePercent">) {
-  return input.reservations.filter(r => competenceOf(r.checkin_date) === input.competence)
-    .every(r => !r.missing_amounts?.includes(RECEIVABLE_UNAVAILABLE) && (isStatementExcluded(r) ||
-      (reservationAdminPercent(r, input.adminFeePercent) !== null && (r.missing_amounts?.length ?? 0) === 0 &&
-        (!r.central_reservation_id || hasCurrentFinanceContract(r)))));
+export function payoutPdfReadiness(
+  input: Pick<PayoutPdfInput, "reservations" | "competence" | "adminFeePercent">,
+) {
+  return input.reservations
+    .filter((r) => competenceOf(r.checkin_date) === input.competence)
+    .every(
+      (r) =>
+        !r.missing_amounts?.includes(RECEIVABLE_UNAVAILABLE) &&
+        (isStatementExcluded(r) ||
+          (reservationAdminPercent(r, input.adminFeePercent) !== null &&
+            (r.missing_amounts?.length ?? 0) === 0 &&
+            (!r.central_reservation_id || hasCurrentFinanceContract(r)))),
+    );
 }
 /** Divisão contratual por reserva: base = diárias líquidas (bruto − limpeza − taxa do canal). */
 export function payoutPdfSplit(r: PayoutPdfReservation, adminFeePercent: number | null) {
@@ -77,7 +85,10 @@ export function payoutPdfBalance(input: Pick<PayoutPdfInput, "competence" | "adm
     totalReceived: directReceived === null ? null : directReceived + statement.transferred,
     closingAmount: statement.ownerShare - statement.expenseTotal,
     // Automatic flows are settled outside STAYO; use documented receipts, not an estimated contractual entitlement.
-    totalOwner: directReceived === null || statement.missingFeeCount || statement.unavailableCount ? null : statement.ownerShare + directReceived,
+    totalOwner:
+      directReceived === null || statement.missingFeeCount || statement.unavailableCount
+        ? null
+        : statement.ownerShare + directReceived,
     otherDirectReceived: received(direct.filter(r => r.channel !== "airbnb")),
     hasOtherDirect: direct.some(r => r.channel !== "airbnb"),
     statement,
@@ -105,7 +116,8 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   const balance = payoutPdfBalance(input);
   const s = balance.statement;
   const amounts = payoutPresentation(rows, input.adminFeePercent);
-  const flowPending = payoutHasUnresolvedFlow(rows) || s.missingFeeCount > 0 || s.unavailableCount > 0;
+  const flowPending =
+    payoutHasUnresolvedFlow(rows) || s.missingFeeCount > 0 || s.unavailableCount > 0;
   const displayRate = payoutDisplayRate(rows, input.adminFeePercent);
   const W = 595.28, H = 841.89, M = 27, CW = W - M * 2;
   let page: PDFPage = doc.addPage([W, H]);
@@ -228,7 +240,9 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
       if (i % 2 === 0) rect(M, y, CW, h, colors.soft);
       vals.forEach((v, k) => cell(v, cols[k]!, y + 5, 8, k === 0 || k >= 4 ? heading : body, k === 6 ? colors.cobalt : colors.ink));
       y += h;
-      sb += split.base; ss += split.stayo ?? 0; so += split.owner ?? 0;
+      sb += split.base;
+      ss += split.stayo ?? 0;
+      so += split.owner ?? 0;
     });
     space(34);
     rounded(M, y + 2, CW, 26, colors.navy, 4);

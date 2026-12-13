@@ -5,7 +5,13 @@ import { FileDown, CalendarDays, Wallet, Coins, CreditCard } from "lucide-react"
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
-import { computeAnnualStatement, payoutFee, competenceOf, compactCompetences, isStatementExcluded } from "@/lib/payout-statement";
+import {
+  computeAnnualStatement,
+  payoutFee,
+  competenceOf,
+  compactCompetences,
+  isStatementExcluded,
+} from "@/lib/payout-statement";
 import { payoutPendingLabel, payoutRateLabel, payoutDisplayRate, payoutPresentation, payoutHasUnresolvedFlow } from "@/lib/payout-presentation";
 import { hasPendingIdentity } from "@/lib/payout-identity";
 import type { PayoutPdfReservation } from "@/lib/pdf/payout-pdf";
@@ -51,7 +57,9 @@ export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId }
   const T = a.totals;
   const amounts = payoutPresentation(shown, data.data?.fee ?? null);
   const rate = payoutDisplayRate(shown, data.data?.fee ?? null);
-  const flowPending = payoutHasUnresolvedFlow(shown) || a.months.some(m => m.statement.missingFeeCount || m.statement.unavailableCount);
+  const flowPending =
+    payoutHasUnresolvedFlow(shown) ||
+    a.months.some((m) => m.statement.missingFeeCount || m.statement.unavailableCount);
   return <div className="grid gap-4">
     {!data.data?.payoutMode && shown.some(r => r.channel === "airbnb") && <p role="alert" className="border-l-2 border-destructive bg-muted p-3 text-sm"><b>Modalidade de repasse não configurada.</b> As reservas Airbnb mantêm o fluxo anterior; atualizar valores não confirma quem recebeu nem altera automaticamente a modalidade. Confira a divisão direta no STAYO APP antes do fechamento.</p>}
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-card p-4">

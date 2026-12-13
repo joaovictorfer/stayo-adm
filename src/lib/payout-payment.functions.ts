@@ -9,55 +9,112 @@ import { buildPayoutPix, payoutPixReference, receiptMime, receiptLimit } from ".
 import type { PayoutPaymentRequest } from "@/types/core";
 import { validateReceiptDocument } from "./pdf/payout-receipt-pdf";
 import { payoutFee } from "./payout-statement";
-import { assertPayoutPaymentReady, payoutPaymentStatement, type PayoutPaymentContext } from "./payout-payment-readiness";
+import {
+  assertPayoutPaymentReady,
+  payoutPaymentStatement,
+  type PayoutPaymentContext,
+} from "./payout-payment-readiness";
 
-async function assertServerPayoutReady(supabase: SupabaseClient<Database>, implementationId: string, competence: string) {
-  const { data: raw, error } = await supabase.rpc("admin_payout_context", { p_implementation_id: implementationId, p_competence: competence });
+async function assertServerPayoutReady(
+  supabase: SupabaseClient<Database>,
+  implementationId: string,
+  competence: string,
+) {
+  const { data: raw, error } = await supabase.rpc("admin_payout_context", {
+    p_implementation_id: implementationId,
+    p_competence: competence,
+  });
   const data = raw as unknown as PayoutPaymentContext;
   if (error || !data) throw new Error("Não foi possível validar o fechamento atual.");
   const statement = assertPayoutPaymentReady(competence, data);
   // 0087 substitutes 20 when the contract is missing. Read the actual value separately.
-  const conditions = await supabase.from("implementation_contract_conditions")
-    .select("administration_fee").eq("implementation_id", implementationId).maybeSingle();
+  const conditions = await supabase
+    .from("implementation_contract_conditions")
+    .select("administration_fee")
+    .eq("implementation_id", implementationId)
+    .maybeSingle();
   if (conditions.error) throw new Error("Não foi possível confirmar a taxa de administração.");
   const fee = payoutFee(conditions.data?.administration_fee);
   const checked = assertPayoutPaymentReady(competence, { ...data, fee });
   // 0087 ignores per-stay fee, manual exclusion and fee-netted markers.
   const rpcBasis = payoutPaymentStatement(competence, {
     ...data,
-    reservations: data.reservations.map(r => ({ ...r, notes: null })),
+    reservations: data.reservations.map((r) => ({ ...r, notes: null })),
   });
-  if ((fee !== null && fee !== payoutFee(data.fee)) || checked.balance !== statement.balance ||
-      checked.balance !== rpcBasis.balance) {
-    throw new Error("O valor do Pix diverge do fechamento. Confira a taxa e as exceções por reserva.");
+  if (
+    (fee !== null && fee !== payoutFee(data.fee)) ||
+    checked.balance !== statement.balance ||
+    checked.balance !== rpcBasis.balance
+  ) {
+    throw new Error(
+      "O valor do Pix diverge do fechamento. Confira a taxa e as exceções por reserva.",
+    );
   }
   return { balance: checked.balance, fee };
 }
 
 const selection = z.object({ implementationId: z.string().uuid(), competence: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) });
-export const preparePayoutPayment = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator(input => selection.parse(input)).handler(async ({ data, context }) => {
-  setResponseHeader("Cache-Control", "no-store");
-  const verified = await assertServerPayoutReady(context.supabase, data.implementationId, data.competence);
-  const { data: row, error } = await context.supabase.rpc("admin_prepare_payout", { p_implementation_id: data.implementationId, p_competence: data.competence });
-  if (error) throw new Error(error.message);
-  const request = row as unknown as PayoutPaymentRequest & { snapshot: PayoutPaymentContext };
-  if (!request?.snapshot?.recipient || request.implementation_id !== data.implementationId || request.competence !== data.competence ||
+export const preparePayoutPayment = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => selection.parse(input))
+  .handler(async ({ data, context }) => {
+    setResponseHeader("Cache-Control", "no-store");
+    const verified = await assertServerPayoutReady(
+      context.supabase,
+      data.implementationId,
+      data.competence,
+    );
+    const { data: row, error } = await context.supabase.rpc("admin_prepare_payout", {
+      p_implementation_id: data.implementationId,
+      p_competence: data.competence,
+    });
+    if (error) throw new Error(error.message);
+    const request = row as unknown as PayoutPaymentRequest & { snapshot: PayoutPaymentContext };
+    if (
+      !request?.snapshot?.recipient ||
+      request.implementation_id !== data.implementationId ||
+      request.competence !== data.competence ||
       Number(request.amount_cents) !== verified.balance ||
       (verified.fee !== null && payoutFee(request.snapshot.fee) !== verified.fee) ||
-      assertPayoutPaymentReady(data.competence, { ...request.snapshot, fee: verified.fee }).balance !== verified.balance) {
-    throw new Error("O fechamento mudou durante a preparação. Confira o relatório antes de gerar o Pix.");
-  }
-  const { data: property, error: propertyError } = await context.supabase.from("implementation_projects").select("code,condominium_name,unit,nickname").eq("id", request.implementation_id).single();
-  if (propertyError || !property) throw new Error("Não foi possível identificar o imóvel do repasse.");
-  const reference = { property: propertyLabel(property), unit: property.unit || property.code, competence: request.competence };
-  const code = buildPayoutPix(request.snapshot.recipient, Number(request.amount_cents), request.id, reference);
-  const safeRequest: PayoutPaymentRequest = {
-    id: request.id, implementation_id: request.implementation_id, competence: request.competence,
-    amount_cents: request.amount_cents, expires_at: request.expires_at,
-    snapshot: { recipient: request.snapshot.recipient },
-  };
-  return { request: safeRequest, code, identification: payoutPixReference(request.id, reference) };
-});
+      assertPayoutPaymentReady(data.competence, { ...request.snapshot, fee: verified.fee })
+        .balance !== verified.balance
+    ) {
+      throw new Error(
+        "O fechamento mudou durante a preparação. Confira o relatório antes de gerar o Pix.",
+      );
+    }
+    const { data: property, error: propertyError } = await context.supabase
+      .from("implementation_projects")
+      .select("code,condominium_name,unit,nickname")
+      .eq("id", request.implementation_id)
+      .single();
+    if (propertyError || !property)
+      throw new Error("Não foi possível identificar o imóvel do repasse.");
+    const reference = {
+      property: propertyLabel(property),
+      unit: property.unit || property.code,
+      competence: request.competence,
+    };
+    const code = buildPayoutPix(
+      request.snapshot.recipient,
+      Number(request.amount_cents),
+      request.id,
+      reference,
+    );
+    const safeRequest: PayoutPaymentRequest = {
+      id: request.id,
+      implementation_id: request.implementation_id,
+      competence: request.competence,
+      amount_cents: request.amount_cents,
+      expires_at: request.expires_at,
+      snapshot: { recipient: request.snapshot.recipient },
+    };
+    return {
+      request: safeRequest,
+      code,
+      identification: payoutPixReference(request.id, reference),
+    };
+  });
 export const finalizePayoutPayment = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator((input: FormData) => {
   if (!(input instanceof FormData)) throw new Error("Comprovante obrigatório.");
   const file = input.get("file");

@@ -2,7 +2,10 @@ import { isStatementExcluded, reservationAdminPercent } from "./payout-statement
 import { payoutPdfSplit, type PayoutPdfReservation } from "./pdf/payout-pdf";
 
 /** Channel grouping is presentation-only: payment flow remains attached to each reservation. */
-export function payoutChannelGroups<T extends PayoutPdfReservation>(rows: T[], feePercent: number | null) {
+export function payoutChannelGroups<T extends PayoutPdfReservation>(
+  rows: T[],
+  feePercent: number | null,
+) {
   const channels = [...new Set(["direta", "airbnb", ...rows.map(row => row.channel)])];
   return channels.map(channel => {
     const reservations = rows.filter(row => row.channel === channel && !isStatementExcluded(row));

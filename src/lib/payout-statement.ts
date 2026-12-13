@@ -59,7 +59,8 @@ export function statementPendingRecords(rows: (StatementReservation & { reservat
     }
     if (isStatementExcluded(r)) return;
     const reasons: string[] = [];
-    if (fee !== undefined && reservationAdminPercent(r, fee) === null) reasons.push("taxa de administração a confirmar");
+    if (fee !== undefined && reservationAdminPercent(r, fee) === null)
+      reasons.push("taxa de administração a confirmar");
     for (const m of r.missing_amounts ?? []) reasons.push(m.startsWith("classify:") ? "classificação da estadia a confirmar" : REASONS[m] ?? m);
     if (r.central_reservation_id && !hasCurrentFinanceContract(r)) reasons.push("conciliação v1.2 pendente");
     if (r.guest_name !== undefined && (/^h[óo]spede stays$/i.test(r.guest_name.trim()) || !r.guest_name.trim())) reasons.push("nome e documento do hóspede a recuperar");
@@ -86,7 +87,9 @@ export function computeStatement(
   const period = reservations.filter((r) => competenceOf(r.checkin_date) === competence);
   const inMonth = period.filter((r) => !isStatementExcluded(r));
   const unavailableCount = period.filter(unavailable).length;
-  const missingFeeCount = inMonth.filter((r) => reservationAdminPercent(r, adminFeePercent) === null).length;
+  const missingFeeCount = inMonth.filter(
+    (r) => reservationAdminPercent(r, adminFeePercent) === null,
+  ).length;
   const auto = inMonth.filter((r) => r.payout_flow === "platform_auto");
   const stayo = inMonth.filter((r) => r.payout_flow === "stayo");
   const sum = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0);

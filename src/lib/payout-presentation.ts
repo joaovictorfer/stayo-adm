@@ -1,4 +1,10 @@
-import { isStatementExcluded, reservationAdminPercent, reservationSplit, type PendingRecord, type StatementReservation } from "./payout-statement";
+import {
+  isStatementExcluded,
+  reservationAdminPercent,
+  reservationSplit,
+  type PendingRecord,
+  type StatementReservation,
+} from "./payout-statement";
 
 export function payoutHasUnresolvedFlow(reservations: StatementReservation[]) {
   return reservations.some(r => !isStatementExcluded(r) && r.missing_amounts?.includes("payout_flow_pending"));
@@ -9,7 +15,7 @@ export function payoutPresentation(reservations: StatementReservation[], percent
   const rows = reservations.filter(r => !isStatementExcluded(r));
   const unknown = rows.some(r => r.missing_amounts?.some(k => ["gross", "cleaning", "platform_fee"].includes(k)));
   const splits = rows.map(r => reservationSplit(r, percent));
-  const unknownSplit = unknown || splits.some(r => r.pct === null);
+  const unknownSplit = unknown || splits.some((r) => r.pct === null);
   const direct = rows.filter(r => r.payout_flow === "platform_auto");
   const unconfirmed = payoutHasUnresolvedFlow(rows) || direct.some(r => r.missing_amounts?.some(k => ["owner_direct", "payout_pending"].includes(k)));
   return {

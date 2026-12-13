@@ -1,10 +1,10 @@
 import { createServerFn } from '@tanstack/react-start';
-import type { Database } from '@/integrations/supabase/types';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from "@/integrations/supabase/types";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { z } from 'zod';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import type { OwnerWorkspaceSnapshot } from '@/types/core';
-import { payoutFee } from './payout-statement';
+import { payoutFee } from "./payout-statement";
 import { ownerMonthProjection } from './owner-workspace';
 import type { PayoutPdfReservation } from './pdf/payout-pdf';
 
@@ -18,10 +18,11 @@ async function hash(token: string) {
 // 0084 restricts payout_transfers more tightly than the owner links in 0098.
 // A role-filtered empty result must never certify a balance as unpaid.
 async function requireReportAccess(db: SupabaseClient<Database>) {
-  const { data, error } = await db.rpc('has_admin_role', {
-    roles: ['super_admin', 'admin', 'finance'],
+  const { data, error } = await db.rpc("has_admin_role", {
+    roles: ["super_admin", "admin", "finance"],
   });
-  if (error || data !== true) throw new Error('Este relatório exige um perfil com acesso aos repasses.');
+  if (error || data !== true)
+    throw new Error("Este relatório exige um perfil com acesso aos repasses.");
 }
 
 export const prepareOwnerWorkspace = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(idInput).handler(async ({ data, context }): Promise<OwnerWorkspaceSnapshot> => {

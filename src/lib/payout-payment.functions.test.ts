@@ -48,22 +48,40 @@ describe("validação independente da taxa para Pix", () => {
     const rpc = vi.fn(async (name: string) => {
       if (name === "has_admin_role") return { data: true, error: null };
       if (name === "admin_payout_context") return { data: snapshot, error: null };
-      if (name === "admin_prepare_payout") return { data: {
-        id: requestId,
-        implementation_id: implementationId,
-        competence: data.competence,
-        amount_cents: amount,
-        snapshot,
-      }, error: null };
+      if (name === "admin_prepare_payout")
+        return {
+          data: {
+            id: requestId,
+            implementation_id: implementationId,
+            competence: data.competence,
+            amount_cents: amount,
+            snapshot,
+          },
+          error: null,
+        };
       throw new Error("RPC inesperada");
     });
     const from = (table: string) => ({
-      select: () => ({ eq: () => ({
-        maybeSingle: async () => ({ data: fee === null ? null : { administration_fee: fee }, error: null }),
-        single: async () => ({ data: table === "payout_payment_requests" ?
-          { implementation_id: implementationId, competence: data.competence, amount_cents: amount, created_by: "admin" } :
-          { unit: "Teste" }, error: null }),
-      }) }),
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({
+            data: fee === null ? null : { administration_fee: fee },
+            error: null,
+          }),
+          single: async () => ({
+            data:
+              table === "payout_payment_requests"
+                ? {
+                    implementation_id: implementationId,
+                    competence: data.competence,
+                    amount_cents: amount,
+                    created_by: "admin",
+                  }
+                : { unit: "Teste" },
+            error: null,
+          }),
+        }),
+      }),
     });
     return { rpc, from };
   }
@@ -98,7 +116,9 @@ describe("validação independente da taxa para Pix", () => {
     const form = new FormData();
     form.set("requestId", requestId);
     const finalize = finalizePayoutPayment as unknown as (input: unknown) => Promise<unknown>;
-    await expect(finalize({ data: form, context: { supabase, userId: "admin" } })).rejects.toThrow("taxa de administração");
+    await expect(finalize({ data: form, context: { supabase, userId: "admin" } })).rejects.toThrow(
+      "taxa de administração",
+    );
     expect(supabase.rpc).not.toHaveBeenCalledWith("admin_finalize_payout", expect.anything());
   });
 });

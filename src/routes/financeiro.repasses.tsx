@@ -132,10 +132,18 @@ function Page() {
 
   const closing = data.data ? payoutPdfBalance({ competence: month, adminFeePercent: data.data.fee, reservations: data.data.res as PayoutPdfReservation[], expenses: data.data.exp, transfers: data.data.tr }) : null;
 
-  const amounts = payoutPresentation((data.data?.res ?? []) as PayoutPdfReservation[], data.data?.fee ?? null);
-  const rate = payoutDisplayRate((data.data?.res ?? []) as PayoutPdfReservation[], data.data?.fee ?? null);
-  const flowPending = payoutHasUnresolvedFlow((data.data?.res ?? []) as PayoutPdfReservation[]) ||
-    !!s?.missingFeeCount || !!s?.unavailableCount;
+  const amounts = payoutPresentation(
+    (data.data?.res ?? []) as PayoutPdfReservation[],
+    data.data?.fee ?? null,
+  );
+  const rate = payoutDisplayRate(
+    (data.data?.res ?? []) as PayoutPdfReservation[],
+    data.data?.fee ?? null,
+  );
+  const flowPending =
+    payoutHasUnresolvedFlow((data.data?.res ?? []) as PayoutPdfReservation[]) ||
+    !!s?.missingFeeCount ||
+    !!s?.unavailableCount;
   const displayAmount = (value: number | null) => value === null ? "Não informado" : brl(value);
 
   const selectedProperty = props.data?.find((p) => p.id === impl);

@@ -94,14 +94,22 @@ export async function generateConsolidatedPayoutPdf(input: ConsolidatedPdfInput)
     if (s.property.ownerName) y += text(`Proprietário: ${s.property.ownerName}`, M, y, 9, body, col.muted) + 4;
     if (!s.rows.length) { y += text("Nenhuma reserva listada neste mês.", M, y, 9, body, col.muted) + 10; }
     else {
-      const rate = payoutDisplayRate(s.rows.map(r => r.reservation), s.property.adminFeePercent);
-      space(60); head(rate);
+      const rate = payoutDisplayRate(
+        s.rows.map((r) => r.reservation),
+        s.property.adminFeePercent,
+      );
+      space(60);
+      head(rate);
       s.rows.forEach((r, i) => {
         const rv = r.reservation;
         const vals = [rv.guest_name, payoutPdfDocument(rv), `${date(rv.checkin_date)} a ${date(rv.checkout_date)}`, channels[rv.channel] || "Outro",
           r.unknown ? "Não informado" : money(r.base), r.unknown || r.stayo === null ? "Não informado" : money(r.stayo), r.unknown || r.owner === null ? "Não informado" : money(r.owner)];
         const h = Math.max(...vals.map((v, k) => wrap(v, 8, k === 0 || k >= 4 ? heading : body, cols[k]?.w ?? 60).length * 12)) + 10;
-        if (y + h > H - 70) { page = doc.addPage([W, H]); header(); head(rate); }
+        if (y + h > H - 70) {
+          page = doc.addPage([W, H]);
+          header();
+          head(rate);
+        }
         if (i % 2 === 0) rect(M, y, CW, h, col.soft);
         vals.forEach((v, k) => cell(v, k, y + 5, k === 0 || k >= 4 ? heading : body, k === 6 ? col.cobalt : col.ink));
         y += h;
@@ -113,7 +121,11 @@ export async function generateConsolidatedPayoutPdf(input: ConsolidatedPdfInput)
   }
 
   section("Fechamento");
-  line("Saldo dos imóveis após abatimentos", c.unresolved ? "A conciliar" : money(c.totals.realBalance), true);
+  line(
+    "Saldo dos imóveis após abatimentos",
+    c.unresolved ? "A conciliar" : money(c.totals.realBalance),
+    true,
+  );
   for (const e of c.extras) line(e.label || "Lançamento avulso", `${e.cents < 0 ? "- " : "+ "}${money(Math.abs(e.cents))}`);
   space(60); rect(M, y + 6, CW, 46, col.cobalt);
   text(c.partial ? "= TOTAL PRELIMINAR · A CONCILIAR" : c.totals.documentBalance < 0 ? "= TOTAL A COMPENSAR" : "= TOTAL A REPASSAR", M + 12, y + 20, 10, heading, col.onSolid, CW - 200);
