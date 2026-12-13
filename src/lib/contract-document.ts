@@ -1,4 +1,5 @@
 import { reais, words } from "./contract-values";
+import { normalizeDocumentControls } from "./document-text";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import templateMap from "./contract-template-map.json";
 
@@ -33,10 +34,9 @@ export interface ContractDocumentFields {
     | undefined;
 }
 
-const stripControl = (s: string) =>
-  s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "");
 const escape = (s: string) =>
-  stripControl(s)
+  normalizeDocumentControls(s, "docx")
+    .replace(/[\uFFFE\uFFFF]/g, "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")

@@ -1,5 +1,6 @@
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
+import { normalizeDocumentControls } from "../document-text";
 import { historyStatuses } from "../property-history";
 import { ownerHistorySummary, type OwnerHistoryRow } from "./property-history-report";
 import type { PayoutPdfPalette } from "./payout-pdf";
@@ -36,7 +37,7 @@ export async function generateHistoryPdf(input: HistoryPdfInput) {
   function wrap(value: string, font: PDFFont, size: number, maxWidth: number) {
     const lines: string[] = [];
     let line = "";
-    for (const word of value.replace(/[\u0000-\u001f]/g, " ").split(/\s+/)) {
+    for (const word of normalizeDocumentControls(value, "pdf").split(/\s+/)) {
       if (font.widthOfTextAtSize(word, size) > maxWidth) {
         if (line) {
           lines.push(line);

@@ -2,13 +2,14 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { letterIcons, letterPalette, type LetterIcon } from "./authorization-letter-icons";
 import { z } from "zod";
 import { isValidCivilDate } from "./contract-values";
+import { normalizeDocumentControls } from "./document-text";
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { formatBrazilianDocument } from "./owner-form-validation";
 
 /** Format only complete, explicitly labelled documents; never touch masked values or unrelated numbers. */
 export function formatLetterDocuments(value: string): string {
   return value.replace(
-    /\b(CPF|CNPJ)(\s*(?:n[º°.]\s*)?)([\d.\/-]+)/gi,
+    /\b(CPF|CNPJ)(\s*(?:n[º°.]\s*)?)([\d./-]+)/gi,
     (original, label: string, separator: string, document: string) => {
       const digits = document.replace(/\D/g, "");
       if (digits.length !== (label.toUpperCase() === "CPF" ? 11 : 14)) return original;
@@ -181,8 +182,7 @@ export function letterParagraphs(f: AuthorizationLetterFields): Para[] {
 }
 
 const esc = (s: string) =>
-  s
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+  normalizeDocumentControls(s, "docx")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
