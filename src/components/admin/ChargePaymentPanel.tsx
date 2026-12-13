@@ -34,52 +34,55 @@ function PaymentSession({ token, charge, onPaid }: PanelProps) {
     email: "",
   });
   const [payment, setPayment] = useState<PaymentView>(null);
+  const [verification, setVerification] = useState<"checking" | "ready" | "failed" | "paid">(
+    "checking",
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const money = (c: number) => formatBRL(c / 100);
 
-  // A página pode recriar os callbacks. Só a troca do token deve refazer a leitura inicial.
+  // A página pode recriar os callbacks sem reiniciar a conferência.
   const handlers = useRef({ check, onPaid });
   useEffect(() => {
     handlers.current = { check, onPaid };
   }, [check, onPaid]);
 
   useEffect(() => {
+    const initial = verification === "checking";
+    if (!initial && (verification !== "ready" || !payment)) return;
     let active = true;
-    handlers.current
-      .check({ data: { token } })
-      .then((r) => {
+    let timer: ReturnType<typeof setTimeout>;
+    async function verify() {
+      try {
+        const result = await handlers.current.check({ data: { token } });
         if (!active) return;
-        if (r.paid) handlers.current.onPaid();
-        else if (r.payment) {
-          setPayment(r.payment);
-          setMethod(r.payment.method);
+        if (result.paid) {
+          setVerification("paid");
+          handlers.current.onPaid();
+          return;
         }
-      })
-      .catch(() => {});
+        // Uma tentativa expirada ou cancelada pode dar lugar a outro pedido.
+        // A troca do pagamento reinicia o efeito e descarta o QR anterior.
+        if (initial || payment !== result.payment) {
+          setPayment(result.payment);
+          if (result.payment && result.payment.method !== payment?.method)
+            setMethod(result.payment.method);
+          if (initial) setVerification("ready");
+        } else {
+          timer = setTimeout(verify, 6000);
+        }
+      } catch {
+        if (active) setVerification("failed");
+      }
+    }
+    if (initial) void verify();
+    else timer = setTimeout(verify, 6000);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
-  }, [token]);
-  useEffect(() => {
-    if (!payment) return;
-    let active = true;
-    const id = setInterval(
-      () =>
-        handlers.current
-          .check({ data: { token } })
-          .then((r) => {
-            if (active && r.paid) handlers.current.onPaid();
-          })
-          .catch(() => {}),
-      6000,
-    );
-    return () => {
-      active = false;
-      clearInterval(id);
-    };
-  }, [payment, token]);
+  }, [payment, token, verification]);
 
   async function submit() {
     setBusy(true);
@@ -94,6 +97,24 @@ function PaymentSession({ token, charge, onPaid }: PanelProps) {
       setBusy(false);
     }
   }
+
+  if (verification === "failed")
+    return (
+      <div className="space-y-3 text-center">
+        <p role="alert" className="text-sm text-destructive">
+          Não foi possível conferir o pagamento. Se já pagou, não pague novamente.
+        </p>
+        <Button variant="outline" onClick={() => setVerification("checking")}>
+          Conferir novamente
+        </Button>
+      </div>
+    );
+  if (verification !== "ready")
+    return (
+      <p role="status" className="text-center text-sm text-muted-foreground">
+        {verification === "paid" ? "Pagamento confirmado." : "Conferindo pagamento…"}
+      </p>
+    );
 
   if (payment?.method === "pix" && payment.qrCode)
     return (

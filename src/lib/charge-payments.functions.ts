@@ -3,6 +3,7 @@ import { setResponseHeader, getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import type { Tables } from "@/integrations/supabase/types";
 import { hashToken } from "./api/token-hash";
+import { chargeItemSchema } from "./charge-contract";
 import { amountFor, buildOrder, payerSchema } from "./charge-payments";
 
 const tokenSchema = z
@@ -10,7 +11,13 @@ const tokenSchema = z
   .min(20)
   .max(200)
   .regex(/^[A-Za-z0-9_-]+$/);
-type Item = { id: string; description: string; quantity: number; unitCents: number };
+const snapshotSchema = z.object({
+  id: z.string(),
+  code: z.string(),
+  items: z.array(chargeItemSchema).min(1),
+});
+const confirmationError =
+  "Não foi possível confirmar a cobrança. Consulte novamente antes de pagar.";
 export type PaymentView = {
   method: "pix" | "card";
   amountCents: number;
@@ -23,20 +30,60 @@ export type PaymentView = {
 
 async function loadContext(token: string) {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const { data: charge } = await supabaseAdmin
+  const tokenHash = await hashToken(token);
+  const { data: charge, error } = await supabaseAdmin
     .from("stayo_charges")
-    .select("id,snapshot,state,expires_at,revoked_at,paid_at")
-    .eq("token_hash", await hashToken(token))
+    .select(
+      "id,revision,snapshot,state,expires_at,revoked_at,paid_at,paid_method,paid_amount_cents",
+    )
+    .eq("token_hash", tokenHash)
     .maybeSingle();
+  if (error) throw new Error(confirmationError);
   if (
     !charge ||
     charge.state !== "open" ||
     charge.revoked_at ||
     !charge.expires_at ||
-    new Date(charge.expires_at) <= new Date()
+    !(Date.parse(charge.expires_at) > Date.now())
   )
     throw new Error("Link indisponível.");
-  return { db: supabaseAdmin, charge };
+  const snap = snapshotSchema.safeParse(charge.snapshot);
+  if (!snap.success || snap.data.id !== charge.id) throw new Error(confirmationError);
+  return { db: supabaseAdmin, charge, tokenHash, snap: snap.data };
+}
+type ChargeDb = Awaited<ReturnType<typeof loadContext>>["db"];
+
+// A confirmação do pedido pode ter sido gravada antes de uma falha na baixa.
+async function confirmedPayment(db: ChargeDb, chargeId: string) {
+  const { data, error } = await db
+    .from("stayo_charge_payments")
+    .select("id")
+    .eq("charge_id", chargeId)
+    .eq("status", "paid")
+    .maybeSingle();
+  if (error) throw new Error(confirmationError);
+  return data;
+}
+
+async function updateAttempt(
+  db: ChargeDb,
+  payment: Tables<"stayo_charge_payments">,
+  status: "paid" | "failed" | "canceled",
+) {
+  if (!payment.provider_order_id) throw new Error(confirmationError);
+  const { data, error } = await db
+    .from("stayo_charge_payments")
+    .update({ status, updated_at: new Date().toISOString() })
+    .eq("id", payment.id)
+    .eq("charge_id", payment.charge_id)
+    .eq("provider_order_id", payment.provider_order_id)
+    .eq("amount_cents", payment.amount_cents)
+    .eq("method", payment.method)
+    .eq("status", "pending")
+    .select("id,status")
+    .single();
+  if (error || data?.id !== payment.id || data.status !== status)
+    throw new Error(confirmationError);
 }
 async function pagarmeKey(db: Awaited<ReturnType<typeof loadContext>>["db"]) {
   const secret = process.env["STAYO_CREDENTIAL_ENCRYPTION_KEY"];
@@ -132,11 +179,11 @@ export const startChargePayment = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     setResponseHeader("Cache-Control", "no-store");
-    const { db, charge } = await loadContext(data.token);
+    const { db, charge, snap } = await loadContext(data.token);
     if (charge.paid_at) throw new Error("Esta cobrança já foi paga.");
-    const snap = charge.snapshot as { code: string; items: Item[] };
+    if (await confirmedPayment(db, charge.id)) throw new Error(confirmationError);
     const amount = amountFor(snap.items, data.method);
-    const { data: existing } = await db
+    const { data: existing, error: lookupError } = await db
       .from("stayo_charge_payments")
       .select("*")
       .eq("charge_id", charge.id)
@@ -147,6 +194,7 @@ export const startChargePayment = createServerFn({ method: "POST" })
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
+    if (lookupError) throw new Error(confirmationError);
     if (existing) return view(existing);
     const key = await pagarmeKey(db);
     const origin = new URL(getRequest().url).origin;
@@ -195,49 +243,76 @@ export const checkChargePayment = createServerFn({ method: "POST" })
   .inputValidator((input) => z.object({ token: tokenSchema }).parse(input))
   .handler(async ({ data }) => {
     setResponseHeader("Cache-Control", "no-store");
-    const { db, charge } = await loadContext(data.token);
+    const { db, charge, tokenHash, snap } = await loadContext(data.token);
     if (charge.paid_at) return { paid: true, payment: null as PaymentView };
-    const { data: pending } = await db
+    // Uma só leitura evita perder a tentativa se outra sessão mudar seu status.
+    // "paid" vem antes de "pending", inclusive para pedidos mais antigos.
+    const { data: pending, error } = await db
       .from("stayo_charge_payments")
       .select("*")
       .eq("charge_id", charge.id)
-      .eq("status", "pending")
+      .in("status", ["paid", "pending"])
+      .order("status", { ascending: true })
       .order("created_at", { ascending: false })
       .limit(5);
+    if (error || pending?.[1]?.status === "paid") throw new Error(confirmationError);
     if (!pending?.length) return { paid: false, payment: null as PaymentView };
     const key = await pagarmeKey(db);
+    let active: PaymentView = null;
     for (const p of pending) {
-      if (!p.provider_order_id) continue;
-      const order = await pagarme(key, `/orders/${encodeURIComponent(p.provider_order_id)}`).catch(
-        () => null,
-      );
-      if (!order) continue;
-      const paidAmount = order.charges?.[0]?.paid_amount;
       if (
-        order.status === "paid" &&
-        paidAmount === p.amount_cents &&
-        order.metadata?.stayo_charge_id === charge.id
-      ) {
-        await db
-          .from("stayo_charge_payments")
-          .update({ status: "paid", updated_at: new Date().toISOString() })
-          .eq("id", p.id);
-        await db
+        p.charge_id !== charge.id ||
+        !p.provider_order_id ||
+        (p.method !== "pix" && p.method !== "card") ||
+        p.amount_cents !== amountFor(snap.items, p.method)
+      )
+        throw new Error(confirmationError);
+      const order = await pagarme(key, `/orders/${encodeURIComponent(p.provider_order_id)}`);
+      if (
+        order.id !== p.provider_order_id ||
+        (order.amount != null && order.amount !== p.amount_cents) ||
+        (p.status === "paid" && order.status !== "paid")
+      )
+        throw new Error(confirmationError);
+      if (order.status === "paid") {
+        if (
+          order.metadata?.stayo_charge_id !== charge.id ||
+          order.charges?.[0]?.paid_amount !== p.amount_cents
+        )
+          throw new Error(confirmationError);
+        if (p.status !== "paid") await updateAttempt(db, p, "paid");
+        const now = new Date().toISOString();
+        const { data: paid, error: writeError } = await db
           .from("stayo_charges")
           .update({
-            paid_at: new Date().toISOString(),
+            paid_at: now,
             paid_method: p.method,
             paid_amount_cents: p.amount_cents,
           })
           .eq("id", charge.id)
-          .is("paid_at", null);
+          .eq("revision", charge.revision)
+          .eq("token_hash", tokenHash)
+          .eq("state", "open")
+          .is("revoked_at", null)
+          .gt("expires_at", now)
+          .is("paid_at", null)
+          .select("id,paid_at,paid_method,paid_amount_cents")
+          .maybeSingle();
+        if (writeError) throw new Error(confirmationError);
+        // Outra consulta pode ter concluído a mesma baixa enquanto a Pagar.me respondia.
+        const result = paid ?? (await loadContext(data.token)).charge;
+        if (
+          result.id !== charge.id ||
+          !result.paid_at ||
+          result.paid_method !== p.method ||
+          result.paid_amount_cents !== p.amount_cents
+        )
+          throw new Error(confirmationError);
         return { paid: true, payment: null as PaymentView };
       }
       if (order.status === "canceled" || order.status === "failed")
-        await db
-          .from("stayo_charge_payments")
-          .update({ status: order.status, updated_at: new Date().toISOString() })
-          .eq("id", p.id);
+        await updateAttempt(db, p, order.status);
+      else active ??= view(p);
     }
-    return { paid: false, payment: view(pending[0]) };
+    return { paid: false, payment: active };
   });
