@@ -28,7 +28,7 @@ export function ownerMonthProjection(competence: string, fee: number, rows: (Pay
   const b = payoutPdfBalance(input);
   const reservations = rows.filter(r => !isStatementExcluded(r) && r.checkin_date.slice(0, 7) === competence).map(r => ownerReservationProjection(r, fee));
   const complete = b.statement.unavailableCount === 0 && reservations.every(r => r.total !== null);
-  const canClose = b.statement.complete && !b.statement.unavailableCount && !b.statement.missingFeeCount;
+  const canClose = b.statement.isFinalBalance;
   return { competence, reservations, total: complete ? b.totalReservations : null,
     ownerTotal: complete ? b.totalOwner : null, airbnbReceived: b.airbnbReceived,
     expenses: b.statement.expenseTotal, transferred: b.statement.transferred,

@@ -1,5 +1,6 @@
 import { createServerFn } from '@tanstack/react-start';
-import { createClient } from '@supabase/supabase-js';
+import type { Database } from '@/integrations/supabase/types';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import type { OwnerWorkspaceSnapshot } from '@/types/core';
@@ -14,10 +15,18 @@ async function hash(token: string) {
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
 }
 
+// 0084 restricts payout_transfers more tightly than the owner links in 0098.
+// A role-filtered empty result must never certify a balance as unpaid.
+async function requireReportAccess(db: SupabaseClient<Database>) {
+  const { data, error } = await db.rpc('has_admin_role', {
+    roles: ['super_admin', 'admin', 'finance'],
+  });
+  if (error || data !== true) throw new Error('Este relatório exige um perfil com acesso aos repasses.');
+}
+
 export const prepareOwnerWorkspace = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(idInput).handler(async ({ data, context }): Promise<OwnerWorkspaceSnapshot> => {
   const s = context.supabase;
-  const role = await s.rpc('has_admin_role', { roles: ['super_admin', 'admin', 'operations', 'finance'] });
-  if (role.error || role.data !== true) throw new Error('Acesso negado');
+  await requireReportAccess(s);
   const project = await s.from('implementation_projects').select('id,code,nickname,condominium_name,unit,owner_id,operational_status').eq('id', data.implementationId).single();
   if (project.error || !project.data.owner_id) throw new Error('Vincule o proprietário antes de publicar');
   async function pages<T>(query: (a: number, b: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
@@ -57,6 +66,7 @@ const reservationSchema = z.object({ id: z.string().uuid(), code: z.string(), ch
 const snapshotSchema = z.object({ implementationId: z.string().uuid(), propertyName: z.string(), code: z.string(), situation: z.string(), publishedAt: z.string().datetime(), fee: z.number().min(0).max(100), months: z.array(z.object({ competence: z.string(), reservations: z.array(reservationSchema), total: z.number().nullable(), ownerTotal: z.number().nullable(), airbnbReceived: z.number().nullable(), expenses: z.number(), transferred: z.number(), closingAmount: z.number().nullable(), balance: z.number().nullable() }).strict()), history: z.array(z.object({ id:z.string(), title:z.string(), date:z.string(), category:z.string(), status:z.string() }).strict()) }).strict();
 
 export const publishOwnerWorkspace = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(z.object({ snapshot: snapshotSchema })).handler(async ({ data, context }) => {
+  await requireReportAccess(context.supabase);
   // Reject unmasked documents even if an administrative caller bypasses the review UI.
   if (data.snapshot.months.some(m => m.reservations.some(r => r.cpfMasked && !r.cpfMasked.includes('•')))) throw new Error('Documento deve permanecer protegido');
   const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2,'0')).join('');
