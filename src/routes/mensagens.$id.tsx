@@ -9,7 +9,7 @@ import {
   PageHeader,
 } from "../components/data/ListStates";
 import { LinkedField } from "../components/patterns/LinkedField";
-import { conversationMessagesQuery, conversationQuery } from "../lib/api/queries";
+import { conversationMessagesQuery, conversationQuery, coreSource } from "../lib/api/queries";
 import type { ConversationMessage } from "../types/core";
 
 const surface = { backgroundColor: "var(--stayo-surface)", borderColor: "var(--stayo-border)" };
@@ -34,8 +34,12 @@ export const Route = createFileRoute("/mensagens/$id")({
 
 function ConversationDetailPage() {
   const { id } = Route.useParams();
-  const query = useQuery(conversationQuery(id));
-  const messagesQuery = useQuery(conversationMessagesQuery(id));
+  const connected = coreSource("conversations") === "cloud";
+  const query = useQuery({ ...conversationQuery(id), enabled: connected });
+  const messagesQuery = useQuery({
+    ...conversationMessagesQuery(id),
+    enabled: connected && !!query.data,
+  });
   const conversation = query.data;
 
   return (
@@ -50,7 +54,11 @@ function ConversationDetailPage() {
         </Link>
       </PageHeader>
 
-      {query.isPending ? (
+      {!connected ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          A central está desconectada. Consulte esta conversa no STAYO APP.
+        </p>
+      ) : query.isPending ? (
         <DetailSkeleton />
       ) : query.isError ? (
         <ErrorRows onRetry={() => void query.refetch()} />

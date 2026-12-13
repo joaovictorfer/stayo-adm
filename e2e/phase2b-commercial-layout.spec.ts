@@ -81,7 +81,19 @@ for (const viewport of viewports) {
     const saved = await page.evaluate(() => localStorage.getItem("stayo-admin:implementations"));
     expect(JSON.parse(saved ?? "[]")).toEqual([project]);
 
-    await page.getByRole("tab", { name: "Todas as fichas" }).click();
+    const tabs = page.getByRole("tablist", { name: "Filtros da página" });
+    const all = tabs.getByRole("tab", {
+      name: viewport.width < 768 ? "Todas (1)" : "Todas as fichas",
+    });
+    if (viewport.width < 768) {
+      await expect(page.getByPlaceholder("Imóvel ou contato")).toBeVisible();
+      await expect(tabs.getByRole("tab", { name: "Operação (0)" })).toBeVisible();
+      await expect(tabs.getByRole("tab", { name: "Implantação (1)" })).toBeVisible();
+      expect(await tabs.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    }
+    await tabs.getByRole("tab").first().press("End");
+    await expect(all).toBeFocused();
+    await expect(all).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("link", { name: project.nickname, exact: true })).toBeVisible();
     await expectNoHorizontalOverflow(page);
     await page.getByRole("button", { name: "Lista", exact: true }).click();
@@ -94,6 +106,15 @@ for (const viewport of viewports) {
         (el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1,
       );
       expect(clipped).toBe(false);
+    }
+    if (viewport.width >= 768) {
+      const menu = page.getByRole("button", { name: "Ações de IMP-00001" });
+      const action = page
+        .getByText(/Carregando agenda|Agenda indisponível/)
+        .filter({ visible: true });
+      const bounds = await action.boundingBox();
+      expect(bounds).toBeTruthy();
+      expect(bounds!.x + bounds!.width).toBeLessThan((await menu.boundingBox())!.x);
     }
     await expectNoHorizontalOverflow(page);
     await page.screenshot({

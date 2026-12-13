@@ -1,3 +1,4 @@
+import { CoreReader } from "@/components/admin/CoreReader";
 import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 
@@ -20,7 +21,11 @@ export const Route = createFileRoute("/financeiro/$id")({
       { property: "og:description", content: "Dados de um repasse por imóvel e proprietário." },
     ],
   }),
-  component: PayoutDetailPage,
+  component: () => (
+    <CoreReader source="payouts">
+      <PayoutDetailPage />
+    </CoreReader>
+  ),
 });
 
 function PayoutDetailPage() {

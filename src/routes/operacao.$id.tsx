@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 
 import {
@@ -9,11 +10,13 @@ import {
   PageHeader,
 } from "../components/data/ListStates";
 import { LinkedField } from "../components/patterns/LinkedField";
-import { StatusField } from "../components/patterns/StatusField";
-import { coreApi, operationTaskQuery } from "../lib/api/queries";
+import { OpTaskDialog } from "@/components/admin/OpTaskDialog";
+import { Button } from "@/components/ui/button";
+import { kindLabel } from "@/components/admin/TaskBoard";
+import { RoutineIndicators } from "@/components/admin/RoutineIndicators";
+import { opTasksQuery } from "@/lib/api/op-tasks";
+import { formatBrasiliaDateTime, formatCalendarDate, localISODate } from "@/lib/local-date";
 import type { OperationTaskAssignment } from "../types/core";
-
-const statusSuggestions = ["pendente", "em_andamento", "concluida", "cancelada"];
 
 const surface = {
   backgroundColor: "var(--stayo-surface)",
@@ -39,17 +42,9 @@ export const Route = createFileRoute("/operacao/$id")({
 
 function OperationTaskDetailPage() {
   const { id } = Route.useParams();
-  const queryClient = useQueryClient();
-  const query = useQuery(operationTaskQuery(id));
-  const task = query.data;
-
-  const updateStatus = useMutation({
-    mutationFn: (status: string) => coreApi.operations.update(id, { status }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["operations"] });
-    },
-  });
-
+  const [editing, setEditing] = useState(false);
+  const query = useQuery(opTasksQuery());
+  const task = query.data?.find((row) => row.id === id);
   return (
     <>
       <PageHeader title={task?.title ?? "Pendência"}>
@@ -70,14 +65,17 @@ function OperationTaskDetailPage() {
         <NotFoundPanel message="Pendência não encontrada" />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="ID" value={task.id} />
           <Field label="Título" value={task.title} />
-          <Field label="Tipo" value={task.kind} />
+          <Field label="Tipo" value={kindLabel(task.kind)} />
           <Field
             label="Imóvel"
             value={
               task.propertyId ? (
-                <LinkedField to="/imoveis/$id" id={task.propertyId} label={task.propertyName} />
+                <LinkedField
+                  to="/implantacao/$id"
+                  id={task.propertyId}
+                  label={task.propertyName || "Ver ficha"}
+                />
               ) : (
                 task.propertyName
               )
@@ -90,32 +88,34 @@ function OperationTaskDetailPage() {
                 <LinkedField
                   to="/reservas/$id"
                   id={task.reservationId}
-                  label={task.reservationCode}
+                  label={task.reservationCode || "Ver reserva"}
                 />
               ) : null
             }
           />
-          <Field label="Prazo" value={task.dueDate} />
-          <Field label="Responsável" value={task.responsibleUserId} />
-          <Field
-            label="Status"
-            value={
-              <StatusField
-                value={task.status}
-                suggestions={statusSuggestions}
-                onSave={(status) => updateStatus.mutate(status)}
-                saving={updateStatus.isPending}
-              />
-            }
-          />
-          <Field label="Prioridade" value={task.priority} />
-          <Field label="Criada em" value={task.createdAt} />
-          <Field label="Atualizada em" value={task.updatedAt} />
-
+          <Field label="Prazo" value={formatCalendarDate(task.dueDate)} />
+          <Field label="Responsável" value={task.responsibleName ?? "Sem profissional"} />
+          <Field label="Situação" value={<RoutineIndicators task={task} />} />
+          <Field label="Criada em" value={formatBrasiliaDateTime(task.createdAt)} />
+          <Field label="Atualizada em" value={formatBrasiliaDateTime(task.updatedAt)} />
+          <div className="sm:col-span-2">
+            <Button disabled={query.isPaused} onClick={() => setEditing(true)}>
+              Abrir rotina
+            </Button>
+          </div>
           <div className="sm:col-span-2">
             <PlanningPanel totalAmount={task.totalAmount} assignments={task.assignments} />
           </div>
         </div>
+      )}
+      {task && (
+        <OpTaskDialog
+          key={id}
+          task={task}
+          open={editing}
+          onOpenChange={setEditing}
+          defaultDate={localISODate()}
+        />
       )}
     </>
   );
@@ -148,7 +148,7 @@ function PlanningPanel({
 
       {assignments.length === 0 ? (
         <p className="mt-4 text-sm" style={{ color: "var(--stayo-ink-muted)" }}>
-          Nenhum prestador atribuído ainda.
+          Nenhum rateio de equipe registrado.
         </p>
       ) : (
         <ul className="mt-4 divide-y" style={{ borderColor: "var(--stayo-border)" }}>
@@ -157,11 +157,9 @@ function PlanningPanel({
               key={a.providerId}
               className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm"
             >
-              <LinkedField
-                to="/prestadores/$id"
-                id={a.providerId}
-                label={a.providerName ?? a.providerId}
-              />
+              <Link to="/operacao/equipe" className="underline">
+                {a.providerName || "Ver equipe"}
+              </Link>
               {a.lead && (
                 <span
                   className="rounded-full px-2 py-0.5 text-[11px]"

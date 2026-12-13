@@ -1,4 +1,4 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { Building2, ClipboardList, FileText, Globe2, Wallet } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -23,17 +23,17 @@ import {
   listOwnerAttachments,
   uploadOwnerAttachment,
 } from "../lib/api/attachments";
-import { ownerNotesStore } from "../lib/api/local-store";
+import { OwnerNotesPanel } from "../components/implantacao/ficha/OwnerNotesPanel";
+import { ownerPropertyLinks } from "../lib/owner-portfolio";
 import {
   adminApi,
   contractsListQuery,
-  ownerNoteQuery,
+  coreSource,
   ownerOnboardingSubmissionQuery,
   ownerQuery,
   ownerTasksQuery,
   implementationsListQuery,
   payoutsListQuery,
-  propertiesListQuery,
   reservationsListQuery,
   serviceInvoicesListQuery,
 } from "../lib/api/queries";
@@ -72,26 +72,48 @@ export const Route = createFileRoute("/proprietarios/$id")({
 function OwnerDetailPage() {
   const { id } = Route.useParams();
   const query = useQuery(ownerQuery(id));
-  const propertiesQuery = useQuery(propertiesListQuery());
-  const contractsQuery = useQuery(contractsListQuery());
-  const payoutsQuery = useQuery(payoutsListQuery());
-  const invoicesQuery = useQuery(serviceInvoicesListQuery());
-  const reservationsQuery = useQuery(reservationsListQuery());
+  const contractsConnected = coreSource("contracts") === "cloud";
+  const payoutsConnected = coreSource("payouts") === "cloud";
+  const invoicesConnected = coreSource("serviceInvoices") === "cloud";
+  const reservationsConnected = coreSource("reservations") === "cloud";
+  const contractsQuery = useQuery({ ...contractsListQuery(), enabled: contractsConnected });
+  const payoutsQuery = useQuery({ ...payoutsListQuery(), enabled: payoutsConnected });
+  const invoicesQuery = useQuery({ ...serviceInvoicesListQuery(), enabled: invoicesConnected });
+  const reservationsQuery = useQuery({
+    ...reservationsListQuery(),
+    enabled: reservationsConnected,
+  });
   const implementationsQuery = useQuery(implementationsListQuery());
   const owner = query.data;
   const implementations = useMemo(
     () => (implementationsQuery.data?.data ?? []).filter((item) => item.ownerId === id),
     [implementationsQuery.data, id],
   );
-  const onboardingQueries = useQueries({
-    queries: implementations.map((item) => ownerOnboardingSubmissionQuery(item.id)),
-  });
-  const onboardingDraft = onboardingQueries.find((item) => item.data)?.data ?? null;
-
-  const properties = useMemo(
-    () => (propertiesQuery.data?.data ?? []).filter((p) => p.ownerId === id),
-    [propertiesQuery.data, id],
+  const { confirmed: properties, pending: unverifiedLinks } = useMemo(
+    () => ownerPropertyLinks(owner, implementationsQuery.data?.data ?? []),
+    [owner, implementationsQuery.data],
   );
+  // Um cadastro enviado para outra implantação não substitui o cadastro mestre.
+  const single = implementations.length === 1 ? implementations[0] : null;
+  const submissionId =
+    owner && single && (!single.coreOwnerId || single.coreOwnerId === owner.coreOwnerId)
+      ? single.id
+      : "";
+  const submissionQuery = useQuery({
+    ...ownerOnboardingSubmissionQuery(submissionId),
+    enabled: !!submissionId,
+  });
+  const onboardingDraft = submissionId && submissionQuery.isSuccess ? submissionQuery.data : null;
+  const loadingLinks = implementationsQuery.isPending;
+  const linksUnavailable = implementationsQuery.isError;
+  const propertyCount = loadingLinks ? "…" : linksUnavailable ? "—" : properties.length;
+  const pendingSources =
+    !contractsConnected ||
+    !invoicesConnected ||
+    !reservationsConnected ||
+    contractsQuery.isError ||
+    invoicesQuery.isError ||
+    reservationsQuery.isError;
   const contracts = useMemo(
     () => (contractsQuery.data?.data ?? []).filter((c) => c.ownerId === id),
     [contractsQuery.data, id],
@@ -104,7 +126,7 @@ function OwnerDetailPage() {
     () => (invoicesQuery.data?.data ?? []).filter((i) => i.ownerId === id),
     [invoicesQuery.data, id],
   );
-  const propertyIds = useMemo(() => new Set(properties.map((p) => p.id)), [properties]);
+  const propertyIds = useMemo(() => new Set(properties.map((p) => p.corePropertyId)), [properties]);
   const reservations = useMemo(
     () => (reservationsQuery.data?.data ?? []).filter((r) => propertyIds.has(r.propertyId)),
     [reservationsQuery.data, propertyIds],
@@ -114,15 +136,25 @@ function OwnerDetailPage() {
   const totalPendingInvoices = pendingInvoices.reduce((sum, i) => sum + i.total, 0);
 
   const timeline = useMemo(
-    () => buildOwnerTimeline({ contracts, invoices, reservations }),
-    [contracts, invoices, reservations],
+    () =>
+      buildOwnerTimeline({
+        contracts,
+        invoices,
+        reservations,
+        entries: implementations.map((item) => ({
+          id: item.id,
+          label: `Implantação ${item.code} cadastrada`,
+          timestamp: item.createdAt,
+        })),
+      }),
+    [contracts, invoices, reservations, implementations],
   );
 
   return (
     <>
       <AdminPageHeader
         eyebrow="Proprietário"
-        title={onboardingDraft?.fullName || owner?.name || "Proprietário"}
+        title={owner?.name || "Proprietário"}
         description="Relacionamento, cadastro e operação em uma visão única."
         actions={
           <AdminActionButton asChild>
@@ -140,11 +172,11 @@ function OwnerDetailPage() {
       ) : (
         <div className="flex flex-col gap-5">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <AdminStatCard icon={Building2} label="Imóveis" value={properties.length} />
+            <AdminStatCard icon={Building2} label="Imóveis no Admin" value={propertyCount} />
             <AdminStatCard
               icon={ClipboardList}
               label="Implantações"
-              value={implementations.length}
+              value={loadingLinks ? "…" : linksUnavailable ? "—" : implementations.length}
             />
             <AdminStatCard
               icon={FileText}
@@ -168,9 +200,25 @@ function OwnerDetailPage() {
             <AdminStatCard
               icon={Globe2}
               label="Portal"
-              value={implementations.length ? "Disponível" : "Não iniciado"}
+              value={
+                loadingLinks
+                  ? "…"
+                  : linksUnavailable
+                    ? "—"
+                    : implementations.length
+                      ? "Consultar na ficha"
+                      : "Sem implantação"
+              }
             />
           </div>
+          {linksUnavailable && <ErrorRows onRetry={() => void implementationsQuery.refetch()} />}
+          {unverifiedLinks > 0 && (
+            <p className="text-sm text-[var(--admin-warning)]">
+              Confira a titularidade na aba Implantações. Há {unverifiedLinks} vínculo(s) com o APP
+              a revisar.
+            </p>
+          )}
+          {submissionQuery.isError && <ErrorRows onRetry={() => void submissionQuery.refetch()} />}
           {(!owner.document || !owner.email || !owner.phone) && (
             <AdminAttentionCard
               title="Cadastro requer atenção"
@@ -206,7 +254,7 @@ function OwnerDetailPage() {
             <TabsContent value="resumo" className="space-y-4">
               <AdminSection title="Dados principais">
                 <div id="owner-contact">
-                  <OwnerContactPanel owner={owner} draft={onboardingDraft} />
+                  <OwnerContactPanel key={owner.id} owner={owner} draft={onboardingDraft} />
                 </div>
               </AdminSection>
               <AdminSection title="Próxima ação">
@@ -223,7 +271,16 @@ function OwnerDetailPage() {
                 )}
               </AdminSection>
               <AdminSection title="Atividade recente">
-                <Timeline entries={timeline.slice(0, 5)} />
+                {pendingSources && (
+                  <p className="mb-2 text-xs text-muted-foreground">Atividade parcial do Admin.</p>
+                )}
+                {loadingLinks ? (
+                  "Consultando fichas…"
+                ) : linksUnavailable && !timeline.length ? (
+                  "Atividade indisponível."
+                ) : (
+                  <Timeline entries={timeline.slice(0, 5)} />
+                )}
               </AdminSection>
             </TabsContent>
             <TabsContent value="imoveis">
@@ -235,19 +292,25 @@ function OwnerDetailPage() {
                   >
                     Imóveis vinculados
                   </h2>
-                  {propertiesQuery.isPending ? (
+                  {linksUnavailable ? (
+                    "Vínculos indisponíveis."
+                  ) : loadingLinks ? (
                     <p className="text-sm" style={{ color: "var(--stayo-ink-muted)" }}>
                       Carregando...
                     </p>
                   ) : properties.length === 0 ? (
                     <p className="text-sm" style={{ color: "var(--stayo-ink-muted)" }}>
-                      Nenhum imóvel vinculado a este proprietário ainda.
+                      Nenhum vínculo confirmado entre o imóvel e o titular do APP nesta carteira.
                     </p>
                   ) : (
                     <ul className="flex flex-col gap-1.5 text-sm">
                       {properties.map((p) => (
                         <li key={p.id}>
-                          <LinkedField to="/imoveis/$id" id={p.id} label={p.name} />
+                          <LinkedField
+                            to="/implantacao/$id"
+                            id={p.id}
+                            label={`${p.code} · ${p.nickname ?? p.condominiumName ?? "Imóvel cadastrado"}`}
+                          />
                         </li>
                       ))}
                     </ul>
@@ -257,7 +320,11 @@ function OwnerDetailPage() {
             </TabsContent>
             <TabsContent value="implantacoes">
               <AdminSection title="Implantações">
-                {implementations.length ? (
+                {loadingLinks ? (
+                  "Consultando fichas…"
+                ) : linksUnavailable ? (
+                  "Fichas indisponíveis."
+                ) : implementations.length ? (
                   <ul className="space-y-2">
                     {implementations.map((item) => (
                       <li key={item.id}>
@@ -286,7 +353,11 @@ function OwnerDetailPage() {
                   >
                     Contratos
                   </h2>
-                  {contractsQuery.isPending ? (
+                  {!contractsConnected ? (
+                    "Consulta de contratos desconectada nesta ficha."
+                  ) : contractsQuery.isError ? (
+                    <ErrorRows onRetry={() => void contractsQuery.refetch()} />
+                  ) : contractsQuery.isPending ? (
                     <p className="text-sm" style={{ color: "var(--stayo-ink-muted)" }}>
                       Carregando...
                     </p>
@@ -309,16 +380,41 @@ function OwnerDetailPage() {
             </TabsContent>
             <TabsContent value="financeiro" className="space-y-4">
               <AdminSection title="Resumo financeiro">
+                {(!invoicesConnected || !payoutsConnected) && (
+                  <p className="mb-2 text-sm text-muted-foreground">
+                    Dados financeiros sem conexão nesta ficha. Consulte os relatórios em Financeiro.
+                  </p>
+                )}
+                {(invoicesQuery.isError || payoutsQuery.isError) && (
+                  <ErrorRows
+                    onRetry={() => {
+                      if (invoicesQuery.isError) void invoicesQuery.refetch();
+                      if (payoutsQuery.isError) void payoutsQuery.refetch();
+                    }}
+                  />
+                )}
                 <div className="grid gap-3 sm:grid-cols-2">
                   <AdminStatCard
                     icon={Wallet}
                     label="Total repassado"
-                    value={payoutsQuery.isPending ? "…" : (formatMoney(totalPayouts) ?? "—")}
+                    value={
+                      !payoutsConnected || payoutsQuery.isError
+                        ? "—"
+                        : payoutsQuery.isPending
+                          ? "…"
+                          : (formatMoney(totalPayouts) ?? "—")
+                    }
                   />
                   <AdminStatCard
                     icon={FileText}
                     label="Faturas pendentes"
-                    value={`${pendingInvoices.length} · ${formatMoney(totalPendingInvoices) ?? "—"}`}
+                    value={
+                      !invoicesConnected || invoicesQuery.isError
+                        ? "—"
+                        : invoicesQuery.isPending
+                          ? "…"
+                          : `${pendingInvoices.length} · ${formatMoney(totalPendingInvoices) ?? "—"}`
+                    }
                     tone={pendingInvoices.length ? "warning" : "neutral"}
                   />
                 </div>
@@ -329,7 +425,11 @@ function OwnerDetailPage() {
             </TabsContent>
             <TabsContent value="portal">
               <AdminSection title="Portal do proprietário">
-                {implementations.length ? (
+                {loadingLinks ? (
+                  "Consultando fichas…"
+                ) : linksUnavailable ? (
+                  "Fichas indisponíveis."
+                ) : implementations.length ? (
                   <div className="space-y-2">
                     {implementations.map((item) => (
                       <div
@@ -341,7 +441,7 @@ function OwnerDetailPage() {
                             {item.nickname ?? item.condominiumName ?? item.code}
                           </p>
                           <p className="text-xs text-[var(--admin-muted)]">
-                            Gerencie o acesso no workspace da implantação.
+                            Confira a liberação de acesso na ficha da implantação.
                           </p>
                         </div>
                         <AdminActionButton asChild>
@@ -355,14 +455,25 @@ function OwnerDetailPage() {
                 ) : (
                   <AdminEmptyState
                     title="Portal ainda não disponível"
-                    description="Ele será liberado com a primeira implantação."
+                    description="Verifique o vínculo e a liberação de acesso na implantação."
                   />
                 )}
               </AdminSection>
             </TabsContent>
             <TabsContent value="historico" className="space-y-4">
               <AdminSection title="Histórico">
-                <Timeline entries={timeline} />
+                {pendingSources && (
+                  <p className="mb-2 text-xs text-muted-foreground">
+                    Histórico parcial. Contratos, faturas ou reservas sem conexão nesta ficha.
+                  </p>
+                )}
+                {loadingLinks ? (
+                  "Consultando fichas…"
+                ) : linksUnavailable && !timeline.length ? (
+                  "Histórico indisponível."
+                ) : (
+                  <Timeline entries={timeline} />
+                )}
               </AdminSection>
               <OwnerTasksPanel ownerId={id} />
               <OwnerNotesPanel ownerId={id} />
@@ -384,11 +495,12 @@ function OwnerDetailPage() {
 }
 
 function buildOwnerTimeline(data: {
+  entries: TimelineEntry[];
   contracts: Contract[];
   invoices: ServiceInvoice[];
   reservations: Reservation[];
 }): TimelineEntry[] {
-  const entries: TimelineEntry[] = [];
+  const entries = [...data.entries];
 
   for (const contract of data.contracts) {
     if (contract.signedAt) {
@@ -577,30 +689,21 @@ function OwnerContactPanel({
         <div className="grid gap-3 sm:grid-cols-2">
           {draft && !draft.submittedAt && (
             <p className="sm:col-span-2 text-xs font-medium text-[var(--admin-warning)]">
-              Cadastro em andamento · dados atualizados automaticamente
+              Cadastro em andamento. Confira as informações do portal na implantação.
             </p>
           )}
-          <Field label="Nome" value={draft?.fullName || owner.name} />
-          <Field
-            label="Telefone"
-            value={
-              draft?.phone
-                ? formatBrazilianPhone(draft.phone)
-                : owner.phone
-                  ? formatBrazilianPhone(owner.phone)
-                  : null
-            }
-          />
-          <Field label="E-mail" value={draft?.email || owner.email} />
+          <Field label="Nome" value={owner.name} />
+          <Field label="Telefone" value={owner.phone ? formatBrazilianPhone(owner.phone) : null} />
+          <Field label="E-mail" value={owner.email} />
           <Field
             label="CPF/CNPJ"
             value={
               showSensitive
-                ? formatBrazilianDocument(draft?.document || owner.document || "")
-                : maskDocument(draft?.document || owner.document)
+                ? formatBrazilianDocument(owner.document || "")
+                : maskDocument(owner.document)
             }
           />
-          {(draft?.document || owner.document) && (
+          {owner.document && (
             <button
               type="button"
               className="text-left text-xs underline"
@@ -625,6 +728,9 @@ function OwnerContactPanel({
               className="grid gap-3 border-t pt-3 sm:col-span-2 sm:grid-cols-2"
               style={{ borderColor: "var(--stayo-border)" }}
             >
+              <p className="sm:col-span-2 text-xs text-muted-foreground">
+                Dados informados no portal, sujeitos a conferência.
+              </p>
               <Field label="Banco para repasse" value={draft.bankName} />
               <Field label="Titular da conta" value={draft.accountHolder} />
               <Field
@@ -928,64 +1034,6 @@ function OwnerAttachmentsPanel({ ownerId }: { ownerId: string }) {
         <p className="mt-1 text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
           Enviando...
         </p>
-      )}
-    </div>
-  );
-}
-
-/** Nota interna do time — domínio só do Admin, nunca vem/vai do Core. */
-function OwnerNotesPanel({ ownerId }: { ownerId: string }) {
-  const queryClient = useQueryClient();
-  const query = useQuery(ownerNoteQuery(ownerId));
-  const [draft, setDraft] = useState("");
-
-  useEffect(() => {
-    setDraft(query.data?.content ?? "");
-  }, [query.data]);
-
-  const save = useMutation({
-    mutationFn: (content: string) => ownerNotesStore.save(ownerId, content),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["owner-notes", ownerId] });
-    },
-  });
-
-  const dirty = draft !== (query.data?.content ?? "");
-
-  return (
-    <div className="rounded-[var(--radius-card)] border p-4" style={surface}>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2
-          className="text-sm"
-          style={{ fontFamily: "var(--stayo-font-display)", color: "var(--stayo-ink)" }}
-        >
-          Notas internas
-        </h2>
-        {query.data?.updatedAt && (
-          <span className="text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
-            Atualizada em {new Date(query.data.updatedAt).toLocaleString("pt-BR")}
-          </span>
-        )}
-      </div>
-      <textarea
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        disabled={query.isPending}
-        rows={4}
-        placeholder="Observações da equipe sobre este proprietário — preferências de contato, histórico, etc."
-        className="w-full rounded-[var(--radius-control)] border px-3 py-2 text-sm outline-none disabled:opacity-60"
-        style={{ borderColor: "var(--stayo-border)", color: "var(--stayo-ink)" }}
-      />
-      {dirty && (
-        <button
-          type="button"
-          onClick={() => save.mutate(draft)}
-          disabled={save.isPending}
-          className="mt-2 rounded-[var(--radius-control)] px-3 py-2 text-sm disabled:opacity-60"
-          style={{ backgroundColor: "var(--stayo-forest)", color: "#fdfdfb" }}
-        >
-          {save.isPending ? "Salvando..." : "Salvar"}
-        </button>
       )}
     </div>
   );

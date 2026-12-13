@@ -5,6 +5,7 @@ import { addDaysISO, localISODate, parseCalendarDate } from "../local-date";
 import { cleaningStatus, isOpenCleaning, type CleaningStatus } from "../op-cleaning";
 import { validateTeam } from "../op-execution-rules";
 import { teamDraftKey, type TeamDraftMember } from "../op-save-state";
+import { readPortfolioPages } from "./portfolio-pages";
 import { propertyLabel } from "../property-label";
 
 const projection =
@@ -62,30 +63,40 @@ export const cleaningBoardQuery = (today: string) =>
     queryKey: ["op-cleaning", today],
     queryFn: async () => {
       const [props, res, tasks] = await Promise.all([
-        supabase
-          .from("implementation_projects")
-          .select("id, code, nickname, condominium_name, unit")
-          .eq("operational_status", "operacao")
-          .order("code"),
-        supabase
-          .from("payout_reservations")
-          .select("implementation_id, checkin_date, checkout_date")
-          .gte("checkout_date", addDaysISO(today, -180)),
-        supabase
-          .from("op_tasks")
-          .select(projection)
-          .eq("kind", "limpeza")
-          .gte("due_date", addDaysISO(today, -180))
-          .order("due_date")
-          .order("created_at")
-          .order("id"),
+        readPortfolioPages((from, to) =>
+          supabase
+            .from("implementation_projects")
+            .select("id, code, nickname, condominium_name, unit", { count: "exact" })
+            .eq("operational_status", "operacao")
+            .order("code")
+            .order("id")
+            .range(from, to),
+        ),
+        readPortfolioPages((from, to) =>
+          supabase
+            .from("payout_reservations")
+            .select("id, implementation_id, checkin_date, checkout_date", { count: "exact" })
+            .gte("checkout_date", addDaysISO(today, -180))
+            .order("id")
+            .range(from, to),
+        ),
+        readPortfolioPages((from, to) =>
+          supabase
+            .from("op_tasks")
+            .select(projection, { count: "exact" })
+            .eq("kind", "limpeza")
+            .gte("due_date", addDaysISO(today, -180))
+            .order("due_date")
+            .order("created_at")
+            .order("id")
+            .range(from, to),
+        ),
       ]);
-      for (const r of [props, res, tasks]) if (r.error) throw r.error;
-      const names = new Map((props.data ?? []).map((p) => [p.id, propertyLabel(p)]));
-      const routines = (tasks.data ?? []).filter((t) => t.implementation_id).map(toRoutine);
-      const rows: CleaningRow[] = (props.data ?? []).map((p) => {
+      const names = new Map(props.map((p) => [p.id, propertyLabel(p)]));
+      const routines = tasks.filter((t) => t.implementation_id).map(toRoutine);
+      const rows: CleaningRow[] = props.map((p) => {
         const mine = routines.filter((r) => r.implementationId === p.id);
-        const reservations = (res.data ?? [])
+        const reservations = res
           .filter((r) => r.implementation_id === p.id && r.checkin_date && r.checkout_date)
           .map((r) => ({ checkin: r.checkin_date!, checkout: r.checkout_date! }));
         return {

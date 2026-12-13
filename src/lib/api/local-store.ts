@@ -16,7 +16,12 @@ import type {
 } from "../../types/checklist-template";
 import type { ProposalShareLink } from "../../types/proposal-share";
 import type { OwnerNote } from "../../types/owner-note";
-import { getSupabaseBrowserClient, isSupabaseConfigured } from "./supabase-client";
+import {
+  getSupabaseBrowserClient,
+  isLocalAdminSandbox,
+  isSupabaseConfigured,
+} from "./supabase-client";
+import { listedProposalTotal, readProposalPortfolio } from "./implementation-portfolio";
 
 const TEMPLATES_KEY = "stayo-admin:checklist-templates";
 const PROPOSALS_KEY = "stayo-admin:proposals";
@@ -208,17 +213,20 @@ const localProposalsStore = {
 };
 
 export const proposalsStore = {
-  listAll: async (): Promise<Proposal[]> => {
-    const supabase = proposalClient();
-    if (!supabase) return localProposalsStore.listAll();
-    await ensureLocalProposalsMigrated();
-    const { data, error } = await supabase
-      .from("proposals")
-      .select()
-      .order("created_at", { ascending: false })
-      .returns<ProposalRow[]>();
-    if (error) throw error;
-    return data.map(proposalFromRow);
+  // Abrir a carteira é somente leitura. Nunca promover propostas locais nesta consulta.
+  listAll: async () => {
+    if (isSupabaseConfigured()) return readProposalPortfolio();
+    if (!isLocalAdminSandbox()) throw new Error("Propostas desconectadas");
+    const local = await localProposalsStore.listAll();
+    return local.map((p) => ({
+      id: p.id,
+      implementationId: p.implementationId,
+      property: null,
+      version: p.version,
+      status: p.acceptedAt ? "accepted" : null,
+      total: listedProposalTotal(p.total),
+      createdAt: p.createdAt,
+    }));
   },
 
   list: async (implementationId: EntityId): Promise<Proposal[]> => {

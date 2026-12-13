@@ -59,10 +59,12 @@ import { opportunityNextAction, opportunityTitle } from "../lib/opportunity-stat
 import { formatBrazilianPhone } from "../lib/owner-form-validation";
 import { alternateStatuses, mainStatusFlow, statusLabels } from "../lib/implementation-status";
 import { isPropertyOperating, isPropertyImplementing, propertyOperationalStatus } from '@/lib/property-operation';
-import { ModuleTabs } from '@/components/admin/PhaseOnePatterns';
+import { ModuleTabs } from "@/components/admin/PhaseOnePatterns";
+import { useIsMobile } from "@/hooks/use-mobile";
 import type { CommercialAssignee, CommercialOverviewRow } from "../types/commercial-journey";
 import type { ImplementationProject } from "../types/core";
 import { supabase } from "@/integrations/supabase/client";
+import { isSupabaseConfigured } from "@/lib/api/supabase-client";
 import { Eye, Pencil } from "lucide-react";
 import { loadOpportunityForm } from "../lib/api/opportunity-form";
 import { toJourneyStep } from "../lib/opportunity-journey";
@@ -83,6 +85,7 @@ const journeyNextAction = (label: string) => JOURNEY_NEXT[label] ?? null;
 function useJourneyLabels() {
   const q = useQuery({
     queryKey: ["implementations", "journey-states"],
+    enabled: isSupabaseConfigured(),
     queryFn: async () => {
       // Filtra o snapshot na origem sem transferir dados comerciais para a lista.
       const { data, error } = await supabase
@@ -105,7 +108,10 @@ function useJourneyLabels() {
     return journeyLabel({
       status: item.status,
       isDraft: isDraftOrigin(p?.origin, p?.draft_completed_at),
-      proposal: proposalStage(versions, q.isSuccess && !p ? "error" : q.status),
+      proposal: proposalStage(
+        versions,
+        !isSupabaseConfigured() || (q.isSuccess && !p) ? "error" : q.status,
+      ),
     });
   };
 }
@@ -138,6 +144,7 @@ const surface = {
 type CommercialLoadState = "loading" | "ready" | "error";
 
 function ImplementationsPage() {
+  const mobile = useIsMobile();
   const auth = useAuthSession();
   const query = useQuery(implementationsListQuery());
   const commercialQuery = useQuery({
@@ -150,7 +157,7 @@ function ImplementationsPage() {
     queryFn: () => commercialMeetingsApi.listAssignees(),
     retry: 1,
   });
-  const data = query.data?.data ?? [];
+  const data = useMemo(() => query.data?.data ?? [], [query.data]);
   const [status, setStatus] = useState("all");
   const [operation, setOperation] = useState<'operacao' | 'implantacao' | 'nao_classificado' | 'todos'>('operacao');
   const [search, setSearch] = useState("");
@@ -167,9 +174,9 @@ function ImplementationsPage() {
     [assigneesQuery.data],
   );
   const commercialLoadState: CommercialLoadState =
-    commercialQuery.isError || assigneesQuery.isError
+    commercialQuery.isError && !commercialQuery.data
       ? "error"
-      : commercialQuery.isPending || assigneesQuery.isPending
+      : commercialQuery.isPending
         ? "loading"
         : "ready";
 
@@ -194,6 +201,8 @@ function ImplementationsPage() {
     });
   }, [data, search, status, operation]);
 
+  const count = (n: number) => (query.data ? n : "—");
+  const unclassified = data.filter((p) => propertyOperationalStatus(p) === "nao_classificado");
   const statusOptions = [
     { value: "all", label: "Todas as etapas" },
     ...[...mainStatusFlow, ...alternateStatuses].map((value) => ({
@@ -212,21 +221,54 @@ function ImplementationsPage() {
         </AdminActionButton>
       </PageHeader>
 
-      {query.isSuccess && data.length > 0 && <StageSummary data={data} />}
+      {query.isError && query.data && (
+        <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          A lista pode estar desatualizada.
+          <Button
+            variant="outline"
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            Tentar novamente
+          </Button>
+        </div>
+      )}
+      {query.data && data.length > 0 && <StageSummary data={data} />}
       <div className="mb-4">
-        <ModuleTabs value={operation} onChange={(value) => { setOperation(value); setStatus('all'); }} options={[
-          { value: 'operacao', label: `Em operação (${data.filter(isPropertyOperating).length})` },
-          { value: 'implantacao', label: `Em implantação (${data.filter(isPropertyImplementing).length})` },
-          ...(data.some((item) => propertyOperationalStatus(item) === 'nao_classificado') ? [{ value: 'nao_classificado' as const, label: `Sem classificação (${data.filter((item) => propertyOperationalStatus(item) === 'nao_classificado').length})` }] : []),
-          { value: 'todos', label: 'Todas as fichas' },
-        ]} />
+        <ModuleTabs
+          fit
+          value={operation}
+          onChange={(value) => {
+            setOperation(value);
+            setStatus("all");
+          }}
+          options={[
+            {
+              value: "operacao",
+              label: `${mobile ? "Operação" : "Em operação"} (${count(data.filter(isPropertyOperating).length)})`,
+            },
+            {
+              value: "implantacao",
+              label: `${mobile ? "Implantação" : "Em implantação"} (${count(data.filter(isPropertyImplementing).length)})`,
+            },
+            ...(unclassified.length || operation === "nao_classificado"
+              ? [
+                  {
+                    value: "nao_classificado" as const,
+                    label: `Sem classificação (${count(unclassified.length)})`,
+                  },
+                ]
+              : []),
+            { value: "todos", label: mobile ? `Todas (${count(data.length)})` : "Todas as fichas" },
+          ]}
+        />
       </div>
 
       <AdminFilterBar className="mb-4">
         <SearchInput
           value={search}
           onChange={setSearch}
-          placeholder="Buscar por título, contato, telefone ou código"
+          placeholder={mobile ? "Imóvel ou contato" : "Imóvel, contato, telefone ou código"}
         />
         <SelectFilter
           label="Filtrar por etapa"
@@ -275,13 +317,28 @@ function ImplementationsPage() {
         </div>
       </AdminFilterBar>
 
+      {view !== "cards" && (commercialQuery.isError || assigneesQuery.isError) && (
+        <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          Não foi possível atualizar a agenda ou os responsáveis.
+          <Button
+            variant="outline"
+            disabled={commercialQuery.isFetching || assigneesQuery.isFetching}
+            onClick={() => {
+              if (commercialQuery.isError) void commercialQuery.refetch();
+              if (assigneesQuery.isError) void assigneesQuery.refetch();
+            }}
+          >
+            Tentar novamente
+          </Button>
+        </div>
+      )}
       <NewOpportunityDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
 
       {query.isPending ? (
         <Panel>
           <ListSkeleton />
         </Panel>
-      ) : query.isError ? (
+      ) : query.isError && !query.data ? (
         <Panel>
           <ErrorRows onRetry={() => void query.refetch()} />
         </Panel>
@@ -484,7 +541,7 @@ function OpportunityList({
   return (
     <Panel>
       <div
-        className="hidden grid-cols-[minmax(220px,1.3fr)_minmax(180px,1fr)_10rem_11rem_minmax(200px,1.1fr)] gap-4 border-b px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.08em] sm:grid"
+        className="hidden grid-cols-[1.2fr_1fr_1.05fr_0.85fr_1.25fr] gap-4 border-b py-2 pl-4 pr-16 text-[11px] font-semibold uppercase tracking-[0.08em] md:grid"
         style={{ borderColor: "var(--stayo-border)", color: "var(--stayo-ink-muted)" }}
       >
         <span>Oportunidade</span>
@@ -516,10 +573,10 @@ function OpportunityList({
               <Link
                 to="/implantacao/$id"
                 params={{ id: item.id }}
-                className="group block pb-2 pt-4 pl-4 pr-14 transition-colors duration-200 hover:bg-[var(--admin-surface-subtle)] focus-visible:bg-[var(--admin-surface-subtle)] focus-visible:outline-none active:bg-[var(--admin-surface-subtle)] sm:grid sm:grid-cols-[minmax(220px,1.3fr)_minmax(180px,1fr)_10rem_11rem_minmax(200px,1.1fr)] sm:items-center sm:gap-4 sm:pl-4 sm:pr-16"
+                className="group block pb-2 pt-4 pl-4 pr-14 transition-colors duration-200 hover:bg-[var(--admin-surface-subtle)] focus-visible:bg-[var(--admin-surface-subtle)] focus-visible:outline-none active:bg-[var(--admin-surface-subtle)] md:grid md:grid-cols-[1.2fr_1fr_1.05fr_0.85fr_1.25fr] md:items-center md:gap-4 md:pl-4 md:pr-16"
               >
                 {/* Mobile card */}
-                <div className="flex flex-col gap-3 sm:hidden">
+                <div className="flex flex-col gap-3 md:hidden">
                   <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
                     <div className="min-w-0 flex-[1_1_8rem]">
                       <p
@@ -552,7 +609,7 @@ function OpportunityList({
                       {" · "}
                       {phone}
                     </span>
-                    <span className="shrink-0 text-xs">
+                    <span className="max-w-[45%] truncate text-xs">
                       {responsibleLabel(item, currentUserId, assigneeById)}
                     </span>
                   </div>
@@ -569,7 +626,7 @@ function OpportunityList({
                 </div>
 
                 {/* Desktop row */}
-                <div className="hidden min-w-0 sm:block">
+                <div className="hidden min-w-0 md:block">
                   <p
                     className="truncate text-sm font-semibold"
                     style={{ color: "var(--stayo-ink)" }}
@@ -580,24 +637,24 @@ function OpportunityList({
                     {item.code}
                   </p>
                 </div>
-                <div className="hidden min-w-0 text-sm sm:block">
+                <div className="hidden min-w-0 text-sm md:block">
                   <p className="truncate" style={{ color: "var(--stayo-ink)" }}>
                     {contactName}
                   </p>
-                  <p className="mt-1 text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
+                  <p className="mt-1 text-xs [overflow-wrap:anywhere]" style={{ color: "var(--stayo-ink-muted)" }}>
                     {phone}
                   </p>
                 </div>
-                <div className="hidden sm:block">
+                <div className="hidden min-w-0 [overflow-wrap:anywhere] md:block">
                   <AdminStatusBadge tone={tone}>{labelFor(item)}</AdminStatusBadge>
                 </div>
                 <span
-                  className="hidden text-sm sm:block"
+                  className="hidden min-w-0 text-sm [overflow-wrap:anywhere] md:block"
                   style={{ color: "var(--stayo-ink-muted)" }}
                 >
                   {responsibleLabel(item, currentUserId, assigneeById)}
                 </span>
-                <div className="hidden sm:block">
+                <div className="hidden min-w-0 [overflow-wrap:anywhere] md:block">
                   <CommercialPriority
                     item={item}
                     commercial={commercial}
@@ -606,7 +663,7 @@ function OpportunityList({
                 </div>
               </Link>
               <RowPrimaryActions item={item} isDraft={labelFor(item) === "Rascunho"} />
-              <div className="absolute right-3 top-3 sm:top-6">
+              <div className="absolute right-3 top-3 md:top-6">
                 <ImplementationRowActions item={item} />
               </div>
             </li>

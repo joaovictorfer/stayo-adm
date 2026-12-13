@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Building,
@@ -10,16 +9,13 @@ import {
   TrendingUp,
   Star,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
 import { PageHeader } from "../components/data/ListStates";
 import { IndicatorCard, PeriodFilter } from "../components/patterns/IndicatorCard";
-import {
-  implementationsListQuery,
-  inspectionsListQuery,
-  propertiesListQuery,
-  reservationsListQuery,
-} from "../lib/api/queries";
+import { OperationalIssues } from "@/components/admin/OperationalIssues";
+import { useDashboardSources } from "@/lib/use-dashboard-sources";
+import { formatCalendarDate } from "@/lib/local-date";
 
 export const Route = createFileRoute("/bi")({
   head: () => ({
@@ -73,7 +69,7 @@ function PlaceholderCard({
         —
       </p>
       <p className="mt-1 text-[11px]" style={{ color: "var(--stayo-ink-muted)" }}>
-        sem dados — depende do Stayo Core
+        Fonte indisponível no BI
       </p>
     </div>
   );
@@ -81,45 +77,69 @@ function PlaceholderCard({
 
 function BiPage() {
   const [period, setPeriod] = useState<PeriodValue>("30");
-  const propertiesQ = useQuery(propertiesListQuery());
-  const reservationsQ = useQuery(reservationsListQuery());
-  const implementationsQ = useQuery(implementationsListQuery());
-  const inspectionsQ = useQuery(inspectionsListQuery());
-
-  const reservationsInPeriod = useMemo(() => {
-    const horizon = Date.now() + Number(period) * 24 * 60 * 60 * 1000;
-    return (reservationsQ.data?.data ?? []).filter((r) => {
-      const checkin = Date.parse(r.checkin);
-      return Number.isNaN(checkin) || checkin <= horizon;
-    }).length;
-  }, [reservationsQ.data, period]);
+  const {
+    connected,
+    available,
+    today,
+    period: range,
+    portfolio,
+    moves,
+    tasks,
+    schedule,
+  } = useDashboardSources(Number(period) as 7 | 14 | 30);
+  if (!available)
+    return (
+      <>
+        <PageHeader title="BI" />
+        <p role="status">
+          {connected
+            ? "Indicadores indisponíveis para este perfil."
+            : "Admin desconectado. Indicadores indisponíveis."}
+        </p>
+      </>
+    );
 
   return (
     <>
       <PageHeader title="BI">
         <PeriodFilter value={period} onChange={setPeriod} options={periodOptions} />
       </PageHeader>
-
+      <p className="text-sm text-[var(--admin-muted)]">
+        Carteira atual. Entradas e vistorias de {formatCalendarDate(today)} a{" "}
+        {formatCalendarDate(range.end)}.
+      </p>
+      {[portfolio, moves, tasks].some((query) => query.isPending && !query.isPaused) && (
+        <p role="status" className="text-sm">
+          Consultando indicadores…
+        </p>
+      )}
+      <OperationalIssues
+        sources={{
+          "Carteira de imóveis": portfolio,
+          "Reservas importadas": moves,
+          Vistorias: tasks,
+        }}
+      />
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <IndicatorCard
           icon={Building}
-          label="Imóveis cadastrados"
-          value={propertiesQ.isPending ? "—" : (propertiesQ.data?.data.length ?? 0)}
+          label="Imóveis em operação"
+          value={portfolio.data?.operating ?? "—"}
         />
         <IndicatorCard
           icon={CalendarCheck}
-          label={`Reservas nos próximos ${period}d`}
-          value={reservationsQ.isPending ? "—" : reservationsInPeriod}
+          label={`Entradas nos próximos ${period} dias`}
+          value={schedule.arrivals ?? "—"}
         />
         <IndicatorCard
           icon={ClipboardList}
-          label="Implantações cadastradas"
-          value={implementationsQ.isPending ? "—" : (implementationsQ.data?.data.length ?? 0)}
+          label="Em implantação"
+          value={portfolio.data?.implementing.length ?? "—"}
         />
         <IndicatorCard
           icon={SquareCheck}
-          label="Vistorias cadastradas"
-          value={inspectionsQ.isPending ? "—" : (inspectionsQ.data?.data.length ?? 0)}
+          label="Vistorias agendadas em aberto"
+          value={schedule.inspections ?? "—"}
         />
         <PlaceholderCard icon={Gauge} label="Ocupação" />
         <PlaceholderCard icon={DollarSign} label="Diária média" />

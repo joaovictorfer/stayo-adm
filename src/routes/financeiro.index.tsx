@@ -1,3 +1,4 @@
+import { CoreReader } from "@/components/admin/CoreReader";
 import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { ClipboardList, DollarSign, FileText, Wallet } from "lucide-react";
@@ -19,6 +20,7 @@ import {
 import { Drawer } from "../components/patterns/Drawer";
 import { LinkedField } from "../components/patterns/LinkedField";
 import {
+  coreSource,
   expensesListQuery,
   payoutsListQuery,
   serviceInvoicesListQuery,
@@ -123,19 +125,32 @@ function FinancePage() {
   return (
     <>
       <AdminPageHeader eyebrow="Gestão" title="Financeiro" description="Repasses, faturas, fechamentos e despesas em leitura." actions={<><Link to="/financeiro/repasses" className="admin-inline-link">Relatório de repasse</Link><Link to="/financeiro/cobrancas" className="admin-inline-link">Cobranças</Link></>} />
-      <div className="mt-5"><FinanceSummary /></div>
+      <div className="mt-5">
+        {coreSource("payouts") === "cloud" &&
+          coreSource("expenses") === "cloud" &&
+          coreSource("serviceInvoices") === "cloud" &&
+          coreSource("settlements") === "cloud" && <FinanceSummary />}
+      </div>
       <div className="mb-4"><ModuleTabs value={tab} onChange={setTab} options={(Object.keys(tabLabels) as (keyof typeof tabLabels)[]).map((t) => ({ value: t, label: tabLabels[t] }))} /></div>
 
       {tab === "visao-geral" ? (
-        <PayoutsTab />
+        <CoreReader source="payouts" inline>
+          <PayoutsTab />
+        </CoreReader>
       ) : tab === "faturas" ? (
-        <ServiceInvoicesTab />
+        <CoreReader source="serviceInvoices" inline>
+          <ServiceInvoicesTab />
+        </CoreReader>
       ) : tab === "fechamentos" ? (
-        <SettlementWorkspace />
+        <CoreReader source="settlements" inline>
+          <SettlementWorkspace />
+        </CoreReader>
       ) : tab === "vf" ? (
         <VfFinancePanel />
       ) : (
-        <ExpensesTab />
+        <CoreReader source="expenses" inline>
+          <ExpensesTab />
+        </CoreReader>
       )}
     </>
   );

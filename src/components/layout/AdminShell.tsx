@@ -1,7 +1,6 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import {
-  Bell,
   Book,
   Building,
   Building2,
@@ -18,7 +17,6 @@ import {
   MessageCircle,
   Plug,
   Home,
-  Search,
   Server,
   Settings,
   ShoppingBag,
@@ -35,8 +33,18 @@ import {
 import { Button } from "@/components/ui/button";
 import { StayoLogo } from "@/components/brand/StayoLogo";
 import { cn } from "@/lib/utils";
-import { navigation, navigationGroups, canSeeNav, blockedSectionFor, type NavItem } from "../../config/navigation";
-import { isSupabaseConfigured } from "../../lib/api/supabase-client";
+import {
+  navigation,
+  navigationGroups,
+  canSeeNav,
+  activeRoutePath,
+  blockedSectionFor,
+  moduleForPath,
+  type NavItem,
+} from "../../config/navigation";
+import { coreSource } from "../../lib/api/queries";
+import { ModuleSearch } from "./ModuleSearch";
+import { toast } from "sonner";
 import { signOut, useAuthSession } from "../../lib/auth/session";
 
 const icons: Record<string, ComponentType<{ size?: number; className?: string }>> = {
@@ -84,22 +92,24 @@ function isActive(pathname: string, path: string) {
   return pathname === path || pathname.startsWith(path + "/");
 }
 
-function currentSection(pathname: string): NavItem | null {
-  let best: NavItem | null = null;
-  const visit = (items: NavItem[]) => {
-    for (const item of items) {
-      if (isActive(pathname, item.path)) {
-        if (!best || item.path.length > best.path.length) best = item;
-      }
-      if (item.children) visit(item.children);
-    }
-  };
-  visit(navigation);
-  return best;
+function useMenuRole() {
+  const auth = useAuthSession();
+  return auth.status === "not_required" ? "super_admin" : auth.profile?.role;
+}
+
+function localNotice(path: string) {
+  if (path === "/implantacao/templates") return "Estes modelos ficam só neste navegador.";
+  if (isActive(path, "/vistorias") && coreSource("inspections") === "local")
+    return "Os registros desta tela ficam só neste navegador.";
+  if (isActive(path, "/guia") && coreSource("guide") === "local")
+    return "As edições ficam só neste navegador e não são publicadas no Guia do Hóspede.";
+  if (isActive(path, "/produtos") && coreSource("products") === "local")
+    return "Os produtos ficam só neste navegador e não são publicados no Guia do Hóspede.";
+  return null;
 }
 
 function SidebarNav({ pathname, onNavigate }: { pathname: string; onNavigate?: () => void }) {
-  const role = useAuthSession().profile?.role;
+  const role = useMenuRole();
   const [open, setOpen] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(
       navigation.filter((i) => i.children).map((i) => [i.id, isActive(pathname, i.path)] as const),
@@ -107,12 +117,19 @@ function SidebarNav({ pathname, onNavigate }: { pathname: string; onNavigate?: (
   );
 
   return (
-    <nav className="admin-sidebar-nav flex flex-col gap-5 px-3 py-4 text-sm" aria-label="Navegação principal">
+    <nav
+      className="admin-sidebar-nav flex flex-col gap-5 px-3 py-4 text-sm"
+      aria-label="Navegação principal"
+    >
       {navigationGroups.map((group) => {
         const groupItems = group.itemIds
           .map((id) => navigation.find((item) => item.id === id))
           .filter((item): item is NavItem => Boolean(item) && canSeeNav(item as NavItem, role))
-          .map((item) => item.children ? { ...item, children: item.children.filter((c) => canSeeNav(c, role)) } : item);
+          .map((item) =>
+            item.children
+              ? { ...item, children: item.children.filter((c) => canSeeNav(c, role)) }
+              : item,
+          );
         if (groupItems.length === 0) return null;
         return (
           <div key={group.id} className="space-y-1">
@@ -160,26 +177,32 @@ function SidebarNav({ pathname, onNavigate }: { pathname: string; onNavigate?: (
                       className={cn("transition-transform", expanded && "rotate-180")}
                     />
                   </Button>
-                  <div id={`admin-submenu-${item.id}`} className="admin-submenu" data-expanded={expanded} inert={!expanded} aria-hidden={!expanded}>
+                  <div
+                    id={`admin-submenu-${item.id}`}
+                    className="admin-submenu"
+                    data-expanded={expanded}
+                    inert={!expanded}
+                    aria-hidden={!expanded}
+                  >
                     <div className="admin-submenu-inner">
-                    <div className="ml-5 mt-1 flex flex-col gap-0.5 border-l border-[var(--admin-sidebar-hover)] pl-2">
-                      {item.children.map((child) => (
-                        <NavLink
-                          key={child.id}
-                          to={child.path}
-                          onClick={onNavigate}
-                          aria-current={pathname === child.path ? "page" : undefined}
-                          className={cn(
-                            "flex items-center gap-2.5 rounded-[var(--admin-radius)] px-3 py-1.5 text-xs text-[var(--admin-sidebar-muted)] hover:bg-[var(--admin-sidebar-hover)] hover:text-[var(--admin-sidebar-text)]",
-                            pathname === child.path &&
-                              "bg-[var(--admin-sidebar-active)] text-[var(--admin-sidebar-text)]",
-                          )}
-                        >
-                          <Icon name={child.icon} />
-                          <span>{child.label}</span>
-                        </NavLink>
-                      ))}
-                    </div>
+                      <div className="ml-5 mt-1 flex flex-col gap-0.5 border-l border-[var(--admin-sidebar-hover)] pl-2">
+                        {item.children.map((child) => (
+                          <NavLink
+                            key={child.id}
+                            to={child.path}
+                            onClick={onNavigate}
+                            aria-current={pathname === child.path ? "page" : undefined}
+                            className={cn(
+                              "flex items-center gap-2.5 rounded-[var(--admin-radius)] px-3 py-1.5 text-xs text-[var(--admin-sidebar-muted)] hover:bg-[var(--admin-sidebar-hover)] hover:text-[var(--admin-sidebar-text)]",
+                              pathname === child.path &&
+                                "bg-[var(--admin-sidebar-active)] text-[var(--admin-sidebar-text)]",
+                            )}
+                          >
+                            <Icon name={child.icon} />
+                            <span>{child.label}</span>
+                          </NavLink>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -193,10 +216,16 @@ function SidebarNav({ pathname, onNavigate }: { pathname: string; onNavigate?: (
 }
 
 export function AdminShell({ children }: { children: ReactNode }) {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const pathname = useRouterState({
+    select: (s) => s.matches.at(-1)?.pathname ?? s.location.pathname,
+  });
+  const routePath = useRouterState({ select: activeRoutePath });
   const [drawer, setDrawer] = useState(false);
-  const section = currentSection(pathname);
-  const blocked = blockedSectionFor(pathname, useAuthSession().profile?.role);
+  const role = useMenuRole();
+  const local = useAuthSession().status === "not_required";
+  const blocked = blockedSectionFor(routePath, role);
+  const section = blocked ? null : moduleForPath(routePath);
+  const notice = blocked ? null : localNotice(routePath.toLowerCase().replace(/\/+$/, ""));
 
   useEffect(() => {
     setDrawer(false);
@@ -258,41 +287,44 @@ export function AdminShell({ children }: { children: ReactNode }) {
             {section && (
               <>
                 <span className="mx-2 hidden text-[var(--admin-border)] sm:inline">/</span>
-                <span className="truncate font-medium text-[var(--admin-text)]">{section.label}</span>
+                <span className="truncate font-medium text-[var(--admin-text)]">
+                  {section.label}
+                </span>
               </>
             )}
           </nav>
 
-          <div className="ml-auto flex items-center gap-2">
-            <label className="admin-header-search hidden items-center gap-2 rounded-[var(--admin-radius)] border border-[var(--admin-border)] bg-[var(--admin-bg)] px-3 py-1.5 text-sm md:flex">
-              <Search size={15} className="text-[var(--admin-muted)]" />
-              <input
-                type="search"
-                placeholder="Buscar imóvel, reserva, módulo..."
-                className="w-44 bg-transparent text-[var(--admin-text)] outline-none placeholder:text-[var(--admin-muted)] lg:w-56"
-              />
-              <kbd className="rounded border border-[var(--admin-border)] px-1.5 py-0.5 text-[10px] text-[var(--admin-muted)]">
-                ⌘K
-              </kbd>
-            </label>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              aria-label="Notificações"
-              className="border-[var(--admin-border)] bg-[var(--admin-surface)] text-[var(--admin-muted)] shadow-none"
-            >
-              <Bell size={16} />
-            </Button>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {local && <span className="text-xs text-[var(--admin-muted)]">Teste local</span>}
+            <ModuleSearch role={role} />
             <AccountMenu />
           </div>
         </header>
-        <main className="min-w-0 flex-1 overflow-x-hidden p-4 lg:p-5 xl:p-6"><div key={pathname} className="admin-page-enter min-w-0">{blocked ? (
-          <div role="alert" className="mx-auto mt-10 max-w-md rounded-[var(--admin-radius)] border bg-card p-6 text-center">
-            <p className="font-semibold">Sem acesso a {blocked.label}</p>
-            <p className="mt-1 text-sm text-muted-foreground">Seu perfil não permite abrir esta área. Fale com um administrador se precisar.</p>
+        <main className="min-w-0 flex-1 overflow-x-hidden p-4 lg:p-5 xl:p-6">
+          <div key={pathname} className="admin-page-enter min-w-0">
+            {notice && (
+              <p
+                role="note"
+                className="mb-3 rounded-lg border border-[var(--admin-border)] bg-[var(--admin-surface)] px-3 py-2 text-xs text-[var(--admin-muted)]"
+              >
+                {notice}
+              </p>
+            )}
+            {blocked ? (
+              <div
+                role="alert"
+                className="mx-auto mt-10 max-w-md rounded-[var(--admin-radius)] border bg-card p-6 text-center"
+              >
+                <p className="font-semibold">Sem acesso a {blocked.label}</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Seu perfil não permite abrir esta área. Fale com um administrador se precisar.
+                </p>
+              </div>
+            ) : (
+              children
+            )}
           </div>
-        ) : children}</div></main>
+        </main>
       </div>
     </div>
   );
@@ -311,7 +343,7 @@ const adminRoleLabels: Record<string, string> = {
 function AccountMenu() {
   const auth = useAuthSession();
 
-  if (!isSupabaseConfigured() || auth.status !== "authenticated") return null;
+  if (auth.status !== "authenticated") return null;
 
   const name = auth.profile?.fullName ?? auth.session?.user.email ?? "Usuário";
   const role = auth.profile
@@ -325,8 +357,8 @@ function AccountMenu() {
     .join("");
 
   return (
-    <div className="hidden items-center gap-2 sm:flex">
-      <span className="grid h-8 w-8 place-items-center rounded-full bg-[var(--admin-info-soft)] text-[11px] font-semibold text-[var(--admin-primary)]">
+    <div className="flex items-center gap-2">
+      <span className="hidden h-8 w-8 place-items-center sm:grid rounded-full bg-[var(--admin-info-soft)] text-[11px] font-semibold text-[var(--admin-primary)]">
         {initials || <UserRound size={15} />}
       </span>
       <span className="hidden min-w-0 lg:block">
@@ -339,7 +371,9 @@ function AccountMenu() {
         type="button"
         variant="ghost"
         size="icon"
-        onClick={() => void signOut()}
+        onClick={() =>
+          void signOut().catch(() => toast.error("Não foi possível sair. Tente novamente."))
+        }
         aria-label="Sair"
         className="text-[var(--admin-muted)]"
       >
@@ -369,7 +403,7 @@ function SidebarAccount() {
   const role =
     auth.status === "authenticated" && auth.profile
       ? (adminRoleLabels[auth.profile.role] ?? auth.profile.role)
-      : "Admin";
+      : "Teste local";
   const initials = useMemo(
     () =>
       name

@@ -15,46 +15,62 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { AdminShell } from "../components/layout/AdminShell";
 import { Toaster } from "../components/ui/sonner";
-import { AuthSessionProvider, useAuthSession } from "../lib/auth/session";
+import { AuthSessionProvider, signOut, useAuthSession } from "../lib/auth/session";
+import { activeRoutePath, canAccessModule, routeArea } from "../config/navigation";
+import { Button } from "../components/ui/button";
+import { toast } from "sonner";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 
+function usePageArea() {
+  return useRouterState({ select: (s) => routeArea(s.location.pathname) });
+}
+
 function NotFoundComponent() {
+  const area = usePageArea();
+  const external = area === "portal" || area === "public";
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-7xl font-bold text-foreground">404</h1>
-        <h2 className="mt-4 text-xl font-semibold text-foreground">Page not found</h2>
+        <h2 className="mt-4 text-xl font-semibold text-foreground">Página não encontrada</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          The page you're looking for doesn't exist or has been moved.
+          {external
+            ? "Confira o link recebido. Se precisar, solicite um novo acesso à equipe Stayo."
+            : "Confira o endereço ou volte ao início para localizar a página."}
         </p>
-        <div className="mt-6">
-          <Link
-            to="/"
-            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-          >
-            Go home
-          </Link>
-        </div>
+        {area !== "public" && (
+          <div className="mt-6">
+            <Link
+              to={area === "portal" ? "/portal/login" : "/"}
+              className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            >
+              {area === "portal" ? "Ir para o portal" : "Voltar ao início"}
+            </Link>
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
-  console.error(error);
+  const area = usePageArea();
   const router = useRouter();
   useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
-  }, [error]);
+    reportLovableError(new Error("Falha ao carregar a página"), {
+      boundary: "tanstack_root_error_component",
+      route: area,
+    });
+  }, [area, error]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          This page didn't load
+          Não foi possível carregar a página
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Something went wrong on our end. You can try refreshing or head back home.
+          Tente novamente. Se o problema continuar, fale com a equipe Stayo.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
@@ -64,14 +80,16 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
             }}
             className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
-            Try again
+            Tentar novamente
           </button>
-          <a
-            href="/"
-            className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
-          >
-            Go home
-          </a>
+          {area !== "public" && (
+            <a
+              href={area === "portal" ? "/portal/login" : "/"}
+              className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+            >
+              {area === "portal" ? "Ir para o portal" : "Voltar ao início"}
+            </a>
+          )}
         </div>
       </div>
     </div>
@@ -130,63 +148,82 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthSessionProvider><RootContent /></AuthSessionProvider>
+      <AuthSessionProvider>
+        <RootContent />
+      </AuthSessionProvider>
     </QueryClientProvider>
   );
 }
 
 function RootContent() {
-  const { queryClient } = Route.useRouteContext();
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  /** Rotas /portal/* são páginas públicas (link do proprietário) — sem o shell administrativo. */
-  const isPublicPortal = pathname.startsWith("/portal/") || pathname.startsWith("/cobranca/") || pathname.startsWith("/vistoria/prototipo") || pathname.startsWith("/proprietario-prototipo") || pathname.startsWith("/vistoria-implantacao/") || pathname.startsWith("/meu-dia/");
-  const isLoginRoute = pathname === "/login";
-  const isPublicRoute = isPublicPortal || isLoginRoute;
-
+  const area = useRouterState({ select: (s) => routeArea(activeRoutePath(s)) });
   const auth = useAuthSession();
   const navigate = useNavigate();
+  const isPublic = area === "login" || area === "portal" || area === "public";
 
-  /**
-   * Gate de autenticação (Fase 17) — só ativo quando VITE_SUPABASE_* está
-   * configurado (`useAuthSession` resolve para "not_required" sem isso, e
-   * o app continua funcionando sem login, como sempre). Nunca é a
-   * verdadeira barreira de segurança — isso é sempre RLS no banco; este
-   * gate só evita que a UI monte telas internas sem sessão.
-   */
   useEffect(() => {
-    if (isPublicRoute) return;
-    if (auth.status === "unauthenticated") {
-      void navigate({ to: "/login" });
+    if (!isPublic && auth.status === "unauthenticated") {
+      void navigate({ to: "/login", replace: true });
     }
-  }, [auth.status, isPublicRoute, navigate]);
+  }, [auth.status, isPublic, navigate]);
 
-  if (isPublicRoute) {
-    return (
-      <QueryClientProvider client={queryClient}>
-        <Outlet />
-      </QueryClientProvider>
-    );
-  }
-
+  if (isPublic) return <Outlet />;
   if (auth.status === "loading" || auth.status === "unauthenticated") {
     return (
-      <QueryClientProvider client={queryClient}>
-        <div
-          className="flex min-h-screen items-center justify-center text-sm"
-          style={{ color: "var(--stayo-ink-muted)" }}
-        >
-          Carregando...
-        </div>
-      </QueryClientProvider>
+      <div
+        role="status"
+        className="flex min-h-screen items-center justify-center text-sm text-muted-foreground"
+      >
+        Conferindo acesso…
+      </div>
     );
   }
 
+  if (auth.status !== "authenticated" && auth.status !== "not_required") {
+    const message = {
+      error: "Não foi possível conferir seu acesso. Verifique a conexão e tente novamente.",
+      inactive: "Seu perfil está inativo. Entre em contato com um administrador da Stayo.",
+      missing_profile: "Sua conta não tem um perfil da equipe. Solicite acesso a um administrador.",
+      not_configured: "O serviço de acesso está desconectado. Fale com a equipe Stayo.",
+    }[auth.status];
+    return (
+      <div className="grid min-h-screen place-items-center bg-background p-4">
+        <div role="alert" className="max-w-sm rounded-xl border bg-card p-6 text-center text-sm">
+          <h1 className="mb-2 text-lg font-semibold">Acesso ao painel</h1>
+          <p>{message}</p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Button onClick={() => window.location.reload()}>Tentar novamente</Button>
+            {auth.session && (
+              <Button
+                variant="outline"
+                onClick={() =>
+                  void signOut().catch(() => toast.error("Não foi possível sair. Tente novamente."))
+                }
+              >
+                Sair
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+  // A prévia por ID é interna, embora reutilize o layout do portal.
+  if (area === "preview") {
+    if (auth.status === "authenticated" && !canAccessModule("implementation", auth.profile?.role))
+      return (
+        <p role="alert" className="p-6 text-center">
+          Seu perfil não permite abrir esta prévia.{" "}
+          <Link to="/" className="underline">
+            Voltar ao início
+          </Link>
+        </p>
+      );
+    return <Outlet />;
+  }
   return (
-    <QueryClientProvider client={queryClient}>
-      <AdminShell>
-        {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-        <Outlet />
-      </AdminShell>
-    </QueryClientProvider>
+    <AdminShell>
+      <Outlet />
+    </AdminShell>
   );
 }

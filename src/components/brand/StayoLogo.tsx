@@ -4,6 +4,7 @@ import sandLogo from "@/assets/stayo-logo-sand.png.asset.json";
 import squareGreenLogo from "@/assets/stayo-logo-square-green.png.asset.json";
 import squareWhiteLogo from "@/assets/stayo-logo-square-white.png.asset.json";
 import whiteLogo from "@/assets/stayo-logo-white.png.asset.json";
+import { useState } from "react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -37,9 +38,13 @@ export function StayoLogo({
   className?: string;
   decorative?: boolean;
 }) {
+  const [unavailable, setUnavailable] = useState<StayoLogoVariant>();
+  const fallback = unavailable === variant;
   return (
     <img
-      src={sources[variant]}
+      src={fallback ? "/apple-touch-icon.png" : sources[variant]}
+      onError={fallback ? undefined : () => setUnavailable(variant)}
+      style={fallback ? { maxHeight: "4rem", maxWidth: "4rem", borderRadius: "0.5rem" } : undefined}
       alt={decorative ? "" : "Stayo Gramado"}
       aria-hidden={decorative || undefined}
       className={cn("block object-contain", className)}
