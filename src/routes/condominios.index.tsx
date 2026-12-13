@@ -11,12 +11,12 @@ import {
   PortfolioMetric,
   PropertyVisual,
 } from "@/components/admin/PhaseOnePatterns";
+import { CondominiumForm } from "@/components/condominios/CondominiumForm";
 import {
-  CondominiumForm,
   emptyCondominiumForm,
   inputFromForm,
   type CondominiumFormValues,
-} from "@/components/condominios/CondominiumForm";
+} from "@/lib/condominium-form";
 import { ErrorRows, ListSkeleton, PageHeader, Panel } from "@/components/data/ListStates";
 import { Button } from "@/components/ui/button";
 import {

@@ -25,7 +25,7 @@ import { RoutineIndicators } from "@/components/admin/RoutineIndicators";
 import { ReservationArrivalSheet } from "@/components/admin/ReservationArrivalSheet";
 import { taskOpen, taskDone, taskCancelled } from "@/lib/op-task-state";
 import { OperationalIssues } from "@/components/admin/OperationalIssues";
-import { kindLabel, useBoardTasks } from "@/components/admin/TaskBoard";
+import { kindLabel, useBoardTasks } from "@/lib/use-board-tasks";
 import type { BoardTask } from "@/lib/api/op-tasks";
 import { opMovementsQuery } from "@/lib/api/op-movements-api";
 import { addDaysISO, localISODate, longDayLabel } from "@/lib/local-date";

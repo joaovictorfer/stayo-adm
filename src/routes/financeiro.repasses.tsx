@@ -50,7 +50,7 @@ import {
   type PayoutPdfReservation,
 } from "@/lib/pdf/payout-pdf";
 import { listImplementationCoverUrls } from "@/lib/api/implementation-covers";
-import { PayoutPropertyPhoto, payoutPropertyName } from "@/components/admin/PayoutPropertyPicker";
+import { PayoutPropertyPhoto } from "@/components/admin/PayoutPropertyPicker";
 import { PayoutPropertySelection } from "@/components/financeiro/PayoutPropertySelection";
 import { isPayoutPropertyEligible, matchesPayoutPropertySearch } from "@/lib/payout-properties";
 import { payoutChannelGroups } from "@/lib/payout-channel-groups";
@@ -650,12 +650,12 @@ function Page() {
                     variant="outline"
                     className="payout-property-tile"
                     onClick={() => setImpl(p.id)}
-                    aria-label={`Abrir relatório de ${payoutPropertyName(p)}`}
+                    aria-label={`Abrir relatório de ${propertyLabel(p)}`}
                   >
                     <span className="payout-tile-cover">
                       <PayoutPropertyPhoto
                         url={covers.data?.[p.id]}
-                        name={payoutPropertyName(p)}
+                        name={propertyLabel(p)}
                         large
                       />
                       <span className="payout-tile-status">
@@ -665,7 +665,7 @@ function Page() {
                     </span>
                     <span className="payout-tile-body">
                       <span className="payout-tile-code">{p.code}</span>
-                      <span className="payout-tile-name">{payoutPropertyName(p)}</span>
+                      <span className="payout-tile-name">{propertyLabel(p)}</span>
                       <span className="payout-tile-footer">
                         <span>{monthTitle}</span>
                         <span className="payout-tile-arrow">

@@ -22,6 +22,29 @@ export interface DemoCharge {
   status: ChargeStatus;
   history: string[];
 }
+
+export type DocumentState =
+  | "normal"
+  | "processing"
+  | "paid"
+  | "declined"
+  | "expired"
+  | "cancelled"
+  | "revoked"
+  | "error"
+  | "loading";
+export const documentStates: { value: DocumentState; label: string }[] = [
+  { value: "normal", label: "Disponível" },
+  { value: "loading", label: "Carregando" },
+  { value: "processing", label: "Processando" },
+  { value: "paid", label: "Pago" },
+  { value: "declined", label: "Recusado" },
+  { value: "expired", label: "Pix expirado" },
+  { value: "cancelled", label: "Cancelado" },
+  { value: "revoked", label: "Link revogado" },
+  { value: "error", label: "Falha temporária" },
+];
+
 export const demoProperties = ["Araucárias · 105", "Jardim da Serra · 204"];
 export function chargeTotals(items: ChargeItem[]) {
   const subtotal = items.reduce((sum, item) => {

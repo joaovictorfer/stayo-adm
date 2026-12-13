@@ -1,11 +1,7 @@
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import {
-  ChargeDocument,
-  documentStates,
-  type DocumentState,
-} from "@/components/admin/ChargeDocument";
-import { makeDemoCharges } from "@/lib/charge-prototype";
+import { ChargeDocument } from "@/components/admin/ChargeDocument";
+import { makeDemoCharges, documentStates, type DocumentState } from "@/lib/charge-prototype";
 export const Route = createFileRoute("/portal/cobranca-prototipo")({
   head: () => ({
     meta: [

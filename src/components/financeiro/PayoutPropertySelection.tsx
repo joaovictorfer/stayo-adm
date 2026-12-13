@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { propertyLabel } from "@/lib/property-label";
 import { Check, ChevronsUpDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -10,11 +11,7 @@ import {
   CommandGroup,
   CommandItem,
 } from "@/components/ui/command";
-import {
-  PayoutPropertyPhoto,
-  payoutPropertyName,
-  type PayoutProperty,
-} from "@/components/admin/PayoutPropertyPicker";
+import { PayoutPropertyPhoto, type PayoutProperty } from "@/components/admin/PayoutPropertyPicker";
 
 /** Selection is local; a single item opens its statement, multiple items open report preparation. */
 export function PayoutPropertySelection({
@@ -56,10 +53,10 @@ export function PayoutPropertySelection({
           >
             <PayoutPropertyPhoto
               url={selected ? covers[selected.id] : undefined}
-              name={selected ? payoutPropertyName(selected) : "Imóveis"}
+              name={selected ? propertyLabel(selected) : "Imóveis"}
             />
             <span className="min-w-0 flex-1 truncate text-left">
-              {selected ? payoutPropertyName(selected) : "Selecionar um ou vários imóveis"}
+              {selected ? propertyLabel(selected) : "Selecionar um ou vários imóveis"}
             </span>
             <ChevronsUpDown className="shrink-0" />
           </Button>
@@ -76,7 +73,7 @@ export function PayoutPropertySelection({
                 {properties.map((p) => (
                   <CommandItem
                     key={p.id}
-                    value={`${payoutPropertyName(p)} ${p.code}`}
+                    value={`${propertyLabel(p)} ${p.code}`}
                     onSelect={() =>
                       setIds((current) =>
                         current.includes(p.id)
@@ -85,7 +82,7 @@ export function PayoutPropertySelection({
                       )
                     }
                     className="payout-property-option"
-                    aria-label={`Selecionar ${payoutPropertyName(p)}`}
+                    aria-label={`Selecionar ${propertyLabel(p)}`}
                   >
                     <span
                       className={`grid size-5 shrink-0 place-items-center rounded border ${ids.includes(p.id) ? "border-primary bg-primary text-primary-foreground" : "border-input"}`}
@@ -93,9 +90,9 @@ export function PayoutPropertySelection({
                     >
                       {ids.includes(p.id) && <Check className="size-3.5" />}
                     </span>
-                    <PayoutPropertyPhoto url={covers[p.id]} name={payoutPropertyName(p)} />
+                    <PayoutPropertyPhoto url={covers[p.id]} name={propertyLabel(p)} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-semibold">{payoutPropertyName(p)}</span>
+                      <span className="block truncate font-semibold">{propertyLabel(p)}</span>
                       <span className="text-xs text-muted-foreground">{p.code}</span>
                     </span>
                   </CommandItem>

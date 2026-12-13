@@ -20,12 +20,12 @@ import { toast } from "sonner";
 import { Button } from "../ui/button";
 import { PostalCodeInput } from "../ui/postal-code-input";
 import { Checkbox } from "../ui/checkbox";
+import { CondominiumForm } from "../condominios/CondominiumForm";
 import {
-  CondominiumForm,
   emptyCondominiumForm,
   inputFromForm,
   type CondominiumFormValues,
-} from "../condominios/CondominiumForm";
+} from "@/lib/condominium-form";
 import {
   DropdownMenu,
   DropdownMenuContent,

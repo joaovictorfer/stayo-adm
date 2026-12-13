@@ -35,12 +35,12 @@ export const Route = createFileRoute("/hospedes/")({
 type Tab = "todos" | "contato" | "sem-contato";
 
 /** Mascaramento só na apresentação: nunca exibimos contato completo na carteira. */
-export function maskPhone(v: string | null) {
+function maskPhone(v: string | null) {
   if (!v) return null;
   const d = v.replace(/\D/g, "");
   return d.length < 4 ? "••••" : `•••• ${d.slice(-4)}`;
 }
-export function maskEmail(v: string | null) {
+function maskEmail(v: string | null) {
   if (!v || !v.includes("@")) return null;
   const [user, domain] = v.split("@");
   return `${(user ?? "").slice(0, 1)}•••@${domain}`;

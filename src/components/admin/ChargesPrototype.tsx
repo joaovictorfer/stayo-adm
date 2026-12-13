@@ -34,7 +34,7 @@ import {
   AdminStatusBadge,
 } from "./AdminPrimitives";
 import { FinanceiroPrototypeNav } from "./FinanceiroPrototypeNav";
-import { ChargeDocument, documentStates, type DocumentState } from "./ChargeDocument";
+import { ChargeDocument } from "./ChargeDocument";
 import {
   canCancelCharge,
   canEditCharge,
@@ -45,6 +45,8 @@ import {
   makeDemoCharges,
   newDemoCharge,
   type DemoCharge,
+  documentStates,
+  type DocumentState,
 } from "@/lib/charge-prototype";
 import { formatBRL } from "@/lib/money";
 

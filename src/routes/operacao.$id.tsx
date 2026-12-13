@@ -12,7 +12,7 @@ import {
 import { LinkedField } from "../components/patterns/LinkedField";
 import { OpTaskDialog } from "@/components/admin/OpTaskDialog";
 import { Button } from "@/components/ui/button";
-import { kindLabel } from "@/components/admin/TaskBoard";
+import { kindLabel } from "@/lib/use-board-tasks";
 import { RoutineIndicators } from "@/components/admin/RoutineIndicators";
 import { opTasksQuery } from "@/lib/api/op-tasks";
 import { formatBrasiliaDateTime, formatCalendarDate, localISODate } from "@/lib/local-date";

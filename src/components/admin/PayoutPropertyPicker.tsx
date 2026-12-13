@@ -19,7 +19,6 @@ export type PayoutProperty = {
   condominium_name: string | null;
   unit: string | null;
 };
-export const payoutPropertyName = (p: PayoutProperty) => propertyLabel(p);
 
 export function PayoutPropertyPhoto({
   url,
@@ -75,7 +74,7 @@ export function PayoutPropertyPicker({
             disabled={loading || error}
           >
             {selected ? (
-              <PayoutPropertyPhoto url={covers[selected.id]} name={payoutPropertyName(selected)} />
+              <PayoutPropertyPhoto url={covers[selected.id]} name={propertyLabel(selected)} />
             ) : (
               <span className="payout-property-search-icon">
                 <Search />
@@ -84,7 +83,7 @@ export function PayoutPropertyPicker({
             <span className="min-w-0 flex-1 text-left">
               <span className="block truncate font-semibold">
                 {selected
-                  ? payoutPropertyName(selected)
+                  ? propertyLabel(selected)
                   : loading
                     ? "Carregando imóveis…"
                     : error
@@ -111,16 +110,16 @@ export function PayoutPropertyPicker({
                 {properties.map((p) => (
                   <CommandItem
                     key={p.id}
-                    value={`${p.code} ${payoutPropertyName(p)} ${p.nickname ?? ""}`}
+                    value={`${p.code} ${propertyLabel(p)} ${p.nickname ?? ""}`}
                     onSelect={() => {
                       onChange(p.id);
                       setOpen(false);
                     }}
                     className="payout-property-option"
                   >
-                    <PayoutPropertyPhoto url={covers[p.id]} name={payoutPropertyName(p)} />
+                    <PayoutPropertyPhoto url={covers[p.id]} name={propertyLabel(p)} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-semibold">{payoutPropertyName(p)}</span>
+                      <span className="block truncate font-semibold">{propertyLabel(p)}</span>
                       <span className="block text-xs text-muted-foreground">{p.code}</span>
                     </span>
                     {value === p.id && <Check className="text-primary" />}

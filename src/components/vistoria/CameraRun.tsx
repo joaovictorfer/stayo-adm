@@ -23,12 +23,7 @@ import {
   type ItemConfig,
   type SaveResult,
 } from "@/components/vistoria/ItemCondition";
-import {
-  RoomsSheet,
-  roomRank,
-  type PendingItem,
-  type RoomSummary,
-} from "@/components/vistoria/RoomsSheet";
+import { RoomsSheet, type PendingItem, type RoomSummary } from "@/components/vistoria/RoomsSheet";
 import {
   addAudit,
   burnEvidence,
@@ -69,6 +64,26 @@ export interface RunItem {
 
 type CamState = "pedindo" | "ativa" | "negada" | "indisponivel";
 type Status = "pendente" | "pulado" | "pendente_envio";
+
+/** Ordem canônica; só entram os ambientes presentes no snapshot ("quando aplicável"). */
+const ORDER = [
+  "entrada",
+  "sala",
+  "cozinha",
+  "varanda",
+  "servi",
+  "área externa",
+  "dormit",
+  "quarto",
+  "suíte",
+  "banheiro",
+  "lavabo",
+];
+function roomRank(room: string): number {
+  const r = room.toLowerCase();
+  const i = ORDER.findIndex((k) => r.includes(k));
+  return i === -1 ? ORDER.length : i;
+}
 
 export function CameraRun({
   items,

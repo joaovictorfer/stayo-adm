@@ -29,7 +29,7 @@ import { OpTaskDialog } from "@/components/admin/OpTaskDialog";
 import { SyncUpcomingButton } from "@/components/admin/SyncUpcomingButton";
 import { taskOpen, taskDone, taskCancelled, taskLate } from "@/lib/op-task-state";
 import { OperationalIssues } from "@/components/admin/OperationalIssues";
-import { kindLabel, useBoardTasks } from "@/components/admin/TaskBoard";
+import { kindLabel, useBoardTasks } from "@/lib/use-board-tasks";
 import { BrazilianDateInput } from "@/components/ui/brazilian-date-input";
 import { Button } from "@/components/ui/button";
 import { cleaningBoardQuery, type CleaningRow } from "@/lib/api/op-cleaning-api";

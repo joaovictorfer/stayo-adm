@@ -16,26 +16,6 @@ export interface PendingItem {
   reason: string;
 }
 
-/** Ordem canônica; só entram os ambientes presentes no snapshot ("quando aplicável"). */
-const ORDER = [
-  "entrada",
-  "sala",
-  "cozinha",
-  "varanda",
-  "servi",
-  "área externa",
-  "dormit",
-  "quarto",
-  "suíte",
-  "banheiro",
-  "lavabo",
-];
-export function roomRank(room: string): number {
-  const r = room.toLowerCase();
-  const i = ORDER.findIndex((k) => r.includes(k));
-  return i === -1 ? ORDER.length : i;
-}
-
 const LABEL: Record<RoomStatus, string> = {
   nao_iniciado: "Não iniciado",
   em_andamento: "Em andamento",

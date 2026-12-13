@@ -3,30 +3,9 @@ import { CheckCircle2, CreditCard, LockKeyhole, QrCode, Receipt, RotateCcw } fro
 import apartment from "@/assets/charge-demo-apartment.jpg";
 import { StayoLogo } from "@/components/brand/StayoLogo";
 import { Button } from "@/components/ui/button";
-import { chargeTotals, type DemoCharge } from "@/lib/charge-prototype";
+import { chargeTotals, type DemoCharge, type DocumentState } from "@/lib/charge-prototype";
 import { formatBRL } from "@/lib/money";
 
-export type DocumentState =
-  | "normal"
-  | "processing"
-  | "paid"
-  | "declined"
-  | "expired"
-  | "cancelled"
-  | "revoked"
-  | "error"
-  | "loading";
-export const documentStates: { value: DocumentState; label: string }[] = [
-  { value: "normal", label: "Disponível" },
-  { value: "loading", label: "Carregando" },
-  { value: "processing", label: "Processando" },
-  { value: "paid", label: "Pago" },
-  { value: "declined", label: "Recusado" },
-  { value: "expired", label: "Pix expirado" },
-  { value: "cancelled", label: "Cancelado" },
-  { value: "revoked", label: "Link revogado" },
-  { value: "error", label: "Falha temporária" },
-];
 const date = (value: string) => (value ? value.split("-").reverse().join("/") : "—");
 export function ChargeDocument({
   charge,

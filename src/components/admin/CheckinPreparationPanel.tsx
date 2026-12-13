@@ -23,7 +23,7 @@ import { OpTaskDialog } from "./OpTaskDialog";
 import { SyncUpcomingButton } from "./SyncUpcomingButton";
 import { taskCancelled, taskDone } from "@/lib/op-task-state";
 import { OperationalIssues } from "./OperationalIssues";
-import { useBoardTasks } from "./TaskBoard";
+import { useBoardTasks } from "@/lib/use-board-tasks";
 import { operationalCalendarQuery } from "@/lib/api/op-calendar-api";
 import { cleaningBoardQuery, type CleaningRow } from "@/lib/api/op-cleaning-api";
 import { listImplementationCoverUrls } from "@/lib/api/implementation-covers";
