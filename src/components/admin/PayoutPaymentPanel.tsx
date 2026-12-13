@@ -29,7 +29,8 @@ import { Button } from "@/components/ui/button";
 import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
 import { ownerReportEmail } from "@/lib/owner-report-email";
 import { Input } from "@/components/ui/input";
-import { MoneyInput, parseMoneyText, formatMoneyText } from "@/components/ui/money-input";
+import { MoneyInput } from "@/components/ui/money-input";
+import { formatMoneyText, parseMoneyText } from "@/lib/money-input";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,

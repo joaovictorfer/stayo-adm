@@ -38,12 +38,8 @@ import {
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
 import { Switch } from "@/components/ui/switch";
-import {
-  MoneyCentsInput,
-  MoneyInput,
-  formatMoneyText,
-  parseMoneyText,
-} from "@/components/ui/money-input";
+import { MoneyCentsInput, MoneyInput } from "@/components/ui/money-input";
+import { formatMoneyText, parseMoneyText } from "@/lib/money-input";
 import type { ContractImplementationTerms } from "@/lib/contract-implementation-fee";
 import { useContractProposal } from "./useContractProposal";
 import { ContractReview } from "./ContractReview";

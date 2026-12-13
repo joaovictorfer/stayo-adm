@@ -32,12 +32,8 @@ import { syncCentralReservations, importCentralOwners } from "@/lib/stayo-centra
 import { AdminPageHeader } from "@/components/admin/AdminPrimitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  MoneyInput,
-  MoneyCentsInput,
-  parseMoneyText,
-  formatMoneyText,
-} from "@/components/ui/money-input";
+import { MoneyInput, MoneyCentsInput } from "@/components/ui/money-input";
+import { formatMoneyText, parseMoneyText } from "@/lib/money-input";
 import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
 import {
   computeStatement,

@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { MoneyInput, parseMoneyText, formatMoneyText } from "@/components/ui/money-input";
+import { MoneyInput } from "@/components/ui/money-input";
+import { formatMoneyText, parseMoneyText } from "@/lib/money-input";
 import { readPropertyHistory, recordPropertyHistory } from "@/lib/api/core-client";
 import {
   historyCategories,

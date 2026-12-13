@@ -28,7 +28,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
-import { MoneyInput, formatMoneyText, parseMoneyText } from "@/components/ui/money-input";
+import { MoneyInput } from "@/components/ui/money-input";
+import { formatMoneyText, parseMoneyText } from "@/lib/money-input";
 import { commercialProposalsApi } from "@/lib/api/commercial-proposals";
 import {
   CommercialConflict,

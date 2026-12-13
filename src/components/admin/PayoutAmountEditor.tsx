@@ -3,7 +3,8 @@ import { Pencil, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { MoneyInput, parseMoneyText, formatMoneyText } from "@/components/ui/money-input";
+import { MoneyInput } from "@/components/ui/money-input";
+import { formatMoneyText, parseMoneyText } from "@/lib/money-input";
 import {
   Dialog,
   DialogContent,

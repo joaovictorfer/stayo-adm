@@ -19,12 +19,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  MoneyInput,
-  MoneyCentsInput,
-  parseMoneyText,
-  formatMoneyText,
-} from "@/components/ui/money-input";
+import { MoneyInput, MoneyCentsInput } from "@/components/ui/money-input";
+import { formatMoneyText, parseMoneyText } from "@/lib/money-input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,

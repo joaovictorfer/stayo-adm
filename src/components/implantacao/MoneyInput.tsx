@@ -2,7 +2,6 @@ import { forwardRef, useEffect, useRef, useState } from "react";
 import { Input } from "../ui/input";
 
 import { parseBRLInput } from "../../lib/money-input";
-export { parseBRLInput };
 
 const fmt = (n: number) =>
   n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

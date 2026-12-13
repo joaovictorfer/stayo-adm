@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AlarmClock, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
 import { payoutClosingSummary, payoutDueDate } from "@/lib/payout-closing";
-import { formatMoneyText } from "@/components/ui/money-input";
+import { formatMoneyText } from "@/lib/money-input";
 import { Button } from "@/components/ui/button";
 
 interface Prop {
