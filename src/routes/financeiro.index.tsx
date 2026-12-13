@@ -80,7 +80,10 @@ function FinanceSummary() {
 
   return (
     <div className="portfolio-metrics mb-4">
-      <PortfolioMetric icon={Wallet} label="Total repassado" value={
+      <PortfolioMetric
+        icon={Wallet}
+        label="Total repassado"
+        value={
           payoutsQuery.isPending
             ? pending
             : (payoutsQuery.data?.data ?? []).length === 0
@@ -88,7 +91,10 @@ function FinanceSummary() {
               : (formatMoney(totalPayouts) ?? "—")
         }
       />
-      <PortfolioMetric icon={FileText} label="Faturas pendentes" value={
+      <PortfolioMetric
+        icon={FileText}
+        label="Faturas pendentes"
+        value={
           invoicesQuery.isPending
             ? pending
             : pendingInvoices.length === 0
@@ -97,7 +103,10 @@ function FinanceSummary() {
         }
         tone={pendingInvoices.length > 0 ? "warning" : "success"}
       />
-      <PortfolioMetric icon={ClipboardList} label="Fechamentos em aberto" value={
+      <PortfolioMetric
+        icon={ClipboardList}
+        label="Fechamentos em aberto"
+        value={
           settlementsQuery.isPending
             ? pending
             : openSettlements.length === 0
@@ -106,7 +115,10 @@ function FinanceSummary() {
         }
         tone={openSettlements.length > 0 ? "warning" : "neutral"}
       />
-      <PortfolioMetric icon={DollarSign} label="Despesas em aberto" value={
+      <PortfolioMetric
+        icon={DollarSign}
+        label="Despesas em aberto"
+        value={
           expensesQuery.isPending
             ? pending
             : openExpenses.length === 0
@@ -124,14 +136,37 @@ function FinancePage() {
 
   return (
     <>
-      <AdminPageHeader eyebrow="Gestão" title="Financeiro" description="Repasses, faturas, fechamentos e despesas em leitura." actions={<><Link to="/financeiro/repasses" className="admin-inline-link">Relatório de repasse</Link><Link to="/financeiro/cobrancas" className="admin-inline-link">Cobranças</Link></>} />
+      <AdminPageHeader
+        eyebrow="Gestão"
+        title="Financeiro"
+        description="Repasses, faturas, fechamentos e despesas em leitura."
+        actions={
+          <>
+            <Link to="/financeiro/repasses" className="admin-inline-link">
+              Relatório de repasse
+            </Link>
+            <Link to="/financeiro/cobrancas" className="admin-inline-link">
+              Cobranças
+            </Link>
+          </>
+        }
+      />
       <div className="mt-5">
         {coreSource("payouts") === "cloud" &&
           coreSource("expenses") === "cloud" &&
           coreSource("serviceInvoices") === "cloud" &&
           coreSource("settlements") === "cloud" && <FinanceSummary />}
       </div>
-      <div className="mb-4"><ModuleTabs value={tab} onChange={setTab} options={(Object.keys(tabLabels) as (keyof typeof tabLabels)[]).map((t) => ({ value: t, label: tabLabels[t] }))} /></div>
+      <div className="mb-4">
+        <ModuleTabs
+          value={tab}
+          onChange={setTab}
+          options={(Object.keys(tabLabels) as (keyof typeof tabLabels)[]).map((t) => ({
+            value: t,
+            label: tabLabels[t],
+          }))}
+        />
+      </div>
 
       {tab === "visao-geral" ? (
         <CoreReader source="payouts" inline>

@@ -1,5 +1,16 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { Bell, ClipboardList, CreditCard, DatabaseZap, HandCoins, Plug, Server, Smartphone, Users, Zap } from "lucide-react";
+import {
+  Bell,
+  ClipboardList,
+  CreditCard,
+  DatabaseZap,
+  HandCoins,
+  Plug,
+  Server,
+  Smartphone,
+  Users,
+  Zap,
+} from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 
 import { AdminPageHeader } from "@/components/admin/AdminPrimitives";
@@ -36,11 +47,36 @@ interface SettingsLink {
 }
 
 const links: SettingsLink[] = [
-  { icon: CreditCard, to: "/configuracoes/integracoes", title: "Pagar.me", description: "Chave de teste, conexão segura e configuração das cobranças." },
-  { icon: Users, to: "/configuracoes/equipe", title: "Equipe", description: "Usuários, papéis e escopos (demonstração)." },
-  { icon: Bell, to: "/configuracoes/alertas", title: "Alertas", description: "Regras de atenção para a equipe (demonstração)." },
-  { icon: Zap, to: "/configuracoes/automacoes", title: "Automações", description: "Mensagens e rotinas do STAYO APP (demonstração)." },
-  { icon: Smartphone, to: "/configuracoes/portal-staff", title: "Portal Staff", description: "Acesso da equipe de campo (demonstração)." },
+  {
+    icon: CreditCard,
+    to: "/configuracoes/integracoes",
+    title: "Pagar.me",
+    description: "Chave de teste, conexão segura e configuração das cobranças.",
+  },
+  {
+    icon: Users,
+    to: "/configuracoes/equipe",
+    title: "Equipe",
+    description: "Usuários, papéis e escopos (demonstração).",
+  },
+  {
+    icon: Bell,
+    to: "/configuracoes/alertas",
+    title: "Alertas",
+    description: "Regras de atenção para a equipe (demonstração).",
+  },
+  {
+    icon: Zap,
+    to: "/configuracoes/automacoes",
+    title: "Automações",
+    description: "Mensagens e rotinas do STAYO APP (demonstração).",
+  },
+  {
+    icon: Smartphone,
+    to: "/configuracoes/portal-staff",
+    title: "Portal Staff",
+    description: "Acesso da equipe de campo (demonstração).",
+  },
   {
     icon: Server,
     to: "/configuracoes/stayo-core",
@@ -51,8 +87,7 @@ const links: SettingsLink[] = [
     icon: Plug,
     to: "/configuracoes/integracoes",
     title: "Integrações",
-    description:
-      "Pagar.me e referência das integrações externas do STAYO.APP.",
+    description: "Pagar.me e referência das integrações externas do STAYO.APP.",
   },
   {
     icon: ClipboardList,
@@ -90,7 +125,11 @@ const links: SettingsLink[] = [
 function SettingsPage() {
   return (
     <>
-      <AdminPageHeader eyebrow="Sistema" title="Configurações" description="Integrações, equipe, regras e dados do Admin." />
+      <AdminPageHeader
+        eyebrow="Sistema"
+        title="Configurações"
+        description="Integrações, equipe, regras e dados do Admin."
+      />
       <div className="mt-5" />
       <div className="grid gap-3 sm:grid-cols-2">
         {links.map((l) => (

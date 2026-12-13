@@ -5,19 +5,19 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { AdminEmptyState, AdminStatusBadge } from "@/components/admin/AdminPrimitives";
-import { CompactSearch, ModuleTabs, PortfolioMetric, PropertyVisual } from "@/components/admin/PhaseOnePatterns";
+import {
+  CompactSearch,
+  ModuleTabs,
+  PortfolioMetric,
+  PropertyVisual,
+} from "@/components/admin/PhaseOnePatterns";
 import {
   CondominiumForm,
   emptyCondominiumForm,
   inputFromForm,
   type CondominiumFormValues,
 } from "@/components/condominios/CondominiumForm";
-import {
-  ErrorRows,
-  ListSkeleton,
-  PageHeader,
-  Panel,
-} from "@/components/data/ListStates";
+import { ErrorRows, ListSkeleton, PageHeader, Panel } from "@/components/data/ListStates";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -62,7 +62,11 @@ function CondominiumsPage() {
   const rows = useMemo(() => {
     const data = query.data ?? [];
     const term = q.trim().toLocaleLowerCase("pt-BR");
-    const byStatus = data.filter((c) => filter === "todos" || (filter === "completos" ? c.status === "complete" : c.status !== "complete"));
+    const byStatus = data.filter(
+      (c) =>
+        filter === "todos" ||
+        (filter === "completos" ? c.status === "complete" : c.status !== "complete"),
+    );
     if (!term) return byStatus;
     const digits = term.replace(/\D/g, "");
     return byStatus.filter(
@@ -81,14 +85,34 @@ function CondominiumsPage() {
           <Plus className="size-4" /> Novo condomínio
         </Button>
       </PageHeader>
-      <p className="mb-4 text-xs text-[var(--admin-muted)]">Central de condomínios e seus imóveis vinculados.</p>
+      <p className="mb-4 text-xs text-[var(--admin-muted)]">
+        Central de condomínios e seus imóveis vinculados.
+      </p>
       <div className="portfolio-metrics mb-4">
         <PortfolioMetric icon={Building2} value={(query.data ?? []).length} label="Condomínios" />
-        <PortfolioMetric icon={CheckCircle2} value={(query.data ?? []).filter((c) => c.status === "complete").length} label="Completos" tone="success" />
-        <PortfolioMetric icon={CircleDashed} value={(query.data ?? []).filter((c) => c.status !== "complete").length} label="Pendentes" tone="warning" />
+        <PortfolioMetric
+          icon={CheckCircle2}
+          value={(query.data ?? []).filter((c) => c.status === "complete").length}
+          label="Completos"
+          tone="success"
+        />
+        <PortfolioMetric
+          icon={CircleDashed}
+          value={(query.data ?? []).filter((c) => c.status !== "complete").length}
+          label="Pendentes"
+          tone="warning"
+        />
       </div>
       <div className="mb-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,22rem)]">
-        <ModuleTabs value={filter} onChange={setFilter} options={[{value:"todos",label:"Todos"},{value:"completos",label:"Completos"},{value:"pendentes",label:"Pendentes"}]} />
+        <ModuleTabs
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: "todos", label: "Todos" },
+            { value: "completos", label: "Completos" },
+            { value: "pendentes", label: "Pendentes" },
+          ]}
+        />
         <CompactSearch value={q} onChange={setQ} placeholder="Buscar nome, cidade ou bairro" />
       </div>
       <Panel>
@@ -121,19 +145,33 @@ function CondoList({ rows, counts }: { rows: AdminCondominium[]; counts: Map<str
   const go = (id: string) => void navigate({ to: "/condominios/$id", params: { id } });
   return (
     <div className="portfolio-grid p-3">
-        {rows.map((c) => (
-          <div
-            key={c.id}
-            role="link"
-            tabIndex={0}
-            onClick={() => go(c.id)}
-            onKeyDown={(e) => e.key === "Enter" && go(c.id)}
-            className="portfolio-card cursor-pointer"
-          >
-            <PropertyVisual label={`${counts.get(c.id) ?? 0} imóveis`} />
-            <div className="portfolio-card-body"><h3>{c.name}</h3><p className="flex items-center gap-1"><MapPin className="size-3" />{[c.city,c.neighborhood].filter(Boolean).join(" · ")||"Local não informado"}</p><div className="portfolio-card-footer"><span className="text-xs text-[var(--admin-muted)]">{c.hasConcierge?"Com portaria":"Sem portaria"}</span><AdminStatusBadge tone={c.status==="complete"?"success":"warning"}>{c.status==="complete"?"Completo":"Pendente"}</AdminStatusBadge></div></div>
+      {rows.map((c) => (
+        <div
+          key={c.id}
+          role="link"
+          tabIndex={0}
+          onClick={() => go(c.id)}
+          onKeyDown={(e) => e.key === "Enter" && go(c.id)}
+          className="portfolio-card cursor-pointer"
+        >
+          <PropertyVisual label={`${counts.get(c.id) ?? 0} imóveis`} />
+          <div className="portfolio-card-body">
+            <h3>{c.name}</h3>
+            <p className="flex items-center gap-1">
+              <MapPin className="size-3" />
+              {[c.city, c.neighborhood].filter(Boolean).join(" · ") || "Local não informado"}
+            </p>
+            <div className="portfolio-card-footer">
+              <span className="text-xs text-[var(--admin-muted)]">
+                {c.hasConcierge ? "Com portaria" : "Sem portaria"}
+              </span>
+              <AdminStatusBadge tone={c.status === "complete" ? "success" : "warning"}>
+                {c.status === "complete" ? "Completo" : "Pendente"}
+              </AdminStatusBadge>
+            </div>
           </div>
-        ))}
+        </div>
+      ))}
     </div>
   );
 }

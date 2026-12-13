@@ -82,12 +82,23 @@ function GuidePage() {
         ) : (
           <div className="grid gap-3 p-3 sm:grid-cols-2 xl:grid-cols-3">
             {rows.map((g) => (
-              <Link key={g.id} to="/guia/$id" params={{ id: g.id }} className="overflow-hidden rounded-xl border border-[var(--stayo-border)] bg-[var(--stayo-surface)] transition hover:-translate-y-0.5">
+              <Link
+                key={g.id}
+                to="/guia/$id"
+                params={{ id: g.id }}
+                className="overflow-hidden rounded-xl border border-[var(--stayo-border)] bg-[var(--stayo-surface)] transition hover:-translate-y-0.5"
+              >
                 <PropertyVisual label={g.propertyName ?? "Guia geral"} />
                 <div className="space-y-1 p-3">
                   <b className="block truncate text-sm">{g.title}</b>
-                  <small className="block truncate text-[var(--admin-muted)]">{g.category ?? "Sem categoria"}</small>
-                  <span className={`inline-block rounded-full px-2 py-0.5 text-[11px] ${/public/i.test(g.status) ? "bg-[var(--stayo-forest-soft)] text-[var(--stayo-forest)]" : "bg-[var(--stayo-gold-soft)]"}`}>{/public/i.test(g.status) ? "Publicado" : "Rascunho"}</span>
+                  <small className="block truncate text-[var(--admin-muted)]">
+                    {g.category ?? "Sem categoria"}
+                  </small>
+                  <span
+                    className={`inline-block rounded-full px-2 py-0.5 text-[11px] ${/public/i.test(g.status) ? "bg-[var(--stayo-forest-soft)] text-[var(--stayo-forest)]" : "bg-[var(--stayo-gold-soft)]"}`}
+                  >
+                    {/public/i.test(g.status) ? "Publicado" : "Rascunho"}
+                  </span>
                 </div>
               </Link>
             ))}

@@ -69,8 +69,8 @@ function SettingsIntegrationsPage() {
           color: "var(--stayo-ink)",
         }}
       >
-        As integrações abaixo pertencem ao STAYO.APP — o Stayo Admin é um sistema apartado e nunca se
-        conecta a elas diretamente. Esta tela é só uma referência de contexto; status ao vivo só
+        As integrações abaixo pertencem ao STAYO.APP — o Stayo Admin é um sistema apartado e nunca
+        se conecta a elas diretamente. Esta tela é só uma referência de contexto; status ao vivo só
         chegará aqui quando o Stayo Core expuser esse dado.
       </div>
 
