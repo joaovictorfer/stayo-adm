@@ -520,10 +520,10 @@ function OpportunityList({
               >
                 {/* Mobile card */}
                 <div className="flex flex-col gap-3 sm:hidden">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
+                  <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+                    <div className="min-w-0 flex-[1_1_8rem]">
                       <p
-                        className="line-clamp-2 text-[15px] font-semibold leading-snug"
+                        className="line-clamp-2 text-[15px] font-semibold leading-snug [overflow-wrap:anywhere]"
                         style={{ color: "var(--stayo-ink)" }}
                       >
                         {opportunityTitle(item)}
