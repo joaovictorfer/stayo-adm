@@ -13,7 +13,11 @@ export function surveyStickerText(date = new Date()) {
   return `Implantação STAYO · ${date.toLocaleDateString("pt-BR")}`;
 }
 
-export async function watermarkPhoto(file: File, propertyName: string, logoUrl: string): Promise<string> {
+export async function watermarkPhoto(
+  file: File,
+  propertyName: string,
+  logoUrl: string,
+): Promise<string> {
   const url = URL.createObjectURL(file);
   try {
     const img = await loadImage(url);

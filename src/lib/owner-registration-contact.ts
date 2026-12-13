@@ -1,7 +1,9 @@
 import type { OwnerOnboardingSubmissionInput } from "../types/owner-onboarding";
 
 /** Reconcile only fields already authorized by the invitation resolver. */
-export function reconcileRegistrationContact<T extends OwnerOnboardingSubmissionInput>(draft: T): T {
+export function reconcileRegistrationContact<T extends OwnerOnboardingSubmissionInput>(
+  draft: T,
+): T {
   const first = draft.people[0];
   if (!first) return draft;
   const fullName = first.fullName.trim() ? first.fullName : draft.fullName;

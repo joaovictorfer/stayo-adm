@@ -22,4 +22,3 @@ export function parseBRLInput(text: string): number {
   const n = Number(t);
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : 0;
 }
-

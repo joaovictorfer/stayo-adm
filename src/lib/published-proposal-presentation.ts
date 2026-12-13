@@ -90,7 +90,11 @@ export function publishedProposalPresentation(snapshot: CommercialProposalSnapsh
           price: approvedValue != null ? formatBRL(approvedValue) : null,
           help:
             approvedValue != null
-              ? [formatBRL(approvedValue), payer, "Preparação inicial; diferente da limpeza entre hospedagens."]
+              ? [
+                  formatBRL(approvedValue),
+                  payer,
+                  "Preparação inicial; diferente da limpeza entre hospedagens.",
+                ]
                   .filter(Boolean)
                   .join(" · ")
               : "Valor a definir após avaliação. O serviço e a cobrança ainda não estão acordados.",

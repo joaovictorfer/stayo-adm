@@ -24,7 +24,9 @@ describe("próxima ação da ficha", () => {
     expect(nextAction(base).title).toBe("Tudo em dia");
   });
   it("ação comercial tem prioridade", () => {
-    expect(nextAction({ ...base, proposalStatus: null, commercialAction: "Ligar" }).title).toBe("Ligar");
+    expect(nextAction({ ...base, proposalStatus: null, commercialAction: "Ligar" }).title).toBe(
+      "Ligar",
+    );
   });
   it("valida a seção", () => {
     expect(toFichaSection("portal")).toBe("proprietario");

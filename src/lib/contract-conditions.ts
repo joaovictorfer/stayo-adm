@@ -2,11 +2,7 @@ import { formatBRL } from "./money";
 import type { ProposalSnapshotContractConditions } from "../types/commercial-proposal";
 
 export type InitialCleaningOption =
-  | "owner_delivers"
-  | "stayo_initial"
-  | "stayo_post_construction"
-  | "other"
-  | "tbd";
+  "owner_delivers" | "stayo_initial" | "stayo_post_construction" | "other" | "tbd";
 export type CostBearer = "owner" | "stayo";
 export type TurnoverPayer = "guest" | "owner";
 
@@ -60,7 +56,9 @@ export function initialCleaningText(c: ProposalSnapshotContractConditions): stri
   const opt = c.initialCleaningOption as InitialCleaningOption | null | undefined;
   if (!opt) return null;
   const base =
-    opt === "other" ? c.initialCleaningOther?.trim() || "Outra condição" : INITIAL_CLEANING_LABELS[opt];
+    opt === "other"
+      ? c.initialCleaningOther?.trim() || "Outra condição"
+      : INITIAL_CLEANING_LABELS[opt];
   const bearer = c.initialCleaningCostBearer as CostBearer | null | undefined;
   if (opt === "owner_delivers" || opt === "tbd") return base;
   const parts = [base];
@@ -134,7 +132,12 @@ export function conditionSections(c: ProposalSnapshotContractConditions): Condit
 
   const management: ConditionItem[] = [];
   const admin = formatPercent(c.administrationFee);
-  if (admin) management.push({ label: "Taxa de administração", value: admin, help: "Sobre o valor das hospedagens." });
+  if (admin)
+    management.push({
+      label: "Taxa de administração",
+      value: admin,
+      help: "Sobre o valor das hospedagens.",
+    });
   const split = splitPayoutRule(c.payoutRule);
   if (split) {
     management.push({ label: "Repasse — Airbnb", value: split.airbnb });
@@ -147,11 +150,14 @@ export function conditionSections(c: ProposalSnapshotContractConditions): Condit
       label: "Exclusividade",
       value: c.exclusivity ? "Sim" : "Não",
       ...(c.exclusivity
-        ? { help: "Durante o contrato, só a STAYO anuncia e administra o imóvel para aluguel por temporada." }
+        ? {
+            help: "Durante o contrato, só a STAYO anuncia e administra o imóvel para aluguel por temporada.",
+          }
         : {}),
     });
   if (c.durationMonths) management.push({ label: "Vigência", value: `${c.durationMonths} meses` });
-  if (c.noticePeriodDays) management.push({ label: "Aviso prévio para encerrar", value: days(c.noticePeriodDays) });
+  if (c.noticePeriodDays)
+    management.push({ label: "Aviso prévio para encerrar", value: days(c.noticePeriodDays) });
   if (c.maintenanceLimit != null)
     management.push({
       label: "Manutenção sem autorização prévia",
@@ -159,12 +165,19 @@ export function conditionSections(c: ProposalSnapshotContractConditions): Condit
       help: "Limite para pequenos reparos; acima disso a STAYO pede sua autorização.",
     });
 
-  const ownerUseSet = Boolean(c.ownerUseLimitMode || c.ownerUseNoticeDays != null || c.ownerUseNotes?.trim());
+  const ownerUseSet = Boolean(
+    c.ownerUseLimitMode || c.ownerUseNoticeDays != null || c.ownerUseNotes?.trim(),
+  );
   const assignmentSet = Boolean(c.assignmentMode);
 
   const cleaning: ConditionItem[] = [];
   if (fee != null || c.turnoverCleaningTeam?.trim() || ownerUseSet || assignmentSet)
-    cleaning.push(feeItem("Limpeza comercial", "Limpeza padrão do apartamento, usada após hospedagens, uso próprio e cessão."));
+    cleaning.push(
+      feeItem(
+        "Limpeza comercial",
+        "Limpeza padrão do apartamento, usada após hospedagens, uso próprio e cessão.",
+      ),
+    );
   if (c.turnoverCleaningTeam?.trim() || c.turnoverCleaningPayer) {
     const payer = c.turnoverCleaningPayer as TurnoverPayer | null | undefined;
     cleaning.push({
@@ -183,15 +196,19 @@ export function conditionSections(c: ProposalSnapshotContractConditions): Condit
         label: "Limite de uso próprio",
         value: `Até ${days(c.ownerUseLimitDays)}${c.ownerUseLimitPeriod?.trim() ? ` ${c.ownerUseLimitPeriod.trim()}` : ""}`,
       });
-    else if (mode === "unlimited") ownerUse.push({ label: "Limite de uso próprio", value: OWNER_USE_LIMIT_LABELS.unlimited });
+    else if (mode === "unlimited")
+      ownerUse.push({ label: "Limite de uso próprio", value: OWNER_USE_LIMIT_LABELS.unlimited });
     else ownerUse.push({ label: "Limite de uso próprio", value: "A decidir", tbd: true });
     ownerUse.push(
       c.ownerUseNoticeDays != null
         ? { label: "Antecedência para pedir", value: `${days(c.ownerUseNoticeDays)} antes` }
         : { label: "Antecedência para pedir", value: "A decidir", tbd: true },
     );
-    ownerUse.push(feeItem("Limpeza após o uso", "Cobrada a cada uso, no valor da limpeza comercial do imóvel."));
-    if (c.ownerUseNotes?.trim()) ownerUse.push({ label: "Condições específicas", value: c.ownerUseNotes.trim() });
+    ownerUse.push(
+      feeItem("Limpeza após o uso", "Cobrada a cada uso, no valor da limpeza comercial do imóvel."),
+    );
+    if (c.ownerUseNotes?.trim())
+      ownerUse.push({ label: "Condições específicas", value: c.ownerUseNotes.trim() });
   }
 
   const assignment: ConditionItem[] = [];
@@ -204,20 +221,28 @@ export function conditionSections(c: ProposalSnapshotContractConditions): Condit
       ...(mode === "tbd" ? { tbd: true } : {}),
     });
     if (mode === "allowed") {
-      if (c.assignmentWho?.trim()) assignment.push({ label: "Para quem", value: c.assignmentWho.trim() });
+      if (c.assignmentWho?.trim())
+        assignment.push({ label: "Para quem", value: c.assignmentWho.trim() });
       assignment.push(
         c.assignmentNoticeDays != null
           ? { label: "Antecedência para pedir", value: `${days(c.assignmentNoticeDays)} antes` }
           : { label: "Antecedência para pedir", value: "A decidir", tbd: true },
       );
-      if (c.assignmentProcedure?.trim()) assignment.push({ label: "Como pedir", value: c.assignmentProcedure.trim() });
-      assignment.push(feeItem("Limpeza após a cessão", "Cobrada a cada cessão, no valor da limpeza comercial do imóvel."));
+      if (c.assignmentProcedure?.trim())
+        assignment.push({ label: "Como pedir", value: c.assignmentProcedure.trim() });
+      assignment.push(
+        feeItem(
+          "Limpeza após a cessão",
+          "Cobrada a cada cessão, no valor da limpeza comercial do imóvel.",
+        ),
+      );
     }
   }
 
   const decisions = implementationDecisionItems(c);
   const out: ConditionSection[] = [];
-  if (management.length) out.push({ key: "management", title: "Gestão e condições comerciais", items: management });
+  if (management.length)
+    out.push({ key: "management", title: "Gestão e condições comerciais", items: management });
   if (cleaning.length) out.push({ key: "cleaning", title: "Limpeza e operação", items: cleaning });
   if (ownerUse.length || assignment.length) {
     const showRule = ownerUse.length > 0 || c.assignmentMode === "allowed";
@@ -240,39 +265,86 @@ export function conditionSections(c: ProposalSnapshotContractConditions): Condit
 
 // ---------- Decisões da implantação (limpeza inicial, enxoval, assessoria) ----------
 
-export const INITIAL_CLEANING_CHOICES: Array<{ value: InitialCleaningOption; label: string; help: string }> = [
-  { value: "owner_delivers", label: "Imóvel já será entregue limpo pelo proprietário", help: "Sem limpeza inicial pela STAYO." },
-  { value: "stayo_initial", label: "Limpeza comercial de implantação", help: "Limpeza completa antes da primeira hospedagem." },
-  { value: "stayo_post_construction", label: "Limpeza pós-obra", help: "Para imóvel novo ou reformado, com resíduos de obra." },
-  { value: "tbd", label: "A decidir", help: "Ainda não definida. O tipo, o valor e quem paga serão combinados depois (por exemplo, após a vistoria); não há cobrança acordada." },
+export const INITIAL_CLEANING_CHOICES: Array<{
+  value: InitialCleaningOption;
+  label: string;
+  help: string;
+}> = [
+  {
+    value: "owner_delivers",
+    label: "Imóvel já será entregue limpo pelo proprietário",
+    help: "Sem limpeza inicial pela STAYO.",
+  },
+  {
+    value: "stayo_initial",
+    label: "Limpeza comercial de implantação",
+    help: "Limpeza completa antes da primeira hospedagem.",
+  },
+  {
+    value: "stayo_post_construction",
+    label: "Limpeza pós-obra",
+    help: "Para imóvel novo ou reformado, com resíduos de obra.",
+  },
+  {
+    value: "tbd",
+    label: "A decidir",
+    help: "Ainda não definida. O tipo, o valor e quem paga serão combinados depois (por exemplo, após a vistoria); não há cobrança acordada.",
+  },
 ];
 
 export type LinenMode = "complete" | "partial" | "stayo_supplier" | "tbd";
 export const LINEN_CHOICES: Array<{ value: LinenMode; label: string; help: string }> = [
   { value: "complete", label: "O apartamento já possui enxoval completo", help: "Nada a comprar." },
-  { value: "partial", label: "Possui enxoval, mas faltam itens a comprar", help: "Liste abaixo o que falta." },
-  { value: "stayo_supplier", label: "Será comprado com fornecedor indicado pela STAYO", help: "Valor depende do orçamento do fornecedor." },
-  { value: "tbd", label: "A decidir", help: "Ainda não definido. O que comprar, o fornecedor e o valor serão combinados depois; não há compra nem valor acordados." },
+  {
+    value: "partial",
+    label: "Possui enxoval, mas faltam itens a comprar",
+    help: "Liste abaixo o que falta.",
+  },
+  {
+    value: "stayo_supplier",
+    label: "Será comprado com fornecedor indicado pela STAYO",
+    help: "Valor depende do orçamento do fornecedor.",
+  },
+  {
+    value: "tbd",
+    label: "A decidir",
+    help: "Ainda não definido. O que comprar, o fornecedor e o valor serão combinados depois; não há compra nem valor acordados.",
+  },
 ];
 
 export type AdvisoryMode = "implementation_only" | "full" | "tbd";
 export const ADVISORY_CHOICES: Array<{ value: AdvisoryMode; label: string; help?: string }> = [
   { value: "implementation_only", label: "Apenas assessoria de implantação" },
   { value: "full", label: "Assessoria completa" },
-  { value: "tbd", label: "A decidir", help: "Ainda não definido. A modalidade, os serviços e os valores serão combinados depois; nenhum serviço está contratado." },
+  {
+    value: "tbd",
+    label: "A decidir",
+    help: "Ainda não definido. A modalidade, os serviços e os valores serão combinados depois; nenhum serviço está contratado.",
+  },
 ];
 
-const label = <T extends string>(list: Array<{ value: T; label: string }>, v: string | null | undefined) =>
-  list.find((o) => o.value === v)?.label ?? null;
+const label = <T extends string>(
+  list: Array<{ value: T; label: string }>,
+  v: string | null | undefined,
+) => list.find((o) => o.value === v)?.label ?? null;
 
-export function implementationDecisionItems(c: ProposalSnapshotContractConditions): ConditionItem[] {
+export function implementationDecisionItems(
+  c: ProposalSnapshotContractConditions,
+): ConditionItem[] {
   const items: ConditionItem[] = [];
   const opt = c.initialCleaningOption as InitialCleaningOption | null | undefined;
   if (opt) {
     const helps: string[] = [];
-    if (opt === "tbd") helps.push("Ainda não definida. O tipo, o valor e quem paga serão combinados depois (por exemplo, após a vistoria); não há cobrança acordada");
+    if (opt === "tbd")
+      helps.push(
+        "Ainda não definida. O tipo, o valor e quem paga serão combinados depois (por exemplo, após a vistoria); não há cobrança acordada",
+      );
     else if (opt !== "owner_delivers") {
-      helps.push(c.initialCleaningFee != null ? `Valor: ${formatBRL(c.initialCleaningFee)}` : "Valor a definir");
+      helps.push(
+        c.initialCleaningFee != null
+          ? `Valor: ${formatBRL(c.initialCleaningFee)}`
+          : "Valor a definir",
+      );
       const bearer = c.initialCleaningCostBearer as CostBearer | null | undefined;
       if (bearer) helps.push(bearer === "owner" ? "paga pelo proprietário" : "paga pela STAYO");
     }
@@ -290,7 +362,10 @@ export function implementationDecisionItems(c: ProposalSnapshotContractCondition
   const linen = c.linenMode as LinenMode | null | undefined;
   if (linen) {
     const helps: string[] = [];
-    if (linen === "tbd") helps.push("Ainda não definido. O que comprar, o fornecedor e o valor serão combinados depois; não há compra nem valor acordados");
+    if (linen === "tbd")
+      helps.push(
+        "Ainda não definido. O que comprar, o fornecedor e o valor serão combinados depois; não há compra nem valor acordados",
+      );
     const missing = c.linenMissingItems ?? [];
     if ((linen === "partial" || linen === "stayo_supplier") && missing.length)
       helps.push(`Itens a comprar: ${missing.map((m) => `${m.qty}× ${m.name}`).join(", ")}`);
@@ -313,9 +388,16 @@ export function implementationDecisionItems(c: ProposalSnapshotContractCondition
   const adv = c.advisoryMode as AdvisoryMode | null | undefined;
   if (adv) {
     const desc =
-      adv === "full" ? c.advisoryFullDesc : adv === "implementation_only" ? c.advisoryImplementationDesc : null;
+      adv === "full"
+        ? c.advisoryFullDesc
+        : adv === "implementation_only"
+          ? c.advisoryImplementationDesc
+          : null;
     const helps: string[] = [];
-    if (adv === "tbd") helps.push("Ainda não definido. A modalidade, os serviços e os valores serão combinados depois; nenhum serviço está contratado.");
+    if (adv === "tbd")
+      helps.push(
+        "Ainda não definido. A modalidade, os serviços e os valores serão combinados depois; nenhum serviço está contratado.",
+      );
     if (desc?.trim()) helps.push(desc.trim());
     const services = (c.advisoryServices ?? []).filter((s) => s.label?.trim());
     if (adv !== "tbd" && services.length)
@@ -343,11 +425,15 @@ export function conditionPendingIssues(c: ProposalSnapshotContractConditions): s
 export function contractConditionRows(
   c: ProposalSnapshotContractConditions,
 ): Array<[string, string]> {
-  return conditionSections(c).flatMap((s) => s.items.map((i): [string, string] => [i.label, i.value]));
+  return conditionSections(c).flatMap((s) =>
+    s.items.map((i): [string, string] => [i.label, i.value]),
+  );
 }
 
 /** Converte a linha do banco no formato publicado (mesmo mapeamento do servidor). */
-export function contractRowToSnapshot(v: Record<string, unknown> | null | undefined): ProposalSnapshotContractConditions {
+export function contractRowToSnapshot(
+  v: Record<string, unknown> | null | undefined,
+): ProposalSnapshotContractConditions {
   if (!v) return {};
   const n = (k: string) => (v[k] == null ? null : Number(v[k]));
   const t = (k: string) => (v[k] == null ? null : String(v[k]));
@@ -436,10 +522,18 @@ const COMPARED: Array<[string, string]> = [
   ["notice_period_days", "Aviso prévio"],
   ["maintenance_limit", "Manutenção"],
 ];
-const norm = (v: unknown) => (v == null || v === "" ? null : typeof v === "number" || /^-?\d+(\.\d+)?$/.test(String(v)) ? Number(v) : v);
+const norm = (v: unknown) =>
+  v == null || v === ""
+    ? null
+    : typeof v === "number" || /^-?\d+(\.\d+)?$/.test(String(v))
+      ? Number(v)
+      : v;
 
 /** Campos em que as condições atuais divergem do snapshot publicado. */
-export function conditionsDivergence(snapshotRow: ConditionRow, live: ConditionRow | null | undefined): string[] {
+export function conditionsDivergence(
+  snapshotRow: ConditionRow,
+  live: ConditionRow | null | undefined,
+): string[] {
   if (!live) return [];
   const out = new Set<string>();
   for (const [k, label] of COMPARED) if (norm(snapshotRow[k]) !== norm(live[k])) out.add(label);
@@ -450,5 +544,5 @@ export function ownerUseSummary(c: ProposalSnapshotContractConditions): string |
   const mode = c.ownerUseLimitMode as OwnerUseLimitMode | null | undefined;
   if (mode === "limited" && c.ownerUseLimitDays != null)
     return `Até ${c.ownerUseLimitDays} ${c.ownerUseLimitDays === 1 ? "dia" : "dias"}${c.ownerUseLimitPeriod ? ` ${c.ownerUseLimitPeriod}` : ""}`;
-  return mode ? OWNER_USE_LIMIT_LABELS[mode] ?? null : null;
+  return mode ? (OWNER_USE_LIMIT_LABELS[mode] ?? null) : null;
 }

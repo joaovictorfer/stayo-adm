@@ -1,7 +1,8 @@
 // Comodidades e itens do imóvel — catálogo de atalhos por tipo de ambiente.
 // Os itens padrão só simplificam; cada ambiente aceita itens livres.
 
-export type RoomKind = "cozinha" | "sala" | "quarto" | "banheiro" | "lavabo" | "servico" | "externa" | "geral" | "outro";
+export type RoomKind =
+  "cozinha" | "sala" | "quarto" | "banheiro" | "lavabo" | "servico" | "externa" | "geral" | "outro";
 
 export interface ItemDef {
   key: string;
@@ -64,8 +65,18 @@ export interface AmenitiesData {
 const climate: SectionDef = {
   title: "Climatização",
   items: [
-    { key: "ar_condicionado", label: "Ar-condicionado", options: ["Split", "Cassete"], company: true },
-    { key: "aquecedor", label: "Aquecedor", options: ["Ar-condicionado", "Calefação", "Aquecedor elétrico"], company: true },
+    {
+      key: "ar_condicionado",
+      label: "Ar-condicionado",
+      options: ["Split", "Cassete"],
+      company: true,
+    },
+    {
+      key: "aquecedor",
+      label: "Aquecedor",
+      options: ["Ar-condicionado", "Calefação", "Aquecedor elétrico"],
+      company: true,
+    },
   ],
 };
 
@@ -75,7 +86,9 @@ export const ROOM_SECTIONS: Record<RoomKind, SectionDef[]> = {
       title: "Eletrodomésticos",
       items: [
         {
-          key: "eletrodomesticos", label: "Eletrodomésticos", subAnswers: true,
+          key: "eletrodomesticos",
+          label: "Eletrodomésticos",
+          subAnswers: true,
           sub: [
             { key: "micro_ondas", label: "Micro-ondas" },
             { key: "forno_convencional", label: "Forno convencional" },
@@ -98,7 +111,9 @@ export const ROOM_SECTIONS: Record<RoomKind, SectionDef[]> = {
       items: [
         {
           // Um único grupo: cada subitem mantém a própria chave, então respostas antigas continuam valendo.
-          key: "utensilios_cozinha", label: "Utensílios", subAnswers: true,
+          key: "utensilios_cozinha",
+          label: "Utensílios",
+          subAnswers: true,
           sub: [
             { key: "abridor_de_vinho", label: "Abridor de vinho" },
             { key: "panelas", label: "Panelas" },
@@ -123,7 +138,9 @@ export const ROOM_SECTIONS: Record<RoomKind, SectionDef[]> = {
       items: [
         "Escorredor de pia",
         {
-          key: "limpeza", label: "Limpeza", subAnswers: true,
+          key: "limpeza",
+          label: "Limpeza",
+          subAnswers: true,
           sub: [
             { key: "lixeira", label: "Lixeira" },
             { key: "vassoura", label: "Vassoura" },
@@ -156,14 +173,25 @@ export const ROOM_SECTIONS: Record<RoomKind, SectionDef[]> = {
     },
   ],
   sala: [
-    { title: "Itens", items: [{ key: "televisao", label: "Televisão" }, { key: "sofa", label: "Sofá" }, { key: "mesa_jantar", label: "Mesa de jantar" }] },
+    {
+      title: "Itens",
+      items: [
+        { key: "televisao", label: "Televisão" },
+        { key: "sofa", label: "Sofá" },
+        { key: "mesa_jantar", label: "Mesa de jantar" },
+      ],
+    },
     climate,
   ],
   quarto: [
     {
       title: "Cama e itens",
       items: [
-        { key: "camas", label: "Camas", options: ["Solteiro", "Auxiliar", "Casal", "Queen", "King"] },
+        {
+          key: "camas",
+          label: "Camas",
+          options: ["Solteiro", "Auxiliar", "Casal", "Queen", "King"],
+        },
         { key: "televisao", label: "Televisão" },
         { key: "travesseiros", label: "Travesseiros", options: ["Alto", "Baixo"] },
       ],
@@ -171,51 +199,96 @@ export const ROOM_SECTIONS: Record<RoomKind, SectionDef[]> = {
     {
       title: "Enxoval",
       items: [
-        "Edredom", "Capa de edredom", "Lençol com elástico", "Lençol sem elástico", "Fronha",
-        "Capa de travesseiro impermeável", "Capa de colchão impermeável",
+        "Edredom",
+        "Capa de edredom",
+        "Lençol com elástico",
+        "Lençol sem elástico",
+        "Fronha",
+        "Capa de travesseiro impermeável",
+        "Capa de colchão impermeável",
       ].map((l) => ({ key: slug(l), label: l })),
     },
     climate,
   ],
   banheiro: [
-    { title: "Itens", items: ["Lixeira", "Decoração", "Secador de cabelo", "Toalheiro elétrico"].map((l) => ({ key: slug(l), label: l })) },
+    {
+      title: "Itens",
+      items: ["Lixeira", "Decoração", "Secador de cabelo", "Toalheiro elétrico"].map((l) => ({
+        key: slug(l),
+        label: l,
+      })),
+    },
   ],
   lavabo: [
-    { title: "Itens", items: ["Lixeira", "Decoração", "Porta-toalha"].map((l) => ({ key: slug(l), label: l })) },
+    {
+      title: "Itens",
+      items: ["Lixeira", "Decoração", "Porta-toalha"].map((l) => ({ key: slug(l), label: l })),
+    },
   ],
   servico: [
     {
       title: "Lavanderia",
       items: [
         {
-          key: "lavanderia", label: "Lavanderia", subAnswers: true,
+          key: "lavanderia",
+          label: "Lavanderia",
+          subAnswers: true,
           sub: [
             { key: "maquina_de_lavar", label: "Máquina de lavar" },
             { key: "maquina_lava_e_seca", label: "Máquina lava e seca" },
             { key: "maquina_de_secar", label: "Máquina de secar" },
           ],
         },
-        "Ferro de passar", "Tábua de passar", "Varal",
+        "Ferro de passar",
+        "Tábua de passar",
+        "Varal",
       ].map((l) => (typeof l === "string" ? { key: slug(l), label: l } : l)),
     },
   ],
-  externa: [{ title: "Itens", items: ["Mesa externa", "Cadeiras", "Espreguiçadeira"].map((l) => ({ key: slug(l), label: l })) }],
+  externa: [
+    {
+      title: "Itens",
+      items: ["Mesa externa", "Cadeiras", "Espreguiçadeira"].map((l) => ({
+        key: slug(l),
+        label: l,
+      })),
+    },
+  ],
   geral: [
     {
       title: "Instalações",
-      items: [{ key: "aquecimento_agua", label: "Aquecimento da água", options: ["Elétrico", "Boiler a gás"], company: true }],
+      items: [
+        {
+          key: "aquecimento_agua",
+          label: "Aquecimento da água",
+          options: ["Elétrico", "Boiler a gás"],
+          company: true,
+        },
+      ],
     },
   ],
   outro: [],
 };
 
 export const ROOM_KIND_LABEL: Record<RoomKind, string> = {
-  cozinha: "Cozinha", sala: "Sala", quarto: "Quarto", banheiro: "Banheiro", lavabo: "Lavabo", servico: "Área de serviço",
-  externa: "Área externa", geral: "Geral do imóvel", outro: "Outro ambiente",
+  cozinha: "Cozinha",
+  sala: "Sala",
+  quarto: "Quarto",
+  banheiro: "Banheiro",
+  lavabo: "Lavabo",
+  servico: "Área de serviço",
+  externa: "Área externa",
+  geral: "Geral do imóvel",
+  outro: "Outro ambiente",
 };
 
 export function slug(s: string) {
-  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
 }
 
 export function uid() {
@@ -230,20 +303,42 @@ export interface Composition {
 
 /** Persisted room composition is authoritative; absent composition retains legacy counts. */
 export function suiteCount(data: unknown, legacy: number | null = null): number | null {
-  if (!data || typeof data !== "object" || !("rooms" in data) || !Array.isArray(data.rooms)) return legacy;
-  return data.rooms.filter((r: unknown) => r && typeof r === "object" && "kind" in r && r.kind === "quarto" && "suite" in r && r.suite === true).length;
+  if (!data || typeof data !== "object" || !("rooms" in data) || !Array.isArray(data.rooms))
+    return legacy;
+  return data.rooms.filter(
+    (r: unknown) =>
+      r &&
+      typeof r === "object" &&
+      "kind" in r &&
+      r.kind === "quarto" &&
+      "suite" in r &&
+      r.suite === true,
+  ).length;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
-const mk = (kind: RoomKind, name: string): RoomState => ({ id: uid(), kind, name, items: {}, custom: [] });
+const mk = (kind: RoomKind, name: string): RoomState => ({
+  id: uid(),
+  kind,
+  name,
+  items: {},
+  custom: [],
+});
 
 /** Ambientes iniciais conforme a composição cadastrada. */
-export function defaultRooms(bedrooms: number | null | undefined, bathrooms?: number | null, lavatories?: number | null): RoomState[] {
-  return reconcileRooms([mk("cozinha", "Cozinha"), mk("sala", "Sala"), mk("geral", "Geral do imóvel")], {
-    bedrooms: Math.max(1, bedrooms ?? 1),
-    bathrooms: Math.max(1, bathrooms ?? 1),
-    lavatories: Math.max(0, lavatories ?? 0),
-  });
+export function defaultRooms(
+  bedrooms: number | null | undefined,
+  bathrooms?: number | null,
+  lavatories?: number | null,
+): RoomState[] {
+  return reconcileRooms(
+    [mk("cozinha", "Cozinha"), mk("sala", "Sala"), mk("geral", "Geral do imóvel")],
+    {
+      bedrooms: Math.max(1, bedrooms ?? 1),
+      bathrooms: Math.max(1, bathrooms ?? 1),
+      lavatories: Math.max(0, lavatories ?? 0),
+    },
+  );
 }
 
 function isEmpty(r: RoomState) {
@@ -296,7 +391,10 @@ export function roomProgress(room: RoomState) {
   const count = (items: Record<string, ItemState>, custom: CustomItem[]) =>
     Object.values(items).filter((i) => i.on).length + custom.length;
   const bath = room.suite && room.bath ? count(room.bath.items, room.bath.custom) : 0;
-  return { marked: count(room.items, room.custom) + bath, total: allDefs(room.kind).length + room.custom.length };
+  return {
+    marked: count(room.items, room.custom) + bath,
+    total: allDefs(room.kind).length + room.custom.length,
+  };
 }
 
 // ---- Equipamentos e instalações por ambiente (marca + instalador) ----
@@ -323,16 +421,23 @@ export const hasInstall = (kind: RoomKind) => kind !== "geral";
 export function installValue(room: RoomState, key: InstallKey, field: InstallField) {
   const v = room.install?.[key]?.[field];
   if (v !== undefined) return v;
-  return key === "moveis" && field === "installer" ? room.furnitureSupplier ?? "" : "";
+  return key === "moveis" && field === "installer" ? (room.furnitureSupplier ?? "") : "";
 }
 
 /**
  * Grava o campo no ambiente editado (marcado como manual) e replica para os
  * demais ambientes que ainda não tiveram esse campo ajustado manualmente.
  */
-export function setInstall(rooms: RoomState[], roomId: string, key: InstallKey, field: InstallField, value: string): RoomState[] {
-  const source = rooms.find((r) => r.install?.[key]?.source?.[field])?.install?.[key]?.source?.[field]
-    ?? rooms.find((r) => r.install?.[key]?.manual?.includes(field))?.id;
+export function setInstall(
+  rooms: RoomState[],
+  roomId: string,
+  key: InstallKey,
+  field: InstallField,
+  value: string,
+): RoomState[] {
+  const source =
+    rooms.find((r) => r.install?.[key]?.source?.[field])?.install?.[key]?.source?.[field] ??
+    rooms.find((r) => r.install?.[key]?.manual?.includes(field))?.id;
   const replicate = !source || source === roomId;
   const previous = rooms.find((r) => r.id === roomId);
   const previousValue = previous ? installValue(previous, key, field) : "";
@@ -342,22 +447,53 @@ export function setInstall(rooms: RoomState[], roomId: string, key: InstallKey, 
     const st = cur[key] ?? {};
     const isSource = r.id === roomId;
     if (!isSource && (!replicate || st.manual?.includes(field))) return r;
-    if (!isSource && installValue(r, key, field) && installValue(r, key, field) !== previousValue) return r;
+    if (!isSource && installValue(r, key, field) && installValue(r, key, field) !== previousValue)
+      return r;
     const manual = isSource ? Array.from(new Set([...(st.manual ?? []), field])) : st.manual;
-    const next = { ...r, install: { ...cur, [key]: { ...st, [field]: value, manual, source: { ...st.source, [field]: source ?? roomId } } } } as RoomState;
+    const next = {
+      ...r,
+      install: {
+        ...cur,
+        [key]: {
+          ...st,
+          [field]: value,
+          manual,
+          source: { ...st.source, [field]: source ?? roomId },
+        },
+      },
+    } as RoomState;
     if (key === "moveis" && field === "installer") next.furnitureSupplier = value || null;
     return next;
   });
 }
 
-export function setInstallationAnswer(rooms: RoomState[], roomId: string, key: InstallKey, on: boolean): RoomState[] {
+export function setInstallationAnswer(
+  rooms: RoomState[],
+  roomId: string,
+  key: InstallKey,
+  on: boolean,
+): RoomState[] {
   const itemKey = key === "ar" ? "ar_condicionado" : key === "aquecimento" ? "aquecedor" : "moveis";
   const source = rooms.find((r) => r.install?.[key]?.onSource)?.install?.[key]?.onSource;
   return rooms.map((r) => {
     if (!hasInstall(r.kind)) return r;
     const st = r.install?.[key] ?? {};
     const local = r.id === roomId;
-    if (!local && (on === false || (source && source !== roomId) || st.onManual || r.items[itemKey]?.on === false)) return r;
-    return { ...r, items: { ...r.items, [itemKey]: { ...r.items[itemKey], on } }, install: { ...r.install, [key]: { ...st, onSource: source ?? roomId, onManual: local || st.onManual === true } } };
+    if (
+      !local &&
+      (on === false ||
+        (source && source !== roomId) ||
+        st.onManual ||
+        r.items[itemKey]?.on === false)
+    )
+      return r;
+    return {
+      ...r,
+      items: { ...r.items, [itemKey]: { ...r.items[itemKey], on } },
+      install: {
+        ...r.install,
+        [key]: { ...st, onSource: source ?? roomId, onManual: local || st.onManual === true },
+      },
+    };
   });
 }

@@ -1,8 +1,14 @@
 export type GuideClassification = "essencial" | "recomendado" | "opcional";
 export type GuideAnswer = "nao_informado" | "ja_tenho" | "ja_comprei";
 export type GuideType = "utensilios" | "enxoval";
-export const guideBlock: Record<GuideType, "utensils_guide" | "guia_enxoval"> = { utensilios: "utensils_guide", enxoval: "guia_enxoval" };
-export const guideTitle: Record<GuideType, string> = { utensilios: "Guia de utensílios", enxoval: "Guia de enxoval" };
+export const guideBlock: Record<GuideType, "utensils_guide" | "guia_enxoval"> = {
+  utensilios: "utensils_guide",
+  enxoval: "guia_enxoval",
+};
+export const guideTitle: Record<GuideType, string> = {
+  utensilios: "Guia de utensílios",
+  enxoval: "Guia de enxoval",
+};
 export const guideDefaultCategories: Record<GuideType, string[]> = {
   utensilios: ["Cozinha", "Quartos", "Banheiros"],
   enxoval: ["Cama", "Banho", "Cozinha", "Complementos"],
@@ -31,7 +37,9 @@ export interface GuideRowState {
 }
 
 /** Situação de um item do guia do ponto de vista da equipe. */
-export function rowStatus(r: GuideRowState): "confirmar" | "concluido" | "faltando" | "nao_informado" {
+export function rowStatus(
+  r: GuideRowState,
+): "confirmar" | "concluido" | "faltando" | "nao_informado" {
   if (!r.answer || r.answer === "nao_informado") return "nao_informado";
   if (r.review === "pendente" || r.review === null) return "confirmar";
   if (r.review === "rejeitado") return "nao_informado";

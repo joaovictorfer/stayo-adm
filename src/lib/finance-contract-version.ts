@@ -7,7 +7,9 @@ type FinanceSource = { notes?: string | null; finance_contract_version?: string 
 
 /** Sem migração: o marcador convive com observações existentes e identifica a última leitura v1.2. */
 export function hasCurrentFinanceContract(row: FinanceSource | null | undefined) {
-  return row?.finance_contract_version === FINANCE_CONTRACT_VERSION || !!row?.notes?.includes(MARKER);
+  return (
+    row?.finance_contract_version === FINANCE_CONTRACT_VERSION || !!row?.notes?.includes(MARKER)
+  );
 }
 
 export function writeFinanceContractMarker(notes: string | null | undefined, current: boolean) {

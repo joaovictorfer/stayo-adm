@@ -21,11 +21,18 @@ describe("quadro-resumo das condições", () => {
     expect(f["Limpeza após o uso"]).toBe("R$ 250,00");
     expect(f["Limpeza após a cessão"]).toBe("R$ 250,00");
     expect(f["Cessão de uso"]).toBe("Permitida");
-    const s = conditionSections({ ownerUseLimitMode: "unlimited" }).find((x) => x.key === "owner_use");
+    const s = conditionSections({ ownerUseLimitMode: "unlimited" }).find(
+      (x) => x.key === "owner_use",
+    );
     expect(s?.note).toMatch(/reserva confirmada/);
   });
   it("R$ 300 com limite definido", () => {
-    const f = flat({ commercialCleaningFee: 300, ownerUseLimitMode: "limited", ownerUseLimitDays: 30, ownerUseLimitPeriod: "por ano" });
+    const f = flat({
+      commercialCleaningFee: 300,
+      ownerUseLimitMode: "limited",
+      ownerUseLimitDays: 30,
+      ownerUseLimitPeriod: "por ano",
+    });
     expect(f["Limite de uso próprio"]).toBe("Até 30 dias por ano");
     expect(f["Limpeza comercial"]).toBe("R$ 300,00");
   });

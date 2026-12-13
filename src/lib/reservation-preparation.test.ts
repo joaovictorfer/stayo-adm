@@ -7,6 +7,10 @@ it("preparação exige os cinco itens escolhidos", () => {
   expect(preparationState(rows, "a").count).toBe(5);
 });
 it("cada reserva tem seu próprio checklist", () => {
-  expect(preparationState([{ reservation_id: "a", item: "kit", checked: true }], "b").count).toBe(0);
-  expect(preparationState([{ reservation_id: "a", item: "kit", checked: false }], "a").count).toBe(0);
+  expect(preparationState([{ reservation_id: "a", item: "kit", checked: true }], "b").count).toBe(
+    0,
+  );
+  expect(preparationState([{ reservation_id: "a", item: "kit", checked: false }], "a").count).toBe(
+    0,
+  );
 });

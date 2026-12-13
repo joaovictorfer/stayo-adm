@@ -9,7 +9,14 @@ const snapshot = (pricing: "fixed" | "conditional", total: number): CommercialPr
   version: 2,
   opportunity: { code: "IMP-TEST", title: null },
   items: [
-    { description: "Implantação", quantity: 1, unitValue: 500, discount: 0, total: 500, pricing: "fixed" },
+    {
+      description: "Implantação",
+      quantity: 1,
+      unitValue: 500,
+      discount: 0,
+      total: 500,
+      pricing: "fixed",
+    },
     { description: "Limpeza pós-obra", quantity: 1, unitValue: total, discount: 0, total, pricing },
   ],
   total: 500 + total,
@@ -31,7 +38,9 @@ describe("apresentação publicada da limpeza pós-obra", () => {
     expect(result.cleaningDecision?.price).toMatch(/400,00/);
     expect(result.cleaningDecision?.help).toContain("paga pelo proprietário");
     expect(result.groups.fixedTotal).toBe(900);
-    expect(result.groups.fixed.filter((item) => /pós-obra/i.test(item.description))).toHaveLength(1);
+    expect(result.groups.fixed.filter((item) => /pós-obra/i.test(item.description))).toHaveLength(
+      1,
+    );
     expect(result.groups.pending).toHaveLength(0);
   });
 
