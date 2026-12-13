@@ -128,9 +128,8 @@ for (const viewport of viewports) {
     await page.getByRole("button", { name: /^Reuniões / }).click();
 
     // Sem Supabase, a agenda indisponível não pode aparecer como uma agenda vazia.
-    await expect(
-      page.getByText("Reuniões indisponíveis para o seu perfil.", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText("Agenda comercial desconectada.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Nenhuma reunião agendada.", { exact: true })).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
     await page.screenshot({
       path: `test-results/phase2b-${viewport.name}-detail.png`,

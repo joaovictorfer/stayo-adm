@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { compositionDivergences, countsFromRooms, divergenceSnapshot, resolveField } from "./field-sources";
+import {
+  compositionDivergences,
+  countsFromRooms,
+  divergenceSnapshot,
+  resolveField,
+} from "./field-sources";
 
 describe("selos e divergências do proprietário", () => {
   it("valor só no cadastro é Oficial; só no envio é Enviado; nenhum falta", () => {
@@ -13,7 +18,11 @@ describe("selos e divergências do proprietário", () => {
   it("valores diferentes mostram os dois e mantêm o oficial", () => {
     const r = resolveField("ana@a.com", "ana@b.com", "email");
     expect(r.value).toBe("ana@a.com");
-    expect(r.divergence).toEqual({ official: "ana@a.com", submitted: "ana@b.com", checking: false });
+    expect(r.divergence).toEqual({
+      official: "ana@a.com",
+      submitted: "ana@b.com",
+      checking: false,
+    });
   });
   it("'Usar oficial' some com a divergência, mas volta se o envio mudar", () => {
     const stored = { decision: "usar_oficial" as const, snapshot: divergenceSnapshot("A", "B") };
@@ -28,13 +37,24 @@ describe("selos e divergências do proprietário", () => {
 
 describe("composição: cadastro x coleta", () => {
   it("3 banheiros no cadastro e 2 na coleta gera divergência", () => {
-    const collected = countsFromRooms([{ kind: "quarto", suite: true }, { kind: "quarto" }, { kind: "banheiro" }]);
+    const collected = countsFromRooms([
+      { kind: "quarto", suite: true },
+      { kind: "quarto" },
+      { kind: "banheiro" },
+    ]);
     expect(collected).toEqual({ bedrooms: 2, bathrooms: 2, lavatories: 0 });
     const d = compositionDivergences({ bedrooms: 2, bathrooms: 3, lavatories: 0 }, collected);
     expect(d).toEqual([{ key: "bathrooms", label: "Banheiros", registered: 3, collected: 2 }]);
   });
   it("sem coleta ou campo vazio no cadastro não acusa divergência", () => {
-    expect(compositionDivergences({ bedrooms: 2, bathrooms: 3, lavatories: null }, null)).toEqual([]);
-    expect(compositionDivergences({ bedrooms: null, bathrooms: 2, lavatories: null }, { bedrooms: 3, bathrooms: 2, lavatories: 1 })).toEqual([]);
+    expect(compositionDivergences({ bedrooms: 2, bathrooms: 3, lavatories: null }, null)).toEqual(
+      [],
+    );
+    expect(
+      compositionDivergences(
+        { bedrooms: null, bathrooms: 2, lavatories: null },
+        { bedrooms: 3, bathrooms: 2, lavatories: 1 },
+      ),
+    ).toEqual([]);
   });
 });

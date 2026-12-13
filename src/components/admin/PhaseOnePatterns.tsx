@@ -61,7 +61,12 @@ export function ModuleTabs<T extends string>({
   );
 }
 
-export function PortfolioMetric({ icon: Icon, value, label, tone = "neutral" }: {
+export function PortfolioMetric({
+  icon: Icon,
+  value,
+  label,
+  tone = "neutral",
+}: {
   icon: ComponentType<{ className?: string }>;
   value: ReactNode;
   label: string;
@@ -69,13 +74,22 @@ export function PortfolioMetric({ icon: Icon, value, label, tone = "neutral" }: 
 }) {
   return (
     <div className={cn("portfolio-metric", `is-${tone}`)}>
-      <span className="portfolio-metric-icon"><Icon aria-hidden="true" /></span>
-      <div className="min-w-0"><strong>{value}</strong><p>{label}</p></div>
+      <span className="portfolio-metric-icon">
+        <Icon aria-hidden="true" />
+      </span>
+      <div className="min-w-0">
+        <strong>{value}</strong>
+        <p>{label}</p>
+      </div>
     </div>
   );
 }
 
-export function CompactSearch({ value, onChange, placeholder }: {
+export function CompactSearch({
+  value,
+  onChange,
+  placeholder,
+}: {
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
@@ -83,7 +97,12 @@ export function CompactSearch({ value, onChange, placeholder }: {
   return (
     <label className="phase-search">
       <Search aria-hidden="true" />
-      <input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} type="search" />
+      <input
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        type="search"
+      />
     </label>
   );
 }

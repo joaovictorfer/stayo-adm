@@ -63,7 +63,8 @@ export async function deleteImplementation(implementationId: string, confirmCode
   const prefix = `implementations/${implementationId}/`;
   const { data: files } = await client.storage.from(BUCKET).list(prefix.slice(0, -1));
   const paths = (files ?? []).map((f) => `${prefix}${f.name}`);
-  if (row?.cover_image?.startsWith(prefix) && !paths.includes(row.cover_image)) paths.push(row.cover_image);
+  if (row?.cover_image?.startsWith(prefix) && !paths.includes(row.cover_image))
+    paths.push(row.cover_image);
   if (paths.length) await client.storage.from(BUCKET).remove(paths);
 }
 
@@ -276,9 +277,12 @@ export async function listImplementationCoverUrls(ids: string[]): Promise<Record
     .select("id, cover_image, condominium_id")
     .in("id", ids);
   if (error) throw error;
-  const condoIds = [...new Set((rows ?? []).map((r) => r.condominium_id).filter(Boolean))] as string[];
+  const condoIds = [
+    ...new Set((rows ?? []).map((r) => r.condominium_id).filter(Boolean)),
+  ] as string[];
   const condos = condoIds.length
-    ? ((await client.from("admin_condominiums").select("id, cover_image").in("id", condoIds)).data ?? [])
+    ? ((await client.from("admin_condominiums").select("id, cover_image").in("id", condoIds))
+        .data ?? [])
     : [];
   const condoPath = new Map(condos.map((c) => [c.id, c.cover_image as string | null]));
   const wanted: [string, string][] = [];
@@ -290,7 +294,10 @@ export async function listImplementationCoverUrls(ids: string[]): Promise<Record
     if (path) wanted.push([r.id, path]);
   }
   if (!wanted.length) return {};
-  const { data } = await client.storage.from(BUCKET).createSignedUrls(wanted.map(([, p]) => p), 3600);
+  const { data } = await client.storage.from(BUCKET).createSignedUrls(
+    wanted.map(([, p]) => p),
+    3600,
+  );
   const out: Record<string, string> = {};
   wanted.forEach(([id], i) => {
     const url = data?.[i]?.signedUrl;

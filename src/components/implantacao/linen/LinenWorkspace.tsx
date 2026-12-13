@@ -24,7 +24,15 @@ import {
   openLinenDocument,
   uploadLinenEvidence,
 } from "@/lib/api/core-client";
-import { brl, linenNeeds, linenPayloadSchema, allocateLinen, linenMatches, linenDocumentDifferences, type LinenPayload } from "@/lib/linen";
+import {
+  brl,
+  linenNeeds,
+  linenPayloadSchema,
+  allocateLinen,
+  linenMatches,
+  linenDocumentDifferences,
+  type LinenPayload,
+} from "@/lib/linen";
 import { GuidePanel } from "../guide/GuidePanel";
 type Doc = {
   id: string;
@@ -116,10 +124,7 @@ export function LinenWorkspace({ implementationId }: { implementationId: string 
       ),
     )) {
       const p = linenPayloadSchema.parse(d.payload);
-      const i = p.items.findIndex(
-        (x) =>
-          linenMatches(x, name, size),
-      );
+      const i = p.items.findIndex((x) => linenMatches(x, name, size));
       if (i >= 0) return Math.round((allocateLinen(p)[i] ?? 0) / (p.items[i]?.quantity ?? 1));
     }
     return null;
@@ -131,8 +136,15 @@ export function LinenWorkspace({ implementationId }: { implementationId: string 
   });
   const estimate = rows.reduce((s, n) => s + (n.price ?? 0) * n.missing, 0),
     uncoted = rows.filter((n) => n.missing && n.price === null).length;
-  const quote = docs.find(d => d.kind === "quote");
-  const differences = quote ? confirmed.flatMap(d => linenDocumentDifferences(linenPayloadSchema.parse(d.payload), linenPayloadSchema.parse(quote.payload))) : [];
+  const quote = docs.find((d) => d.kind === "quote");
+  const differences = quote
+    ? confirmed.flatMap((d) =>
+        linenDocumentDifferences(
+          linenPayloadSchema.parse(d.payload),
+          linenPayloadSchema.parse(quote.payload),
+        ),
+      )
+    : [];
   return (
     <div className="space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -149,8 +161,33 @@ export function LinenWorkspace({ implementationId }: { implementationId: string 
           {data.rooms.rooms.length} ambientes cadastrados
         </span>
       </header>
-      {data.rooms.rooms.some(r => r.kind === "quarto" && !Object.values(r.items["travesseiros"]?.opts ?? {}).some(v => v > 0)) && <p className="text-sm text-muted-foreground">Estimativa parcial das camas cadastradas: falta especificar travesseiros e conferir o enxoval compatível com a união de 1,76 m; a queen padrão tem 1,58 m. O custo real do pedido permanece separado.</p>}
-      {differences.length > 0 && (tab === "documents" || tab === "receipts") && <details className="rounded-lg border border-destructive/30 bg-muted p-3"><summary className="cursor-pointer text-sm font-medium">Conferir orçamento × pedido · {differences.length} diferenças</summary><ul className="mt-2 space-y-2 text-xs text-muted-foreground">{differences.map((d,i)=><li key={i}>{d}</li>)}<li>Confira a identificação: bordado no orçamento e bandeira no pedido não são equivalentes automaticamente.</li></ul></details>}
+      {data.rooms.rooms.some(
+        (r) =>
+          r.kind === "quarto" &&
+          !Object.values(r.items["travesseiros"]?.opts ?? {}).some((v) => v > 0),
+      ) && (
+        <p className="text-sm text-muted-foreground">
+          Estimativa parcial das camas cadastradas: falta especificar travesseiros e conferir o
+          enxoval compatível com a união de 1,76 m; a queen padrão tem 1,58 m. O custo real do
+          pedido permanece separado.
+        </p>
+      )}
+      {differences.length > 0 && (tab === "documents" || tab === "receipts") && (
+        <details className="rounded-lg border border-destructive/30 bg-muted p-3">
+          <summary className="cursor-pointer text-sm font-medium">
+            Conferir orçamento × pedido · {differences.length} diferenças
+          </summary>
+          <ul className="mt-2 space-y-2 text-xs text-muted-foreground">
+            {differences.map((d, i) => (
+              <li key={i}>{d}</li>
+            ))}
+            <li>
+              Confira a identificação: bordado no orçamento e bandeira no pedido não são
+              equivalentes automaticamente.
+            </li>
+          </ul>
+        </details>
+      )}
       <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
           {
@@ -716,10 +753,17 @@ export function LinenWorkspace({ implementationId }: { implementationId: string 
               if (evidenceFile) {
                 setSavingEvidence(true);
                 try {
-                  const form = new FormData(); form.set("implementationId", implementationId); form.set("file", evidenceFile);
+                  const form = new FormData();
+                  form.set("implementationId", implementationId);
+                  form.set("file", evidenceFile);
                   evidencePath = await uploadEvidence({ data: form });
-                } catch (e) { toast.error(e instanceof Error ? e.message : "Foto não salva."); setSavingEvidence(false); return; }
-                setSavingEvidence(false); setEvidenceFile(null);
+                } catch (e) {
+                  toast.error(e instanceof Error ? e.message : "Foto não salva.");
+                  setSavingEvidence(false);
+                  return;
+                }
+                setSavingEvidence(false);
+                setEvidenceFile(null);
               }
               if (receipt)
                 mutation.mutate({
@@ -737,7 +781,15 @@ export function LinenWorkspace({ implementationId }: { implementationId: string 
           >
             Registrar conferência
           </Button>
-          <label className="text-sm">Foto da entrega (opcional)<Input aria-label="Foto da entrega" type="file" accept="image/jpeg,image/png" onChange={e=>setEvidenceFile(e.target.files?.[0]??null)}/></label>
+          <label className="text-sm">
+            Foto da entrega (opcional)
+            <Input
+              aria-label="Foto da entrega"
+              type="file"
+              accept="image/jpeg,image/png"
+              onChange={(e) => setEvidenceFile(e.target.files?.[0] ?? null)}
+            />
+          </label>
         </DialogContent>
       </Dialog>
       <Dialog

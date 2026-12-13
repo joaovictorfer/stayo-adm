@@ -74,12 +74,24 @@ function ProductsPage() {
         ) : (
           <div className="grid gap-3 p-3 sm:grid-cols-2 xl:grid-cols-3">
             {rows.map((p) => (
-              <Link key={p.id} to="/produtos/$id" params={{ id: p.id }} className="overflow-hidden rounded-xl border border-[var(--stayo-border)] bg-[var(--stayo-surface)] transition hover:-translate-y-0.5">
+              <Link
+                key={p.id}
+                to="/produtos/$id"
+                params={{ id: p.id }}
+                className="overflow-hidden rounded-xl border border-[var(--stayo-border)] bg-[var(--stayo-surface)] transition hover:-translate-y-0.5"
+              >
                 <PropertyVisual label={p.category ?? "Serviço"} />
                 <div className="space-y-1 p-3">
                   <b className="block truncate text-sm">{p.name}</b>
-                  <small className="block text-[var(--admin-muted)]">{formatMoney(p.price, p.currency) ?? "Preço a definir"}{p.unit ? ` / ${p.unit}` : ""}</small>
-                  <span className={`inline-block rounded-full px-2 py-0.5 text-[11px] ${p.active ? "bg-[var(--stayo-forest-soft)] text-[var(--stayo-forest)]" : "bg-[var(--stayo-gold-soft)]"}`}>{p.active ? "Disponível" : "Indisponível"}</span>
+                  <small className="block text-[var(--admin-muted)]">
+                    {formatMoney(p.price, p.currency) ?? "Preço a definir"}
+                    {p.unit ? ` / ${p.unit}` : ""}
+                  </small>
+                  <span
+                    className={`inline-block rounded-full px-2 py-0.5 text-[11px] ${p.active ? "bg-[var(--stayo-forest-soft)] text-[var(--stayo-forest)]" : "bg-[var(--stayo-gold-soft)]"}`}
+                  >
+                    {p.active ? "Disponível" : "Indisponível"}
+                  </span>
                 </div>
               </Link>
             ))}

@@ -9,7 +9,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { MoneyInput, formatMoneyText, parseMoneyText } from "@/components/ui/money-input";
+import { MoneyInput } from "@/components/ui/money-input";
+import { formatMoneyText, parseMoneyText } from "@/lib/money-input";
 import { BrazilianDateInput } from "@/components/ui/brazilian-date-input";
 import { assignRoutine, markClean, markDirty, type CleaningRow } from "@/lib/api/op-cleaning-api";
 import { formatCalendarDate } from "@/lib/local-date";

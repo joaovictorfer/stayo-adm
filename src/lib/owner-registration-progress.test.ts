@@ -20,8 +20,17 @@ describe("computeRegistrationProgress", () => {
     expect(r.pending.map((p) => p.key)).toEqual(["owner", "property", "platforms", "prep"]);
   });
   it("parcial e apagar dado obrigatório reduz", () => {
-    const partial = computeRegistrationProgress({ ...full, property: { done: 3, total: 7 }, platformsDone: false });
-    const after = computeRegistrationProgress({ ...full, owner: { done: 15, total: 16 }, property: { done: 3, total: 7 }, platformsDone: false });
+    const partial = computeRegistrationProgress({
+      ...full,
+      property: { done: 3, total: 7 },
+      platformsDone: false,
+    });
+    const after = computeRegistrationProgress({
+      ...full,
+      owner: { done: 15, total: 16 },
+      property: { done: 3, total: 7 },
+      platformsDone: false,
+    });
     expect(after.percent).toBeLessThan(partial.percent);
     expect(after.pending[0]?.key).toBe("owner");
   });
@@ -34,7 +43,10 @@ describe("computeRegistrationProgress", () => {
     expect(computeRegistrationProgress({ ...full, prepAnswers: null }).percent).toBeLessThan(100);
   });
   it("quase completo não arredonda para 100", () => {
-    const r = computeRegistrationProgress({ ...full, prepAnswers: [...Array(199).fill("tenho"), null] });
+    const r = computeRegistrationProgress({
+      ...full,
+      prepAnswers: [...Array(199).fill("tenho"), null],
+    });
     expect(r.percent).toBe(99);
   });
   it("completo = 100 (N/A conta como resposta)", () => {

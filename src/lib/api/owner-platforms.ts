@@ -5,7 +5,10 @@ export type DistributionChannel = "airbnb" | "booking" | "decolar" | "direct";
 
 export const ALL_CHANNELS: DistributionChannel[] = ["airbnb", "booking", "decolar", "direct"];
 
-export const OPTIONAL_CHANNELS: Array<{ key: Exclude<DistributionChannel, "airbnb">; label: string }> = [
+export const OPTIONAL_CHANNELS: Array<{
+  key: Exclude<DistributionChannel, "airbnb">;
+  label: string;
+}> = [
   { key: "booking", label: "Booking.com" },
   { key: "decolar", label: "Decolar" },
   { key: "direct", label: "Reservas diretas STAYO" },
@@ -46,7 +49,10 @@ export function isValidEmail(value: string): boolean {
  * `null` = todas as plataformas liberadas (comportamento histórico dos imóveis
  * já cadastrados). Airbnb é sempre permitido: a operação não anuncia sem ele.
  */
-export function isChannelAllowed(channel: DistributionChannel, allowed: DistributionChannel[] | null | undefined): boolean {
+export function isChannelAllowed(
+  channel: DistributionChannel,
+  allowed: DistributionChannel[] | null | undefined,
+): boolean {
   if (allowed == null) return true;
   return channel === "airbnb" || allowed.includes(channel);
 }
@@ -136,8 +142,12 @@ export async function getImplementationPlatforms(implementationId: string): Prom
     distribution_channels: toChannels(data?.distribution_channels),
     airbnb_account_email: data?.airbnb_account_email ? String(data.airbnb_account_email) : null,
     allowed_channels: toChannels(data?.allowed_channels),
-    distribution_updated_at: data?.distribution_updated_at ? String(data.distribution_updated_at) : null,
-    distribution_updated_by: data?.distribution_updated_by ? String(data.distribution_updated_by) : null,
+    distribution_updated_at: data?.distribution_updated_at
+      ? String(data.distribution_updated_at)
+      : null,
+    distribution_updated_by: data?.distribution_updated_by
+      ? String(data.distribution_updated_by)
+      : null,
   };
 }
 

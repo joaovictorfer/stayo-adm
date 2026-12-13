@@ -1,13 +1,30 @@
 import { describe, expect, it } from "vitest";
 import {
-  STAYO_STANDARD, checkAccept, classifyChange, conditionsComplete, initialStandardPatch, requiresReconfirmation,
-  resetToStandardPatch, standardExceptions, versionShownOnLink, type ProposalVersionLite, type VersionSnap,
+  STAYO_STANDARD,
+  checkAccept,
+  classifyChange,
+  conditionsComplete,
+  initialStandardPatch,
+  requiresReconfirmation,
+  resetToStandardPatch,
+  standardExceptions,
+  versionShownOnLink,
+  type ProposalVersionLite,
+  type VersionSnap,
 } from "./commercial-standard";
 
 const snap = (cc: Record<string, unknown>, extra: Partial<VersionSnap> = {}): VersionSnap => ({
-  total: 500, items: [{ description: "Implantação", total: 500 }], contractConditions: cc, ...extra,
+  total: 500,
+  items: [{ description: "Implantação", total: 500 }],
+  contractConditions: cc,
+  ...extra,
 });
-const base = { administrationFee: 20, durationMonths: 6, turnoverCleaningFee: 250, payoutRule: "Até o dia 10" };
+const base = {
+  administrationFee: 20,
+  durationMonths: 6,
+  turnoverCleaningFee: 250,
+  payoutRule: "Até o dia 10",
+};
 
 describe("padrão comercial STAYO", () => {
   it("inicia com 20%, 12 meses, R$ 250 pago pelo hóspede e limpeza de implantação", () => {
@@ -44,19 +61,37 @@ describe("padrão comercial STAYO", () => {
 });
 
 describe("versões e aceite", () => {
-  const v = (id: string, version: number, status: ProposalVersionLite["status"], s: VersionSnap | null = snap(base)): ProposalVersionLite => ({ id, version, status, snapshot: s });
+  const v = (
+    id: string,
+    version: number,
+    status: ProposalVersionLite["status"],
+    s: VersionSnap | null = snap(base),
+  ): ProposalVersionLite => ({ id, version, status, snapshot: s });
 
   it("antes do aceite o link mostra a última versão, nunca o rascunho", () => {
-    expect(versionShownOnLink([v("a", 1, "superseded"), v("b", 2, "published"), v("c", 3, "draft", null)])?.id).toBe("b");
+    expect(
+      versionShownOnLink([
+        v("a", 1, "superseded"),
+        v("b", 2, "published"),
+        v("c", 3, "draft", null),
+      ])?.id,
+    ).toBe("b");
   });
   it("depois do aceite, mudança de valor exige nova confirmação", () => {
     const vs = [v("a", 1, "accepted")];
     expect(requiresReconfirmation(vs, snap({ ...base, administrationFee: 18 }))).toBe(true);
-    expect(requiresReconfirmation(vs, snap(base, { total: 600, items: [{ description: "Implantação", total: 600 }] }))).toBe(true);
+    expect(
+      requiresReconfirmation(
+        vs,
+        snap(base, { total: 600, items: [{ description: "Implantação", total: 600 }] }),
+      ),
+    ).toBe(true);
   });
   it("mudança só de texto de cláusula não exige nova confirmação", () => {
     expect(classifyChange(snap(base), snap({ ...base, payoutRule: "Até o dia 5" }))).toBe("text");
-    expect(requiresReconfirmation([v("a", 1, "accepted")], snap({ ...base, payoutRule: "Até o dia 5" }))).toBe(false);
+    expect(
+      requiresReconfirmation([v("a", 1, "accepted")], snap({ ...base, payoutRule: "Até o dia 5" })),
+    ).toBe(false);
   });
   it("sem nenhuma mudança não gera versão", () => {
     expect(classifyChange(snap(base, { version: 1 }), snap(base, { version: 2 }))).toBe("none");

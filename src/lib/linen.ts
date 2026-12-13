@@ -23,30 +23,57 @@ export const linenPayloadSchema = z.object({
 export type LinenPayload = z.infer<typeof linenPayloadSchema>;
 export const brl = (c: number) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(c / 100);
-const normalize = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const normalize = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
 export function linenMatches(item: LinenPayload["items"][number], name: string, size: string) {
-  const text = normalize(item.name + " " + item.category), wanted = normalize(name);
+  const text = normalize(item.name + " " + item.category),
+    wanted = normalize(name);
   const bed = normalize(size === "Auxiliar" ? "Solteiro" : size);
-  const category = wanted === "lencol com elastico" ? /lencol/.test(text) && /elastico/.test(text)
-    : wanted === "pillow top de unificacao" ? /uniao/.test(text) && /pillow/.test(text)
-    : wanted === "lencol sem elastico" ? /lencol/.test(text) && !/elastico/.test(text)
-    : wanted === "edredom" ? /edredom/.test(text) && !/capa|duvet/.test(text)
-    : wanted === "capa de edredom" ? /duvet|capa.*edredom/.test(text)
-    : wanted === "protetor de colchao" ? /protetor.*colchao/.test(text)
-    : wanted === "protetor de travesseiro" ? /protetor.*travesseiro/.test(text)
-    : wanted === "travesseiro" ? /travesseiro/.test(text) && !/protetor|capa/.test(text)
-    : wanted === "fronha" ? /fronha/.test(text) : false;
-  return category && (wanted === "pillow top de unificacao" || size.startsWith("0,50") || normalize(item.name).includes(bed));
+  const category =
+    wanted === "lencol com elastico"
+      ? /lencol/.test(text) && /elastico/.test(text)
+      : wanted === "pillow top de unificacao"
+        ? /uniao/.test(text) && /pillow/.test(text)
+        : wanted === "lencol sem elastico"
+          ? /lencol/.test(text) && !/elastico/.test(text)
+          : wanted === "edredom"
+            ? /edredom/.test(text) && !/capa|duvet/.test(text)
+            : wanted === "capa de edredom"
+              ? /duvet|capa.*edredom/.test(text)
+              : wanted === "protetor de colchao"
+                ? /protetor.*colchao/.test(text)
+                : wanted === "protetor de travesseiro"
+                  ? /protetor.*travesseiro/.test(text)
+                  : wanted === "travesseiro"
+                    ? /travesseiro/.test(text) && !/protetor|capa/.test(text)
+                    : wanted === "fronha"
+                      ? /fronha/.test(text)
+                      : false;
+  return (
+    category &&
+    (wanted === "pillow top de unificacao" ||
+      size.startsWith("0,50") ||
+      normalize(item.name).includes(bed))
+  );
 }
 export function linenDocumentDifferences(order: LinenPayload, quote: LinenPayload) {
   return order.items.flatMap((item, index) => {
     const before = quote.items[index];
     if (!before) return [`${item.name}: ausente no orçamento`];
     const changes: string[] = [];
-    if (normalize(item.size).replace(/\s/g, "") !== normalize(before.size).replace(/\s/g, "")) changes.push(`medidas: ${before.size || "não informadas"} → ${item.size || "não informadas"}`);
-    if (normalize(item.color) !== normalize(before.color)) changes.push(`cor: ${before.color || "não informada"} → ${item.color || "não informada"}`);
-    if (item.quantity !== before.quantity) changes.push(`quantidade: ${before.quantity} → ${item.quantity}`);
-    if (item.unitCents !== before.unitCents) changes.push(`unitário: ${brl(before.unitCents)} → ${brl(item.unitCents)}`);
+    if (normalize(item.size).replace(/\s/g, "") !== normalize(before.size).replace(/\s/g, ""))
+      changes.push(
+        `medidas: ${before.size || "não informadas"} → ${item.size || "não informadas"}`,
+      );
+    if (normalize(item.color) !== normalize(before.color))
+      changes.push(`cor: ${before.color || "não informada"} → ${item.color || "não informada"}`);
+    if (item.quantity !== before.quantity)
+      changes.push(`quantidade: ${before.quantity} → ${item.quantity}`);
+    if (item.unitCents !== before.unitCents)
+      changes.push(`unitário: ${brl(before.unitCents)} → ${brl(item.unitCents)}`);
     return changes.length ? [`${item.name}: ${changes.join("; ")}`] : [];
   });
 }
@@ -108,8 +135,17 @@ export function linenNeeds(data: AmenitiesData) {
           required: count * 2,
         });
     }
-    if (room.items?.["unificacao_solteiros"]?.on && (room.items?.["camas"]?.opts?.["Solteiro"] ?? 0) >= 2) {
-      result.push({ key: `${room.id}:unificacao:pillow`, room: room.name, name: "Pillow top de unificação", size: "1,76 × 1,88 — conforme pedido", required: Math.floor((room.items?.["camas"]?.opts?.["Solteiro"] ?? 0) / 2) });
+    if (
+      room.items?.["unificacao_solteiros"]?.on &&
+      (room.items?.["camas"]?.opts?.["Solteiro"] ?? 0) >= 2
+    ) {
+      result.push({
+        key: `${room.id}:unificacao:pillow`,
+        room: room.name,
+        name: "Pillow top de unificação",
+        size: "1,76 × 1,88 — conforme pedido",
+        required: Math.floor((room.items?.["camas"]?.opts?.["Solteiro"] ?? 0) / 2),
+      });
     }
     const pillows = Object.values(room.items?.["travesseiros"]?.opts ?? {}).reduce(
       (a, b) => a + b,

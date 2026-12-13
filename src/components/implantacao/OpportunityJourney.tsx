@@ -20,12 +20,12 @@ import { toast } from "sonner";
 import { Button } from "../ui/button";
 import { PostalCodeInput } from "../ui/postal-code-input";
 import { Checkbox } from "../ui/checkbox";
+import { CondominiumForm } from "../condominios/CondominiumForm";
 import {
-  CondominiumForm,
   emptyCondominiumForm,
   inputFromForm,
   type CondominiumFormValues,
-} from "../condominios/CondominiumForm";
+} from "@/lib/condominium-form";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -878,10 +878,12 @@ function PreparationWorkspace({ implementationId }: { implementationId: string }
           className="grid grid-cols-2 gap-1 rounded-[var(--radius-control)] border p-1"
           style={{ borderColor: "var(--stayo-border)" }}
         >
-          {([
-            ["now", "Conferir agora"],
-            ["later", "Completar depois"],
-          ] as const).map(([value, label]) => {
+          {(
+            [
+              ["now", "Conferir agora"],
+              ["later", "Completar depois"],
+            ] as const
+          ).map(([value, label]) => {
             const active = mode === value;
             return (
               <button
@@ -908,7 +910,10 @@ function PreparationWorkspace({ implementationId }: { implementationId: string }
         </div>
       )}
       {mode === "later" && (
-        <p className="border-t px-4 py-3 text-sm sm:px-5" style={{ borderColor: "var(--stayo-border)", ...muted }}>
+        <p
+          className="border-t px-4 py-3 text-sm sm:px-5"
+          style={{ borderColor: "var(--stayo-border)", ...muted }}
+        >
           Tudo bem. O inventário fica disponível na aba Implantação da ficha.
         </p>
       )}
@@ -916,17 +921,10 @@ function PreparationWorkspace({ implementationId }: { implementationId: string }
   );
 }
 
-
-function JourneyActions({
-  implementation,
-}: {
-  implementation: ImplementationProject;
-}) {
+function JourneyActions({ implementation }: { implementation: ImplementationProject }) {
   const locked =
     implementation.status === "ativo" ||
-    Boolean(
-      (implementation as { corePropertyId?: string | null }).corePropertyId,
-    );
+    Boolean((implementation as { corePropertyId?: string | null }).corePropertyId);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -1031,10 +1029,7 @@ function TextField({
         style={inputStyle}
       />
       {error && (
-        <span
-          className="mt-1 block text-xs"
-          style={{ color: "var(--stayo-danger)" }}
-        >
+        <span className="mt-1 block text-xs" style={{ color: "var(--stayo-danger)" }}>
           {error}
         </span>
       )}
@@ -1088,12 +1083,8 @@ function Chips<T extends string>({
             onClick={() => onChange(o.value)}
             className="min-h-11 rounded-full border px-4 text-sm font-medium transition"
             style={{
-              borderColor: active
-                ? "var(--stayo-forest)"
-                : "var(--stayo-border)",
-              backgroundColor: active
-                ? "var(--stayo-forest)"
-                : "var(--stayo-surface)",
+              borderColor: active ? "var(--stayo-forest)" : "var(--stayo-border)",
+              backgroundColor: active ? "var(--stayo-forest)" : "var(--stayo-surface)",
               color: active ? "var(--primary-foreground)" : "var(--stayo-ink)",
             }}
           >
@@ -1224,19 +1215,11 @@ function PropertyQuestions({
   const queryClient = useQueryClient();
   const condominiumsQ = useQuery(adminCondominiumsListQuery());
   const condominiums = condominiumsQ.data ?? [];
-  const [selectedId, setSelectedId] = useState<string | null>(
-    initialCondominiumId,
-  );
+  const [selectedId, setSelectedId] = useState<string | null>(initialCondominiumId);
   const [mode, setMode] = useState<"search" | "condo" | "standalone">(
-    initialCondominiumId
-      ? "condo"
-      : v.address && !v.condominium_name
-        ? "standalone"
-        : "search",
+    initialCondominiumId ? "condo" : v.address && !v.condominium_name ? "standalone" : "search",
   );
-  const [search, setSearch] = useState(
-    initialCondominiumId ? "" : v.condominium_name,
-  );
+  const [search, setSearch] = useState(initialCondominiumId ? "" : v.condominium_name);
   const [creating, setCreating] = useState(false);
   const [newCondo, setNewCondo] = useState<CondominiumFormValues>(() => ({
     ...emptyCondominiumForm,
@@ -1255,9 +1238,7 @@ function PropertyQuestions({
   const filtered = condominiums
     .filter((item) => {
       const term = normalize(search);
-      return (
-        !term || normalize(`${item.name} ${item.city ?? ""}`).includes(term)
-      );
+      return !term || normalize(`${item.name} ${item.city ?? ""}`).includes(term);
     })
     .slice(0, 6);
 
@@ -1275,15 +1256,12 @@ function PropertyQuestions({
       set("city", condominium.city ?? "");
       set("postal_code", condominium.postalCode ?? "");
       if (!(await flush())) {
-        toast.error(
-          "Condomínio vinculado, mas o endereço ainda não sincronizou.",
-        );
+        toast.error("Condomínio vinculado, mas o endereço ainda não sincronizou.");
       }
       void queryClient.invalidateQueries({ queryKey: ["implementations"] });
     } catch (error) {
       toast.error("Não foi possível vincular o condomínio", {
-        description:
-          error instanceof Error ? error.message : "Tente novamente.",
+        description: error instanceof Error ? error.message : "Tente novamente.",
       });
     } finally {
       setSavingCondo(false);
@@ -1303,8 +1281,7 @@ function PropertyQuestions({
       void queryClient.invalidateQueries({ queryKey: ["implementations"] });
     } catch (error) {
       toast.error("Não foi possível atualizar o imóvel", {
-        description:
-          error instanceof Error ? error.message : "Tente novamente.",
+        description: error instanceof Error ? error.message : "Tente novamente.",
       });
     } finally {
       setSavingCondo(false);
@@ -1333,14 +1310,12 @@ function PropertyQuestions({
     setSavingCondo(true);
     setNewCondoError(null);
     try {
-      const created = await adminApi.condominiums.create(
-        inputFromForm(newCondo),
-      );
+      const created = await adminApi.condominiums.create(inputFromForm(newCondo));
       queryClient.setQueryData<AdminCondominium[]>(
         ["admin", "condominiums", "list"],
         (current = []) =>
-          [...current.filter((item) => item.id !== created.id), created].sort(
-            (a, b) => a.name.localeCompare(b.name, "pt-BR"),
+          [...current.filter((item) => item.id !== created.id), created].sort((a, b) =>
+            a.name.localeCompare(b.name, "pt-BR"),
           ),
       );
       setCreating(false);
@@ -1349,9 +1324,7 @@ function PropertyQuestions({
       toast.success("Condomínio cadastrado");
     } catch (error) {
       setNewCondoError(
-        error instanceof Error
-          ? error.message
-          : "Não foi possível cadastrar o condomínio.",
+        error instanceof Error ? error.message : "Não foi possível cadastrar o condomínio.",
       );
     } finally {
       setSavingCondo(false);
@@ -1366,11 +1339,7 @@ function PropertyQuestions({
           ? "4"
           : v.bedrooms
         : "";
-  const capacityValue = v.capacity
-    ? Number(v.capacity) >= 8
-      ? "8"
-      : v.capacity
-    : "";
+  const capacityValue = v.capacity ? (Number(v.capacity) >= 8 ? "8" : v.capacity) : "";
   return (
     <div className="flex flex-col gap-4">
       <section
@@ -1380,25 +1349,19 @@ function PropertyQuestions({
         <div className="mb-4">
           <h2 className="text-base font-semibold">Condomínio e localização</h2>
           <p className="mt-1 text-xs sm:text-sm" style={muted}>
-            Use o cadastro mestre para reaproveitar o endereço e evitar
-            informações duplicadas.
+            Use o cadastro mestre para reaproveitar o endereço e evitar informações duplicadas.
           </p>
         </div>
 
         {mode === "condo" && selected ? (
-          <div
-            className="rounded-xl border p-3.5"
-            style={{ borderColor: "var(--stayo-border)" }}
-          >
+          <div className="rounded-xl border p-3.5" style={{ borderColor: "var(--stayo-border)" }}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="truncate font-semibold">{selected.name}</p>
                 <p
                   className="mt-1 flex items-center gap-1.5 text-xs font-medium"
                   style={{
-                    color: selected.address
-                      ? "var(--stayo-forest)"
-                      : "var(--stayo-ink-muted)",
+                    color: selected.address ? "var(--stayo-forest)" : "var(--stayo-ink-muted)",
                   }}
                 >
                   {selected.address && <Check className="size-3.5" />}
@@ -1408,9 +1371,7 @@ function PropertyQuestions({
                 </p>
                 {(selected.address || selected.city) && (
                   <p className="mt-1.5 text-sm" style={muted}>
-                    {[selected.address, selected.city, selected.state]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    {[selected.address, selected.city, selected.state].filter(Boolean).join(" · ")}
                   </p>
                 )}
               </div>
@@ -1429,35 +1390,23 @@ function PropertyQuestions({
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm font-medium">Imóvel sem condomínio</p>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setMode("search")}
-              >
+              <Button type="button" variant="ghost" size="sm" onClick={() => setMode("search")}>
                 Buscar condomínio
               </Button>
             </div>
             <div className="grid gap-3 sm:grid-cols-[1fr_1fr_140px]">
-              <TextField
-                label="Endereço"
-                value={v.address}
-                onChange={(x) => set("address", x)}
-              />
-              <TextField
-                label="Cidade"
-                value={v.city}
-                onChange={(x) => set("city", x)}
-              />
+              <TextField label="Endereço" value={v.address} onChange={(x) => set("address", x)} />
+              <TextField label="Cidade" value={v.city} onChange={(x) => set("city", x)} />
               <div className="min-w-0 space-y-1.5">
                 <span className="text-sm">CEP</span>
                 <PostalCodeInput
-                value={v.postal_code}
-                onChange={(x) => set("postal_code", x)}
-                onAddress={({ street, city }) => {
-                  if (street) set("address", street);
-                  if (city) set("city", city);
-                }} />
+                  value={v.postal_code}
+                  onChange={(x) => set("postal_code", x)}
+                  onAddress={({ street, city }) => {
+                    if (street) set("address", street);
+                    if (city) set("city", city);
+                  }}
+                />
               </div>
             </div>
           </div>
@@ -1476,8 +1425,7 @@ function PropertyQuestions({
             </label>
             {condominiumsQ.isPending ? (
               <p className="flex items-center gap-2 py-2 text-sm" style={muted}>
-                <Loader2 className="size-4 animate-spin" /> Buscando
-                condomínios…
+                <Loader2 className="size-4 animate-spin" /> Buscando condomínios…
               </p>
             ) : condominiumsQ.isError ? (
               <p className="text-sm" style={{ color: "var(--stayo-danger)" }}>
@@ -1497,13 +1445,10 @@ function PropertyQuestions({
                     className="flex min-h-12 w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition hover:bg-black/[0.025] disabled:opacity-60"
                   >
                     <span className="min-w-0">
-                      <span className="block truncate text-sm font-medium">
-                        {item.name}
-                      </span>
+                      <span className="block truncate text-sm font-medium">{item.name}</span>
                       <span className="block truncate text-xs" style={muted}>
-                        {[item.address, item.city]
-                          .filter(Boolean)
-                          .join(" · ") || "Endereço a completar"}
+                        {[item.address, item.city].filter(Boolean).join(" · ") ||
+                          "Endereço a completar"}
                       </span>
                     </span>
                     <ChevronRight className="size-4 shrink-0" style={muted} />
@@ -1557,11 +1502,7 @@ function PropertyQuestions({
                   nameError={newCondoError}
                 />
                 <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => setCreating(false)}
-                  >
+                  <Button type="button" variant="ghost" onClick={() => setCreating(false)}>
                     Cancelar
                   </Button>
                   <Button
@@ -1594,11 +1535,7 @@ function PropertyQuestions({
                   value={v.tower}
                   onChange={(x) => set("tower", x)}
                 />
-                <TextField
-                  label="Unidade"
-                  value={v.unit}
-                  onChange={(x) => set("unit", x)}
-                />
+                <TextField label="Unidade" value={v.unit} onChange={(x) => set("unit", x)} />
               </>
             )}
             <div className={mode === "standalone" ? "sm:col-span-3" : ""}>

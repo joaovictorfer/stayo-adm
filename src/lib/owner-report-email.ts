@@ -1,5 +1,13 @@
 /** Mensagem padrão (copiável) para enviar os relatórios mensais ao proprietário por e-mail. */
-export function ownerReportEmail({ ownerName, propertyName, competence }: { ownerName: string; propertyName: string; competence: string }) {
+export function ownerReportEmail({
+  ownerName,
+  propertyName,
+  competence,
+}: {
+  ownerName: string;
+  propertyName: string;
+  competence: string;
+}) {
   const [y, m] = competence.split("-");
   const period = `${m}/${y}`;
   const first = ownerName.trim().split(/\s+/)[0] ?? "";

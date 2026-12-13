@@ -1,6 +1,11 @@
 /** Datas de calendário da operação sempre no fuso de Gramado (America/Sao_Paulo), nunca em UTC. */
 export const OPERATION_TIME_ZONE = "America/Sao_Paulo";
-const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: OPERATION_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" });
+const fmt = new Intl.DateTimeFormat("en-CA", {
+  timeZone: OPERATION_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 
 /** YYYY-MM-DD de um instante no fuso de Gramado. */
 export function localISODate(at: Date = new Date()): string {
@@ -15,7 +20,12 @@ export function addDaysISO(iso: string, days: number): string {
 
 /** "terça-feira, 17 de novembro" para uma data YYYY-MM-DD. */
 export function longDayLabel(iso: string): string {
-  const t = new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${iso}T12:00:00Z`));
+  const t = new Intl.DateTimeFormat("pt-BR", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  }).format(new Date(`${iso}T12:00:00Z`));
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
@@ -49,8 +59,18 @@ function instant(value: string | null): Date | null {
 export function formatBrasiliaDateTime(value: string | null, fallback = "Não informado"): string {
   const date = instant(value);
   if (!date) return fallback;
-  const day = new Intl.DateTimeFormat("pt-BR", { timeZone: OPERATION_TIME_ZONE, day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
-  const time = new Intl.DateTimeFormat("pt-BR", { timeZone: OPERATION_TIME_ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+  const day = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: OPERATION_TIME_ZONE,
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(date);
+  const time = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: OPERATION_TIME_ZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(date);
   return `${day} às ${time}`;
 }
 

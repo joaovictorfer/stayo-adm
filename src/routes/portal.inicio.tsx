@@ -53,8 +53,8 @@ import {
   PortalEmptyState,
   PortalShell,
   PortalSkeleton,
-  useOwnerWelcomeState,
 } from "../components/portal/PortalExperience";
+import { useOwnerWelcomeState } from "../components/portal/useOwnerWelcomeState";
 import { getAttachmentSignedUrl, listOwnerAttachments } from "../lib/api/attachments";
 import {
   listActiveReleases,
@@ -109,8 +109,8 @@ import type { OwnerTaskStatus } from "../types/admin";
 import type { CommercialTerm } from "../types/admin";
 import type { ImplementationProject, ImplementationStatus, Proposal } from "../types/core";
 import { OwnerDashboard } from "../components/portal/OwnerDashboard";
-import { OwnerWorkspace } from '@/components/portal/OwnerWorkspace';
-import { readAccountOwnerWorkspace } from '@/lib/api/core-client';
+import { OwnerWorkspace } from "@/components/portal/OwnerWorkspace";
+import { readAccountOwnerWorkspace } from "@/lib/api/core-client";
 
 export const Route = createFileRoute("/portal/inicio")({
   head: () => ({
@@ -1139,9 +1139,12 @@ function PropertyDetailsPanel({
           <div className="portal-property-form-grid">
             <div className="portal-property-field">
               <span>CEP</span>
-              <PostalCodeInput value={draft.postalCode ?? ""} disabled={save.isPending}
-                onChange={postalCode => setDraft(current => ({ ...current, postalCode }))}
-                onAddress={patch => setDraft(current => ({ ...current, ...patch }))} />
+              <PostalCodeInput
+                value={draft.postalCode ?? ""}
+                disabled={save.isPending}
+                onChange={(postalCode) => setDraft((current) => ({ ...current, postalCode }))}
+                onAddress={(patch) => setDraft((current) => ({ ...current, ...patch }))}
+              />
             </div>
             {field("street", "Endereço")}
             {field("number", "Número")}
@@ -1503,8 +1506,13 @@ export function OwnerHomeContent({
     ownerImplementations.find((item) => item.id === selectedImplementationId) ??
     ownerImplementations[0];
 
-  const publishedWorkspace=useQuery({queryKey:['owner-published-workspace',ownerId,implementation?.id],enabled:Boolean(implementation?.id)&&!preview,
-    queryFn:()=>readAccountOwnerWorkspace({data:{implementationId:implementation?.id??''}}),retry:false});
+  const publishedWorkspace = useQuery({
+    queryKey: ["owner-published-workspace", ownerId, implementation?.id],
+    enabled: Boolean(implementation?.id) && !preview,
+    queryFn: () =>
+      readAccountOwnerWorkspace({ data: { implementationId: implementation?.id ?? "" } }),
+    retry: false,
+  });
 
   const portalPhase = getOwnerPortalPhase(implementation);
   const permissions = ownerPortalPermissions(account?.role ?? "titular");
@@ -1665,11 +1673,7 @@ export function OwnerHomeContent({
       )}
       {ownerImplementations.length > 1 && portalPhase === "operation" && (
         <div className="owner-dash-view-toggle" role="group" aria-label="Visão do painel">
-          <button
-            type="button"
-            aria-pressed={!consolidated}
-            onClick={() => setConsolidated(false)}
-          >
+          <button type="button" aria-pressed={!consolidated} onClick={() => setConsolidated(false)}>
             Por imóvel
           </button>
           <button type="button" aria-pressed={consolidated} onClick={() => setConsolidated(true)}>
@@ -1728,7 +1732,9 @@ export function OwnerHomeContent({
         </div>
 
         <TabsContent value="visao-geral" className="tab-content-anim space-y-6">
-          {publishedWorkspace.data && permissions.canViewFinance && <OwnerWorkspace snapshot={publishedWorkspace.data}/>}
+          {publishedWorkspace.data && permissions.canViewFinance && (
+            <OwnerWorkspace snapshot={publishedWorkspace.data} />
+          )}
           <OwnerDashboard
             phase={portalPhase}
             permissions={permissions}
@@ -1881,7 +1887,9 @@ export function OwnerHomeContent({
                 >
                   <span>
                     <b className="block">Inventário do imóvel</b>
-                    <small style={{ color: "var(--stayo-ink-muted)" }}>Marque o que já existe em cada ambiente</small>
+                    <small style={{ color: "var(--stayo-ink-muted)" }}>
+                      Marque o que já existe em cada ambiente
+                    </small>
                   </span>
                   <ArrowRight className="h-4 w-4" />
                 </a>

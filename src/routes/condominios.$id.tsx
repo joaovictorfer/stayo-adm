@@ -5,12 +5,12 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { AdminSection, AdminStatusBadge } from "@/components/admin/AdminPrimitives";
+import { CondominiumForm } from "@/components/condominios/CondominiumForm";
 import {
-  CondominiumForm,
   formFromCondominium,
   inputFromForm,
   type CondominiumFormValues,
-} from "@/components/condominios/CondominiumForm";
+} from "@/lib/condominium-form";
 import { DetailSkeleton, ErrorRows, NotFoundPanel } from "@/components/data/ListStates";
 import { Button } from "@/components/ui/button";
 import { CondominiumCoverPanel } from "@/components/implantacao/CoverPicker";

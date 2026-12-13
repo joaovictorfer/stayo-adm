@@ -15,13 +15,19 @@ describe("restrição de plataformas definida pela STAYO", () => {
 
   it("mantém Airbnb mesmo quando a lista liberada não o traz", () => {
     expect(isChannelAllowed("airbnb", ["booking"])).toBe(true);
-    expect(filterAllowedChannels(["airbnb", "booking"], ["booking"])).toEqual(["airbnb", "booking"]);
+    expect(filterAllowedChannels(["airbnb", "booking"], ["booking"])).toEqual([
+      "airbnb",
+      "booking",
+    ]);
     expect(filterAllowedChannels(["airbnb", "decolar"], ["booking"])).toEqual(["airbnb"]);
   });
 
   it("remove canal que a STAYO não liberou", () => {
     expect(isChannelAllowed("booking", ["airbnb"])).toBe(false);
-    expect(filterAllowedChannels(["airbnb", "booking", "decolar"], ["airbnb", "decolar"])).toEqual(["airbnb", "decolar"]);
+    expect(filterAllowedChannels(["airbnb", "booking", "decolar"], ["airbnb", "decolar"])).toEqual([
+      "airbnb",
+      "decolar",
+    ]);
   });
 
   it("não deixa o proprietário reativar um canal bloqueado", () => {

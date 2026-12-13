@@ -57,7 +57,7 @@ export function Drawer({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={typeof title === "string" ? title : eyebrow ?? "Painel"}
+        aria-label={typeof title === "string" ? title : (eyebrow ?? "Painel")}
         className="absolute right-0 top-0 flex h-dvh w-full min-w-0 flex-col border-l sm:w-[28rem]"
         style={surface}
       >
@@ -91,7 +91,9 @@ export function Drawer({
           </Button>
         </div>
 
-        <div className="min-w-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">{children}</div>
+        <div className="min-w-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          {children}
+        </div>
 
         {footer && (
           <div className="border-t p-4" style={{ borderColor: "var(--stayo-border)" }}>

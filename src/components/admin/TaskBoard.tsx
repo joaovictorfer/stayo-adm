@@ -1,5 +1,4 @@
 import { localISODate } from "@/lib/local-date";
-import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Clock3, ListChecks, Plus, CircleX } from "lucide-react";
 import { useMemo, useState } from "react";
 
@@ -11,7 +10,8 @@ import {
 import { OpTaskDialog } from "@/components/admin/OpTaskDialog";
 import { CompactSearch, ModuleTabs, PortfolioMetric } from "@/components/admin/PhaseOnePatterns";
 import { Button } from "@/components/ui/button";
-import { type BoardTask, opKindLabel, opTasksQuery } from "@/lib/api/op-tasks";
+import type { BoardTask } from "@/lib/api/op-tasks";
+import { kindLabel, useBoardTasks } from "@/lib/use-board-tasks";
 import {
   matchesTaskFilter,
   taskOpen,
@@ -22,23 +22,13 @@ import {
 } from "@/lib/op-task-state";
 import { OperationalIssues } from "./OperationalIssues";
 
-const noRows: BoardTask[] = [];
 const isMaintenance = (t: BoardTask) => /manut|reparo|conserto/i.test(`${t.kind} ${t.title}`);
-export const kindLabel = (k: string) =>
-  (opKindLabel as Record<string, string>)[k] ??
-  (k ? k.charAt(0).toUpperCase() + k.slice(1) : "Outro");
 const dateLabel = (iso: string | null) =>
   iso
     ? new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short" }).format(
         new Date(`${iso.slice(0, 10)}T12:00:00`),
       )
     : "Sem data";
-
-/** O adaptador legado de operações lê o navegador. Apenas op_tasks alimenta o quadro. */
-export function useBoardTasks() {
-  const query = useQuery(opTasksQuery());
-  return { rows: query.data ?? noRows, query };
-}
 
 export function TaskBoard({ mode }: { mode: "tarefas" | "manutencao" }) {
   const { rows: all, query } = useBoardTasks();

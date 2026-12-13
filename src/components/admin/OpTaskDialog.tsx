@@ -102,16 +102,17 @@ export function OpTaskDialog({
     setAmountText(amount);
     setSavedFormKey(JSON.stringify({ form: initial, amountText: amount }));
   }, [open, task, defaultDate]);
+  const taskStatus = task?.status;
   useEffect(() => {
-    if (!open || !task) return;
+    if (!open || taskStatus == null) return;
     // Execution buttons save status immediately; never overwrite that status with the form's old snapshot.
-    setForm((current) => ({ ...current, status: task.status as OpTaskInput["status"] }));
+    setForm((current) => ({ ...current, status: taskStatus as OpTaskInput["status"] }));
     setSavedFormKey((key) => {
       if (!key) return key;
       const snapshot = JSON.parse(key) as { form: OpTaskInput; amountText: string };
-      return JSON.stringify({ ...snapshot, form: { ...snapshot.form, status: task.status } });
+      return JSON.stringify({ ...snapshot, form: { ...snapshot.form, status: taskStatus } });
     });
-  }, [open, task?.status]);
+  }, [open, taskStatus]);
   const set = <K extends keyof OpTaskInput>(k: K, v: OpTaskInput[K]) =>
     setForm((f) => ({ ...f, [k]: v }));
   const done = () => {
@@ -250,38 +251,205 @@ export function OpTaskDialog({
                     </option>
                   ))}
                 </select>
-        </label>
-        <div className="grid grid-cols-2 gap-3">
-          <label className={label}>Tipo<select disabled={!!task?.reservationId} className={input} value={form.kind} onChange={(e) => set("kind", e.target.value as OpTaskInput["kind"])}>{Object.entries(opKindLabel).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-          <label className={label}>Horário previsto<BrazilianTimeInput aria-label="Horário previsto" className={input} value={form.scheduledTime ?? ""} onValueChange={(value) => set("scheduledTime", value || null)} /></label>
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className={label}>
+                  Tipo
+                  <select
+                    disabled={!!task?.reservationId}
+                    className={input}
+                    value={form.kind}
+                    onChange={(e) => set("kind", e.target.value as OpTaskInput["kind"])}
+                  >
+                    {Object.entries(opKindLabel).map(([v, l]) => (
+                      <option key={v} value={v}>
+                        {l}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className={label}>
+                  Horário previsto
+                  <BrazilianTimeInput
+                    aria-label="Horário previsto"
+                    className={input}
+                    value={form.scheduledTime ?? ""}
+                    onValueChange={(value) => set("scheduledTime", value || null)}
+                  />
+                </label>
+              </div>
+              <label className={label}>
+                Execução prevista
+                <BrazilianDateInput
+                  required
+                  aria-label="Execução prevista"
+                  className={input}
+                  value={form.dueDate}
+                  onValueChange={(value) => set("dueDate", value)}
+                />
+              </label>
+              {task?.kind === "limpeza" && (
+                <div className="my-2">
+                  <CleaningStayContext task={task} />
+                </div>
+              )}
+              <div className="mt-2 grid gap-3 border-t border-border pt-5">
+                <h3 className="flex items-center gap-2 text-sm font-semibold">
+                  <Wallet className="size-4 text-primary" />
+                  Planejamento da rotina
+                </h3>
+                <label className={label}>
+                  Valor total da rotina (R$)
+                  <input
+                    inputMode="decimal"
+                    className={`${input} h-12 text-lg font-semibold tabular-nums`}
+                    value={amountText}
+                    onChange={(e) => setAmountText(e.target.value.replace(/[^\d.,]/g, ""))}
+                    placeholder="Não informado"
+                  />
+                </label>
+              </div>
+              {task && (
+                <OpTaskExecution
+                  key={task.id}
+                  taskId={task.id}
+                  totalAmount={task.totalAmount}
+                  onSaveStateChange={updateTeamState}
+                />
+              )}
+              {!task && (
+                <label className={label}>
+                  Situação
+                  <select
+                    className={input}
+                    value={form.status}
+                    onChange={(e) => set("status", e.target.value as OpTaskInput["status"])}
+                  >
+                    {Object.entries(opStatusLabel).map(([v, l]) => (
+                      <option key={v} value={v}>
+                        {l}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label className={`${label} mt-2`}>
+                Observação ao profissional
+                <Textarea
+                  aria-label="Observação ao profissional"
+                  rows={3}
+                  value={form.guidance ?? ""}
+                  onChange={(e) => set("guidance", e.target.value)}
+                  placeholder="Instruções para a equipe"
+                />
+              </label>
+              <details open={!task ? true : undefined} className="mt-2 border-y border-border py-3">
+                <summary className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+                  <SlidersHorizontal className="size-4 text-muted-foreground" />
+                  Mais detalhes
+                </summary>
+                <div className="mt-4 grid gap-3">
+                  <label className={label}>
+                    Título
+                    <input
+                      required
+                      className={input}
+                      value={form.title}
+                      onChange={(e) => set("title", e.target.value)}
+                      placeholder="Ex.: Limpeza pré check-in"
+                    />
+                  </label>
+                  <label className={label}>
+                    Prioridade
+                    <select
+                      aria-label="Prioridade"
+                      className={input}
+                      value={form.priority}
+                      onChange={(e) => set("priority", e.target.value as OpTaskInput["priority"])}
+                    >
+                      <option value="baixa">Baixa</option>
+                      <option value="media">Média</option>
+                      <option value="alta">Alta</option>
+                    </select>
+                  </label>
+                  <label className={label}>
+                    Responsável de referência
+                    <input
+                      className={input}
+                      value={form.responsibleName ?? ""}
+                      onChange={(e) => set("responsibleName", e.target.value)}
+                      placeholder="Nome"
+                    />
+                  </label>
+                  {task && (
+                    <div className="border-t border-border pt-3">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="text-destructive"
+                        disabled={busy}
+                        onClick={() => {
+                          if (confirm("Excluir esta tarefa?")) remove.mutate();
+                        }}
+                      >
+                        <Trash2 className="size-4" />
+                        Excluir rotina
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </details>
+            </fieldset>
+          </form>
         </div>
-        <label className={label}>Execução prevista<BrazilianDateInput required aria-label="Execução prevista" className={input} value={form.dueDate} onValueChange={(value) => set("dueDate", value)} /></label>
-        {task?.kind === "limpeza" && <div className="my-2"><CleaningStayContext task={task} /></div>}
-        <div className="mt-2 grid gap-3 border-t border-border pt-5">
-          <h3 className="flex items-center gap-2 text-sm font-semibold"><Wallet className="size-4 text-primary" />Planejamento da rotina</h3>
-          <label className={label}>Valor total da rotina (R$)<input inputMode="decimal" className={`${input} h-12 text-lg font-semibold tabular-nums`} value={amountText} onChange={(e) => setAmountText(e.target.value.replace(/[^\d.,]/g, ""))} placeholder="Não informado" /></label>
-        </div>
-        {task && <OpTaskExecution key={task.id} taskId={task.id} totalAmount={task.totalAmount} onSaveStateChange={updateTeamState} />}
-        {!task && <label className={label}>Situação<select className={input} value={form.status} onChange={(e) => set("status", e.target.value as OpTaskInput["status"])}>{Object.entries(opStatusLabel).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>}
-        <label className={`${label} mt-2`}>Observação ao profissional<Textarea aria-label="Observação ao profissional" rows={3} value={form.guidance ?? ""} onChange={(e) => set("guidance", e.target.value)} placeholder="Instruções para a equipe" /></label>
-        <details open={!task ? true : undefined} className="mt-2 border-y border-border py-3">
-          <summary className="flex cursor-pointer items-center gap-2 text-sm font-medium"><SlidersHorizontal className="size-4 text-muted-foreground" />Mais detalhes</summary>
-          <div className="mt-4 grid gap-3">
-            <label className={label}>Título<input required className={input} value={form.title} onChange={(e) => set("title", e.target.value)} placeholder="Ex.: Limpeza pré check-in" /></label>
-            <label className={label}>Prioridade<select aria-label="Prioridade" className={input} value={form.priority} onChange={(e) => set("priority", e.target.value as OpTaskInput["priority"])}><option value="baixa">Baixa</option><option value="media">Média</option><option value="alta">Alta</option></select></label>
-            <label className={label}>Responsável de referência<input className={input} value={form.responsibleName ?? ""} onChange={(e) => set("responsibleName", e.target.value)} placeholder="Nome" /></label>
-            {task && <div className="border-t border-border pt-3"><Button type="button" variant="ghost" className="text-destructive" disabled={busy} onClick={() => { if (confirm("Excluir esta tarefa?")) remove.mutate(); }}><Trash2 className="size-4" />Excluir rotina</Button></div>}
+        <SheetFooter className="flex shrink-0 flex-col gap-2 border-t border-border bg-background p-4 sm:flex-row sm:flex-wrap sm:justify-end sm:space-x-0">
+          <div role="status" aria-live="polite" className="w-full text-xs text-muted-foreground">
+            {scopes.length
+              ? `Alterações não salvas: ${scopes.join(" e ")}.`
+              : task
+                ? "Rotina e equipe sem alterações pendentes."
+                : "Nova rotina ainda não salva."}
           </div>
-        </details>
-        </fieldset>
-      </form>
-      </div>
-      <SheetFooter className="flex shrink-0 flex-col gap-2 border-t border-border bg-background p-4 sm:flex-row sm:flex-wrap sm:justify-end sm:space-x-0">
-        <div role="status" aria-live="polite" className="w-full text-xs text-muted-foreground">{scopes.length ? `Alterações não salvas: ${scopes.join(" e ")}.` : task ? "Rotina e equipe sem alterações pendentes." : "Nova rotina ainda não salva."}</div>
-        <Button variant="outline" className="min-h-11 w-full sm:min-h-10 sm:w-auto" disabled={busy} onClick={() => requestClose(false)}>Fechar</Button><Button type="submit" form="op-task-form" className="min-h-11 w-full sm:min-h-10 sm:w-auto" disabled={busy || !propertiesReady || (!!task && !routineDirty)}>{save.isPending ? "Salvando rotina…" : "Salvar rotina"}</Button>
-      </SheetFooter>
-    <AlertDialog open={discardOpen} onOpenChange={setDiscardOpen}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Descartar alterações não salvas?</AlertDialogTitle><AlertDialogDescription>Há alterações pendentes na {scopes.join(" e na ")}. Apenas o que ainda não foi salvo será descartado.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Continuar editando</AlertDialogCancel><AlertDialogAction onClick={() => { setDiscardOpen(false); onOpenChange(false); }}>Descartar e fechar</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
-    </SheetContent>
+          <Button
+            variant="outline"
+            className="min-h-11 w-full sm:min-h-10 sm:w-auto"
+            disabled={busy}
+            onClick={() => requestClose(false)}
+          >
+            Fechar
+          </Button>
+          <Button
+            type="submit"
+            form="op-task-form"
+            className="min-h-11 w-full sm:min-h-10 sm:w-auto"
+            disabled={busy || !propertiesReady || (!!task && !routineDirty)}
+          >
+            {save.isPending ? "Salvando rotina…" : "Salvar rotina"}
+          </Button>
+        </SheetFooter>
+        <AlertDialog open={discardOpen} onOpenChange={setDiscardOpen}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Descartar alterações não salvas?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Há alterações pendentes na {scopes.join(" e na ")}. Apenas o que ainda não foi salvo
+                será descartado.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Continuar editando</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={() => {
+                  setDiscardOpen(false);
+                  onOpenChange(false);
+                }}
+              >
+                Descartar e fechar
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </SheetContent>
     </Sheet>
   );
 }

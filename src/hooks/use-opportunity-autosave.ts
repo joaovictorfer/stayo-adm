@@ -48,10 +48,7 @@ export function useOpportunityAutosave(id: string, initial: FormValues | null) {
         for (const k of Object.keys(patch) as FormField[])
           if (!conflicted.has(k)) base.current[k] = res.values[k];
         if (res.conflicts.length)
-          setConflicts((cur) => [
-            ...cur.filter((c) => !conflicted.has(c.field)),
-            ...res.conflicts,
-          ]);
+          setConflicts((cur) => [...cur.filter((c) => !conflicted.has(c.field)), ...res.conflicts]);
         setError(null);
         setState(Object.keys(pending.current).length ? "saving" : "saved");
         return true;

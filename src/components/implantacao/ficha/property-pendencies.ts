@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useAdminCoverUrl } from "../CoverPicker";
+import { useAdminCoverUrl } from "../useAdminCoverUrl";
 import { getPropertyDetails } from "../../../lib/api/owner-portal-data";
 
 export type PropertyPendencyKey = "cover" | "wifi" | "access";

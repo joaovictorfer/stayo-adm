@@ -58,7 +58,11 @@ import { commercialUrgency, formatCommercialDateTime } from "../lib/commercial-m
 import { opportunityNextAction, opportunityTitle } from "../lib/opportunity-state";
 import { formatBrazilianPhone } from "../lib/owner-form-validation";
 import { alternateStatuses, mainStatusFlow, statusLabels } from "../lib/implementation-status";
-import { isPropertyOperating, isPropertyImplementing, propertyOperationalStatus } from '@/lib/property-operation';
+import {
+  isPropertyOperating,
+  isPropertyImplementing,
+  propertyOperationalStatus,
+} from "@/lib/property-operation";
 import { ModuleTabs } from "@/components/admin/PhaseOnePatterns";
 import { useIsMobile } from "@/hooks/use-mobile";
 import type { CommercialAssignee, CommercialOverviewRow } from "../types/commercial-journey";
@@ -122,12 +126,14 @@ export const Route = createFileRoute("/implantacao/")({
       { title: "Operação e implantação — Stayo Admin" },
       {
         name: "description",
-        content: "Apartamentos em operação e em implantação, com acompanhamento cadastral separado.",
+        content:
+          "Apartamentos em operação e em implantação, com acompanhamento cadastral separado.",
       },
       { property: "og:title", content: "Operação e implantação — Stayo Admin" },
       {
         property: "og:description",
-        content: "Apartamentos em operação e em implantação, com acompanhamento cadastral separado.",
+        content:
+          "Apartamentos em operação e em implantação, com acompanhamento cadastral separado.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
@@ -159,7 +165,9 @@ function ImplementationsPage() {
   });
   const data = useMemo(() => query.data?.data ?? [], [query.data]);
   const [status, setStatus] = useState("all");
-  const [operation, setOperation] = useState<'operacao' | 'implantacao' | 'nao_classificado' | 'todos'>('operacao');
+  const [operation, setOperation] = useState<
+    "operacao" | "implantacao" | "nao_classificado" | "todos"
+  >("operacao");
   const [search, setSearch] = useState("");
   const [view, setView] = useState<"cards" | "lista" | "funil">("cards");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -183,7 +191,7 @@ function ImplementationsPage() {
   const rows = useMemo(() => {
     const term = search.trim().toLocaleLowerCase("pt-BR");
     return data.filter((item) => {
-      if (operation !== 'todos' && propertyOperationalStatus(item) !== operation) return false;
+      if (operation !== "todos" && propertyOperationalStatus(item) !== operation) return false;
       if (status !== "all" && item.status !== status) return false;
       if (!term) return true;
       const haystack = [
@@ -375,10 +383,31 @@ function ImplementationsPage() {
   );
 }
 
-const KPIS: { label: string; matches: (item: ImplementationProject) => boolean; tone: string; Icon: typeof Settings2 }[] = [
-  { label: "Em operação", matches: isPropertyOperating, tone: "var(--stayo-success)", Icon: Megaphone },
-  { label: "Em implantação", matches: isPropertyImplementing, tone: "var(--admin-primary)", Icon: Settings2 },
-  { label: "Aguardando proprietário", matches: (item) => !isPropertyOperating(item) && ['proposta','aguardando_aprovacao'].includes(item.status), tone: "var(--stayo-warning)", Icon: Clock },
+const KPIS: {
+  label: string;
+  matches: (item: ImplementationProject) => boolean;
+  tone: string;
+  Icon: typeof Settings2;
+}[] = [
+  {
+    label: "Em operação",
+    matches: isPropertyOperating,
+    tone: "var(--stayo-success)",
+    Icon: Megaphone,
+  },
+  {
+    label: "Em implantação",
+    matches: isPropertyImplementing,
+    tone: "var(--admin-primary)",
+    Icon: Settings2,
+  },
+  {
+    label: "Aguardando proprietário",
+    matches: (item) =>
+      !isPropertyOperating(item) && ["proposta", "aguardando_aprovacao"].includes(item.status),
+    tone: "var(--stayo-warning)",
+    Icon: Clock,
+  },
 ];
 
 function journeyProgress(status: ImplementationProject["status"]) {
@@ -397,13 +426,21 @@ function StageSummary({ data }: { data: ImplementationProject[] }) {
         >
           <span
             className="grid size-12 shrink-0 place-items-center rounded-full"
-            style={{ color: tone, backgroundColor: `color-mix(in oklab, ${tone} 15%, transparent)` }}
+            style={{
+              color: tone,
+              backgroundColor: `color-mix(in oklab, ${tone} 15%, transparent)`,
+            }}
           >
             <Icon className="size-5" aria-hidden="true" />
           </span>
           <div>
-            <p className="text-sm" style={{ color: "var(--stayo-ink-muted)" }}>{label}</p>
-            <p className="text-3xl font-semibold leading-tight" style={{ color: "var(--stayo-ink)" }}>
+            <p className="text-sm" style={{ color: "var(--stayo-ink-muted)" }}>
+              {label}
+            </p>
+            <p
+              className="text-3xl font-semibold leading-tight"
+              style={{ color: "var(--stayo-ink)" }}
+            >
               {data.filter(matches).length}
             </p>
           </div>
@@ -414,16 +451,37 @@ function StageSummary({ data }: { data: ImplementationProject[] }) {
 }
 
 function ProgressRing({ value }: { value: number }) {
-  const r = 22, c = 2 * Math.PI * r;
+  const r = 22,
+    c = 2 * Math.PI * r;
   return (
-    <div className="relative grid size-14 shrink-0 place-items-center" aria-label={`${value}% concluído`}>
+    <div
+      className="relative grid size-14 shrink-0 place-items-center"
+      aria-label={`${value}% concluído`}
+    >
       <svg viewBox="0 0 52 52" className="absolute inset-0 -rotate-90">
-        <circle cx="26" cy="26" r={r} fill="none" strokeWidth="4" style={{ stroke: "var(--admin-surface-subtle)" }} />
-        <circle cx="26" cy="26" r={r} fill="none" strokeWidth="4" strokeLinecap="round"
-          strokeDasharray={c} strokeDashoffset={c * (1 - value / 100)}
-          style={{ stroke: "var(--admin-primary)", transition: "stroke-dashoffset 600ms ease" }} />
+        <circle
+          cx="26"
+          cy="26"
+          r={r}
+          fill="none"
+          strokeWidth="4"
+          style={{ stroke: "var(--admin-surface-subtle)" }}
+        />
+        <circle
+          cx="26"
+          cy="26"
+          r={r}
+          fill="none"
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - value / 100)}
+          style={{ stroke: "var(--admin-primary)", transition: "stroke-dashoffset 600ms ease" }}
+        />
       </svg>
-      <span className="text-xs font-semibold" style={{ color: "var(--stayo-ink)" }}>{value}%</span>
+      <span className="text-xs font-semibold" style={{ color: "var(--stayo-ink)" }}>
+        {value}%
+      </span>
     </div>
   );
 }
@@ -447,43 +505,98 @@ function OpportunityCards({ rows }: { rows: ImplementationProject[] }) {
           <li
             key={item.id}
             className="group flex animate-fade-in flex-col overflow-hidden rounded-[var(--radius-card)] border transition-shadow duration-200 hover:shadow-lg"
-            style={{ ...surface, animationDelay: `${Math.min(index, 8) * 40}ms`, animationFillMode: "both" }}
+            style={{
+              ...surface,
+              animationDelay: `${Math.min(index, 8) * 40}ms`,
+              animationFillMode: "both",
+            }}
           >
-            <Link to="/implantacao/$id" params={{ id: item.id }} search={{ secao: "visao" }} className="relative block aspect-[16/9] overflow-hidden" style={{ backgroundColor: "var(--admin-primary)" }}>
+            <Link
+              to="/implantacao/$id"
+              params={{ id: item.id }}
+              search={{ secao: "visao" }}
+              className="relative block aspect-[16/9] overflow-hidden"
+              style={{ backgroundColor: "var(--admin-primary)" }}
+            >
               {cover ? (
-                <img src={cover} alt={opportunityTitle(item)} loading="lazy" className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
+                <img
+                  src={cover}
+                  alt={opportunityTitle(item)}
+                  loading="lazy"
+                  className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                />
               ) : (
-                <div className="grid size-full place-items-center" style={{ color: "color-mix(in oklab, var(--primary-foreground) 55%, transparent)" }}>
+                <div
+                  className="grid size-full place-items-center"
+                  style={{
+                    color: "color-mix(in oklab, var(--primary-foreground) 55%, transparent)",
+                  }}
+                >
                   <Building2 className="size-10" aria-hidden="true" />
                 </div>
               )}
-              <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold shadow-sm" style={{ backgroundColor: "var(--stayo-surface)", color: "var(--stayo-ink)" }}>
+              <span
+                className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold shadow-sm"
+                style={{ backgroundColor: "var(--stayo-surface)", color: "var(--stayo-ink)" }}
+              >
                 <CheckCircle2 className="size-3.5" aria-hidden="true" /> {label}
               </span>
               {place && (
-                <span className="absolute right-3 top-3 inline-flex max-w-[55%] items-center gap-1 truncate rounded-full px-2.5 py-1 text-xs font-medium" style={{ backgroundColor: "color-mix(in oklab, var(--admin-primary) 80%, transparent)", color: "var(--primary-foreground)" }}>
-                  <MapPin className="size-3.5 shrink-0" aria-hidden="true" /> <span className="truncate">{place}</span>
+                <span
+                  className="absolute right-3 top-3 inline-flex max-w-[55%] items-center gap-1 truncate rounded-full px-2.5 py-1 text-xs font-medium"
+                  style={{
+                    backgroundColor: "color-mix(in oklab, var(--admin-primary) 80%, transparent)",
+                    color: "var(--primary-foreground)",
+                  }}
+                >
+                  <MapPin className="size-3.5 shrink-0" aria-hidden="true" />{" "}
+                  <span className="truncate">{place}</span>
                 </span>
               )}
             </Link>
             <div className="flex flex-1 flex-col gap-4 p-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <Link to="/implantacao/$id" params={{ id: item.id }} search={{ secao: "visao" }} className="block truncate text-base font-semibold hover:underline" style={{ color: "var(--stayo-ink)" }}>
+                  <Link
+                    to="/implantacao/$id"
+                    params={{ id: item.id }}
+                    search={{ secao: "visao" }}
+                    className="block truncate text-base font-semibold hover:underline"
+                    style={{ color: "var(--stayo-ink)" }}
+                  >
                     {opportunityTitle(item)}
                   </Link>
-                  <p className="mt-0.5 text-xs" style={{ color: "var(--stayo-ink-muted)" }}>{item.code}</p>
+                  <p className="mt-0.5 text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
+                    {item.code}
+                  </p>
                   <div className="mt-3 flex items-center gap-2 text-sm">
-                    <UserRound className="size-4 shrink-0" style={{ color: "var(--stayo-ink-muted)" }} aria-hidden="true" />
+                    <UserRound
+                      className="size-4 shrink-0"
+                      style={{ color: "var(--stayo-ink-muted)" }}
+                      aria-hidden="true"
+                    />
                     <div className="min-w-0">
-                      <p className="truncate" style={{ color: "var(--stayo-ink)" }}>{item.ownerName || "Contato a completar"}</p>
+                      <p className="truncate" style={{ color: "var(--stayo-ink)" }}>
+                        {item.ownerName || "Contato a completar"}
+                      </p>
                       <p className="truncate text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
                         {item.ownerPhone ? formatBrazilianPhone(item.ownerPhone) : "Proprietário"}
                       </p>
                     </div>
                   </div>
                 </div>
-                {!isPropertyOperating(item) && <ProgressRing value={({ Rascunho: 10, "Proposta publicada": 30, "Proposta aceita": 45 } as Record<string, number>)[label] ?? journeyProgress(item.status)} />}
+                {!isPropertyOperating(item) && (
+                  <ProgressRing
+                    value={
+                      (
+                        { Rascunho: 10, "Proposta publicada": 30, "Proposta aceita": 45 } as Record<
+                          string,
+                          number
+                        >
+                      )[label] ?? journeyProgress(item.status)
+                    }
+                  />
+                )}
               </div>
               <div className="mt-auto flex items-center gap-2">
                 <CardPrimaryAction item={item} isDraft={label === "Rascunho"} label={next} />
@@ -497,7 +610,15 @@ function OpportunityCards({ rows }: { rows: ImplementationProject[] }) {
   );
 }
 
-function CardPrimaryAction({ item, isDraft, label }: { item: ImplementationProject; isDraft: boolean; label: string }) {
+function CardPrimaryAction({
+  item,
+  isDraft,
+  label,
+}: {
+  item: ImplementationProject;
+  isDraft: boolean;
+  label: string;
+}) {
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   async function go() {
@@ -506,9 +627,17 @@ function CardPrimaryAction({ item, isDraft, label }: { item: ImplementationProje
     try {
       if (isDraft) {
         const form = await loadOpportunityForm(item.id);
-        await navigate({ to: "/implantacao/$id", params: { id: item.id }, search: { etapa: toJourneyStep(form.draftStep) ?? "contato" } });
+        await navigate({
+          to: "/implantacao/$id",
+          params: { id: item.id },
+          search: { etapa: toJourneyStep(form.draftStep) ?? "contato" },
+        });
       } else {
-        await navigate({ to: "/implantacao/$id", params: { id: item.id }, search: { secao: "visao" } });
+        await navigate({
+          to: "/implantacao/$id",
+          params: { id: item.id },
+          search: { secao: "visao" },
+        });
       }
     } catch {
       toast.error("Não foi possível abrir a ficha. Tente novamente.");
@@ -517,7 +646,12 @@ function CardPrimaryAction({ item, isDraft, label }: { item: ImplementationProje
     }
   }
   return (
-    <AdminActionButton type="button" className="h-10 flex-1 justify-center" disabled={busy} onClick={() => void go()}>
+    <AdminActionButton
+      type="button"
+      className="h-10 flex-1 justify-center"
+      disabled={busy}
+      onClick={() => void go()}
+    >
       {isDraft ? <Pencil className="size-4" /> : <CalendarClock className="size-4" />}
       {busy ? "Abrindo…" : label}
     </AdminActionButton>
@@ -553,12 +687,11 @@ function OpportunityList({
       <ul className="divide-y divide-[var(--admin-border)]">
         {rows.map((item, index) => {
           const commercial = commercialByImplementation.get(item.id);
-          const tone =
-            isPropertyOperating(item)
-              ? "success"
-              : item.status === "cancelado" || item.status === "nao_convertido"
-                ? "danger"
-                : "info";
+          const tone = isPropertyOperating(item)
+            ? "success"
+            : item.status === "cancelado" || item.status === "nao_convertido"
+              ? "danger"
+              : "info";
           const contactName =
             item.ownerName || (item.ownerId ? "Contato a completar" : "Aguardando cadastro");
           const phone = item.ownerPhone
@@ -641,7 +774,10 @@ function OpportunityList({
                   <p className="truncate" style={{ color: "var(--stayo-ink)" }}>
                     {contactName}
                   </p>
-                  <p className="mt-1 text-xs [overflow-wrap:anywhere]" style={{ color: "var(--stayo-ink-muted)" }}>
+                  <p
+                    className="mt-1 text-xs [overflow-wrap:anywhere]"
+                    style={{ color: "var(--stayo-ink-muted)" }}
+                  >
                     {phone}
                   </p>
                 </div>
@@ -683,7 +819,11 @@ function RowPrimaryActions({ item, isDraft }: { item: ImplementationProject; isD
     setResuming(true);
     try {
       const form = await loadOpportunityForm(item.id);
-      await navigate({ to: "/implantacao/$id", params: { id: item.id }, search: { etapa: toJourneyStep(form.draftStep) ?? "contato" } });
+      await navigate({
+        to: "/implantacao/$id",
+        params: { id: item.id },
+        search: { etapa: toJourneyStep(form.draftStep) ?? "contato" },
+      });
     } catch {
       toast.error("Não foi possível retomar o cadastro. Tente novamente.");
     } finally {
@@ -698,7 +838,14 @@ function RowPrimaryActions({ item, isDraft }: { item: ImplementationProject; isD
         </Link>
       </Button>
       {isDraft && (
-        <Button type="button" variant="ghost" size="sm" className="min-h-9" disabled={resuming} onClick={() => void resume()}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="min-h-9"
+          disabled={resuming}
+          onClick={() => void resume()}
+        >
           <Pencil aria-hidden="true" /> {resuming ? "Abrindo…" : "Continuar cadastro"}
         </Button>
       )}
@@ -880,7 +1027,8 @@ function CommercialPriority({
   loadState: CommercialLoadState;
 }) {
   const labelFor = useJourneyLabels();
-  if (isPropertyOperating(item)) return <span className="text-sm text-[var(--stayo-ink-muted)]">Ver ficha</span>;
+  if (isPropertyOperating(item))
+    return <span className="text-sm text-[var(--stayo-ink-muted)]">Ver ficha</span>;
   if (loadState === "loading") {
     return <span className="text-xs text-[var(--stayo-ink-muted)]">Carregando agenda…</span>;
   }

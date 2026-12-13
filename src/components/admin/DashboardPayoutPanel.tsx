@@ -6,7 +6,7 @@ import { AlertTriangle, ArrowRight, CheckCircle2, Wallet } from "lucide-react";
 import { OperationalIssues } from "./OperationalIssues";
 import { PayoutPropertyPhoto } from "@/components/admin/PayoutPropertyPicker";
 import { Button } from "@/components/ui/button";
-import { formatMoneyText } from "@/components/ui/money-input";
+import { formatMoneyText } from "@/lib/money-input";
 import { dashboardPayoutQuery } from "@/lib/api/dashboard";
 import { localISODate } from "@/lib/local-date";
 import { payoutDueDate } from "@/lib/payout-closing";

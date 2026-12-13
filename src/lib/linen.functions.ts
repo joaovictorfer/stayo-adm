@@ -166,27 +166,53 @@ export const openLinenDocument = createServerFn({ method: "POST" })
     return url.signedUrl;
   });
 
-export const uploadLinenEvidence = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator((input: FormData) => {
-  if (!(input instanceof FormData)) throw new Error("Foto obrigatória.");
-  const file = input.get("file");
-  if (!(file instanceof File) || !file.size || file.size > 10 * 1024 * 1024 || !["image/jpeg", "image/png"].includes(file.type)) throw new Error("Envie foto JPG ou PNG de até 10 MB.");
-  return { ...selection.parse(Object.fromEntries(input)), file };
-}).handler(async ({ data, context }) => {
-  const { data: allowed } = await context.supabase.rpc("has_admin_role", { roles: ["super_admin", "admin", "operations", "commercial"] });
-  if (allowed !== true) throw new Error("Acesso restrito.");
-  const { data: property } = await context.supabase.from("implementation_projects").select("id").eq("id", data.implementationId).single();
-  if (!property) throw new Error("Imóvel indisponível.");
-  const path = `${data.implementationId}/evidence/${crypto.randomUUID()}`;
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const { error } = await supabaseAdmin.storage.from("linen-documents").upload(path, data.file, { contentType: data.file.type });
-  if (error) throw new Error("Foto não salva.");
-  return path;
-});
-export const openLinenEvidence = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator(i => z.object({ id: z.string().uuid() }).parse(i)).handler(async ({ data, context }) => {
-  const { data: event } = await context.supabase.from("linen_events").select("payload").eq("id", data.id).single();
-  const path = (event?.payload as Record<string, unknown> | undefined)?.["evidencePath"];
-  if (typeof path !== "string") throw new Error("Foto indisponível.");
-  const { data: url, error } = await context.supabase.storage.from("linen-documents").createSignedUrl(path, 300);
-  if (error) throw new Error("Foto indisponível.");
-  return url.signedUrl;
-});
+export const uploadLinenEvidence = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: FormData) => {
+    if (!(input instanceof FormData)) throw new Error("Foto obrigatória.");
+    const file = input.get("file");
+    if (
+      !(file instanceof File) ||
+      !file.size ||
+      file.size > 10 * 1024 * 1024 ||
+      !["image/jpeg", "image/png"].includes(file.type)
+    )
+      throw new Error("Envie foto JPG ou PNG de até 10 MB.");
+    return { ...selection.parse(Object.fromEntries(input)), file };
+  })
+  .handler(async ({ data, context }) => {
+    const { data: allowed } = await context.supabase.rpc("has_admin_role", {
+      roles: ["super_admin", "admin", "operations", "commercial"],
+    });
+    if (allowed !== true) throw new Error("Acesso restrito.");
+    const { data: property } = await context.supabase
+      .from("implementation_projects")
+      .select("id")
+      .eq("id", data.implementationId)
+      .single();
+    if (!property) throw new Error("Imóvel indisponível.");
+    const path = `${data.implementationId}/evidence/${crypto.randomUUID()}`;
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { error } = await supabaseAdmin.storage
+      .from("linen-documents")
+      .upload(path, data.file, { contentType: data.file.type });
+    if (error) throw new Error("Foto não salva.");
+    return path;
+  });
+export const openLinenEvidence = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((i) => z.object({ id: z.string().uuid() }).parse(i))
+  .handler(async ({ data, context }) => {
+    const { data: event } = await context.supabase
+      .from("linen_events")
+      .select("payload")
+      .eq("id", data.id)
+      .single();
+    const path = (event?.payload as Record<string, unknown> | undefined)?.["evidencePath"];
+    if (typeof path !== "string") throw new Error("Foto indisponível.");
+    const { data: url, error } = await context.supabase.storage
+      .from("linen-documents")
+      .createSignedUrl(path, 300);
+    if (error) throw new Error("Foto indisponível.");
+    return url.signedUrl;
+  });

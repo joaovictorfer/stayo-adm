@@ -79,12 +79,19 @@ export function NewOpportunityDrawer({ open, onClose }: { open: boolean; onClose
     });
   };
 
-  const field = (key: keyof ContactInput, label: string, props: React.InputHTMLAttributes<HTMLInputElement>) => {
+  const field = (
+    key: keyof ContactInput,
+    label: string,
+    props: React.InputHTMLAttributes<HTMLInputElement>,
+  ) => {
     const err = touched[key] ? errors[key] : undefined;
     return (
       <label className="block">
         <span className="mb-1.5 block text-sm font-medium" style={{ color: "var(--stayo-ink)" }}>
-          {label} <span aria-hidden style={{ color: "var(--stayo-danger)" }}>*</span>
+          {label}{" "}
+          <span aria-hidden style={{ color: "var(--stayo-danger)" }}>
+            *
+          </span>
         </span>
         <input
           {...props}
@@ -99,7 +106,10 @@ export function NewOpportunityDrawer({ open, onClose }: { open: boolean; onClose
             }))
           }
           className={inputClass}
-          style={{ ...inputStyle, borderColor: err ? "var(--stayo-danger)" : inputStyle.borderColor }}
+          style={{
+            ...inputStyle,
+            borderColor: err ? "var(--stayo-danger)" : inputStyle.borderColor,
+          }}
         />
         {err && (
           <span className="mt-1 block text-xs" style={{ color: "var(--stayo-danger)" }}>
@@ -111,7 +121,12 @@ export function NewOpportunityDrawer({ open, onClose }: { open: boolean; onClose
   };
 
   return (
-    <Drawer open={open} onClose={onClose} eyebrow="Etapa 1 de 5 · Contato" title="Nova oportunidade">
+    <Drawer
+      open={open}
+      onClose={onClose}
+      eyebrow="Etapa 1 de 5 · Contato"
+      title="Nova oportunidade"
+    >
       <div className="flex flex-col gap-5">
         <div className="flex gap-1" aria-hidden>
           {[0, 1, 2, 3, 4].map((i) => (
@@ -132,9 +147,20 @@ export function NewOpportunityDrawer({ open, onClose }: { open: boolean; onClose
               if (valid && !create.isPending) create.mutate();
             }}
           >
-            {field("title", "Título da implantação", { placeholder: "Ex.: Vêneto A201", autoFocus: true, maxLength: 140 })}
-            {field("name", "Nome do proprietário", { placeholder: "Ex.: Bruna Haupenthal", autoComplete: "off", maxLength: 120 })}
-            {field("phone", "Telefone / WhatsApp", { placeholder: "(51) 99999-9999", inputMode: "tel" })}
+            {field("title", "Título da implantação", {
+              placeholder: "Ex.: Vêneto A201",
+              autoFocus: true,
+              maxLength: 140,
+            })}
+            {field("name", "Nome do proprietário", {
+              placeholder: "Ex.: Bruna Haupenthal",
+              autoComplete: "off",
+              maxLength: 120,
+            })}
+            {field("phone", "Telefone / WhatsApp", {
+              placeholder: "(51) 99999-9999",
+              inputMode: "tel",
+            })}
 
             {(duplicates.data?.length ?? 0) > 0 && (
               <div className="rounded-[var(--radius-card)] border p-3" style={inputStyle}>
@@ -165,8 +191,8 @@ export function NewOpportunityDrawer({ open, onClose }: { open: boolean; onClose
 
             {create.error && (
               <p role="alert" className="text-sm" style={{ color: "var(--stayo-danger)" }}>
-                {create.error instanceof Error ? create.error.message : "Não foi possível criar."} Seus dados
-                continuam aqui.
+                {create.error instanceof Error ? create.error.message : "Não foi possível criar."}{" "}
+                Seus dados continuam aqui.
               </p>
             )}
 
@@ -202,7 +228,12 @@ export function NewOpportunityDrawer({ open, onClose }: { open: boolean; onClose
             >
               Continuar cadastro
             </Button>
-            <Button type="button" variant="outline" className="min-h-12" onClick={() => void open_(createdId, false)}>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-12"
+              onClick={() => void open_(createdId, false)}
+            >
               Ver ficha
             </Button>
           </div>

@@ -41,7 +41,12 @@ export interface NextAction {
 /** Uma única próxima ação, na ordem do fluxo comercial → implantação. */
 export function nextAction(s: FichaState): NextAction {
   if (s.commercialAction)
-    return { title: s.commercialAction, detail: "Próxima ação comercial definida pela equipe.", section: "visao", cta: "Ver reuniões" };
+    return {
+      title: s.commercialAction,
+      detail: "Próxima ação comercial definida pela equipe.",
+      section: "visao",
+      cta: "Ver reuniões",
+    };
   if (!s.hasOwnerName || !s.hasOwnerPhone)
     return {
       title: !s.hasOwnerName
