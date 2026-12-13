@@ -1,4 +1,33 @@
 import { expect, test } from "@playwright/test";
+import type { ImplementationProject } from "../src/types/core";
+
+const project = {
+  id: "fase-2b",
+  code: "IMP-00001",
+  status: "prospect",
+  operationalStatus: "implantacao",
+  nickname: "Apartamento de teste",
+  ownerName: "Contato de teste",
+  ownerId: null,
+  ownerPhone: null,
+  condominiumName: null,
+  unit: null,
+  address: null,
+  postalCode: null,
+  city: null,
+  propertyType: null,
+  bedrooms: null,
+  capacity: null,
+  responsibleUserId: null,
+  startDateEstimate: null,
+  completionDateEstimate: null,
+  notes: null,
+  origin: null,
+  createdAt: "2026-01-12T12:00:00Z",
+  updatedAt: "2026-01-12T12:00:00Z",
+  corePropertyId: null,
+  coreOwnerId: null,
+} satisfies ImplementationProject;
 
 const viewports = [
   { name: "mobile-375", width: 375, height: 812 },
@@ -16,51 +45,70 @@ async function expectNoHorizontalOverflow(page: import("@playwright/test").Page)
 for (const viewport of viewports) {
   test(`Fase 2B mantém listagem e detalhe responsivos em ${viewport.name}`, async ({ page }) => {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    // O adaptador local começa vazio. Uma ficha conhecida garante a cobertura do detalhe.
+    await page.addInitScript((fixture) => {
+      const key = "stayo-admin:implementations";
+      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify([fixture]));
+    }, project);
     // TanStack Start entrega HTML via SSR. Esperar networkidle evita clicar em
     // controles visíveis antes de o React terminar a hidratação no cliente.
     await page.goto("/implantacao", { waitUntil: "networkidle" });
 
-    await expect(page.getByRole("heading", { name: "Implantações" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Apartamentos" })).toBeVisible();
     const newOpportunity = page.getByRole("button", { name: "Nova oportunidade" });
     await expect(newOpportunity).toBeVisible();
 
-    // Regressão da Fase 1: os três dados leves continuam suficientes para
-    // habilitar a criação, sem condomínio, unidade, CPF ou Property operacional.
+    // A etapa inicial continua pedindo apenas o título, o contato e o telefone.
     await newOpportunity.click();
-    const opportunityDialog = page.getByRole("dialog");
+    const opportunityDialog = page.getByRole("dialog", { name: "Nova oportunidade" });
     await expect(opportunityDialog).toBeVisible();
-    await expect(opportunityDialog.getByText("Nova oportunidade")).toBeVisible();
-    await opportunityDialog.getByPlaceholder("Ex.: Ana Martins").fill("Contato Fase 1");
-    await opportunityDialog.getByPlaceholder("(54) 99999-9999").fill("(54) 99999-9999");
-    await opportunityDialog
-      .getByPlaceholder("Ex.: Apartamento da Ana · oportunidade setembro")
-      .fill("Oportunidade leve preservada");
-    await expect(
-      opportunityDialog.getByRole("button", { name: "Criar oportunidade" }),
-    ).toBeEnabled();
-    await expect(
-      opportunityDialog.getByText(
-        /Condomínio, unidade, documentos e dados do imóvel ficam para depois/i,
-      ),
-    ).toBeVisible();
+    await expect(opportunityDialog.getByText("Etapa 1 de 5 · Contato")).toBeVisible();
+    await expect(opportunityDialog.getByRole("textbox")).toHaveCount(3);
+    for (const [name, value] of [
+      ["Título da implantação", "Oportunidade leve preservada"],
+      ["Nome do proprietário", "Contato Fase 1"],
+      ["Telefone / WhatsApp", "(54) 99999-9999"],
+    ] as const) {
+      const field = opportunityDialog.getByRole("textbox", { name });
+      await field.fill(value);
+      await field.blur();
+      await expect(field).toHaveAttribute("aria-invalid", "false");
+    }
+    await expect(opportunityDialog.getByRole("button", { name: "Continuar" })).toBeEnabled();
+    await expectNoHorizontalOverflow(page);
     await opportunityDialog.getByRole("button", { name: "Cancelar" }).click();
+    await expect(opportunityDialog).toBeHidden();
+    const saved = await page.evaluate(() => localStorage.getItem("stayo-admin:implementations"));
+    expect(JSON.parse(saved ?? "[]")).toEqual([project]);
 
+    await page.getByRole("tab", { name: "Todas as fichas" }).click();
+    await expect(page.getByRole("link", { name: project.nickname, exact: true })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await page.getByRole("button", { name: "Lista", exact: true }).click();
+    const detail = page.getByRole("link", { name: "Ver ficha", exact: true });
+    await expect(detail).toHaveAttribute("href", /^\/implantacao\/fase-2b\?secao=visao$/);
+    if (viewport.width < 640) {
+      const title = page.getByText(project.nickname, { exact: true }).filter({ visible: true });
+      await expect(title).toBeVisible();
+      const clipped = await title.evaluate(
+        (el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1,
+      );
+      expect(clipped).toBe(false);
+    }
     await expectNoHorizontalOverflow(page);
     await page.screenshot({
       path: `test-results/phase2b-${viewport.name}-list.png`,
       fullPage: true,
     });
 
-    const firstRow = page.locator("a.admin-data-row").first();
-    if ((await firstRow.count()) === 0) return;
-    const href = await firstRow.getAttribute("href");
-    expect(href).toMatch(/^\/implantacao\//);
-    await page.goto(href!, { waitUntil: "networkidle" });
+    await detail.click();
+    await expect(page.getByLabel("Resumo da implantação")).toBeVisible();
+    await page.getByRole("button", { name: /^Ver mais / }).click();
+    await page.getByRole("button", { name: /^Reuniões / }).click();
 
+    // Sem Supabase, a agenda indisponível não pode aparecer como uma agenda vazia.
     await expect(
-      page
-        .getByText(/Reunião e próxima ação|Agenda comercial indisponível|Acesso não autorizado/)
-        .first(),
+      page.getByText("Reuniões indisponíveis para o seu perfil.", { exact: true }),
     ).toBeVisible();
     await expectNoHorizontalOverflow(page);
     await page.screenshot({
