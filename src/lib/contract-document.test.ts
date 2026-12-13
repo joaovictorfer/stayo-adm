@@ -109,6 +109,13 @@ describe("contrato padrão (VENETO_A201-2 de 17/11)", () => {
     expect(t).toContain("Chave pix: [A DEFINIR]");
     expect(t).toContain("R$ 750,00 (setecentos e cinquenta reais) à título de implantação");
   });
+  it("preserva a implantação isenta no Word sem mudar a manutenção", () => {
+    const docx = generateContractDocx(original, { ...other, implementationFee: 0 });
+    const content = text(unzipSync(docx)["word/document.xml"]);
+    expect(content.includes(implementationText("R$ 0,00", "zero reais"))).toBe(true);
+    expect(content.includes("R$ 500,00 (quinhentos reais) à título de implantação")).toBe(false);
+    expect(content.includes("R$ 500,00 sem necessidade")).toBe(true);
+  });
   it("escreve valores por extenso e recusa datas/CPFs inválidos", async () => {
     expect(reais(1500)).toBe("mil e quinhentos reais");
     expect(reais(600.5)).toBe("seiscentos reais e cinquenta centavos");

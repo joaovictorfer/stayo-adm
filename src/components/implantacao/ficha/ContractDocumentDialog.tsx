@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
+import { useBlocker } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Download, FileText, Loader2, Users, Building2, SlidersHorizontal, PenLine, CheckCircle2, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,9 +9,15 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { MoneyCentsInput } from '@/components/ui/money-input';
+import {
+  MoneyCentsInput,
+  MoneyInput,
+  formatMoneyText,
+  parseMoneyText,
+} from "@/components/ui/money-input";
+import type { ContractImplementationTerms } from "@/lib/contract-implementation-fee";
+import { useContractProposal } from "./useContractProposal";
 import { ContractReview } from "./ContractReview";
 import { implementationQuery, ownerOnboardingSubmissionQuery } from "@/lib/api/queries";
 import { exportStandardContract } from "@/lib/contract-document.functions";
@@ -26,51 +33,186 @@ const contractSections = [
 ] as const;
 type ContractSection = typeof contractSections[number]['id'];
 
-export function ContractDocumentDialog({ implementationId, conditions, implementationFee, controlledOpen, onControlledOpenChange, autoGenerate }: { autoGenerate?: boolean; implementationId: string; conditions: Record<string, unknown> | null; implementationFee?: number | null; controlledOpen?: boolean; onControlledOpenChange?: (open: boolean) => void }) {
+type ContractEditorFields = Omit<PreparedContractFields, "implementationFee"> & {
+  implementationFee: string;
+};
+
+export function ContractDocumentDialog({
+  implementationId,
+  conditions,
+  reviewedTerms,
+  controlledOpen,
+  onControlledOpenChange,
+}: {
+  implementationId: string;
+  conditions: Record<string, unknown> | null;
+  reviewedTerms?: ContractImplementationTerms | null;
+  controlledOpen?: boolean;
+  onControlledOpenChange?: (open: boolean) => void;
+}) {
   const [localOpen, setLocalOpen] = useState(false);
   const open = controlledOpen ?? localOpen;
-  const setOpen = (value: boolean) => { setLocalOpen(value); onControlledOpenChange?.(value); };
+  const setOpen = (value: boolean) => {
+    setLocalOpen(value);
+    onControlledOpenChange?.(value);
+  };
   const [activeSection, setActiveSection] = useState<ContractSection>("parties");
   const project = useQuery({ ...implementationQuery(implementationId), enabled: open });
-  const owner = useQuery({ ...ownerOnboardingSubmissionQuery(implementationId), enabled: open, refetchInterval: false });
-  const [fields, setFields] = useState<PreparedContractFields | null>(null);
+  const owner = useQuery({
+    ...ownerOnboardingSubmissionQuery(implementationId),
+    enabled: open,
+    refetchInterval: false,
+  });
+  const [fields, setFields] = useState<ContractEditorFields | null>(null);
+  const [reference, setReference] = useState<ContractImplementationTerms | null>(null);
+  const proposals = useContractProposal(implementationId, open && !reviewedTerms && !fields);
+  const terms =
+    reviewedTerms ?? (proposals.isFetching || proposals.isError ? null : proposals.data);
   const [busy, setBusy] = useState(false);
   const [prepareError, setPrepareError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  useBlocker({
+    disabled: !open || (!dirty && !busy),
+    shouldBlockFn: () => busy || !window.confirm("Descartar as alterações não salvas da minuta?"),
+    enableBeforeUnload: true,
+  });
   const [confirmClose, setConfirmClose] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [file, setFile] = useState<{ blob: Blob; filename: string } | null>(null);
   const revision = useRef(0);
   const printDocument = useRef<Awaited<ReturnType<typeof prepareContractPrint>> | null>(null);
-  useEffect(() => () => { printDocument.current?.dispose(); }, []);
-  useEffect(() => { if (!open) { printDocument.current?.dispose(); printDocument.current = null; setFields(null); setFile(null); setReviewing(false); setDirty(false); } }, [open]);
+  useEffect(
+    () => () => {
+      printDocument.current?.dispose();
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!open) {
+      printDocument.current?.dispose();
+      printDocument.current = null;
+      setFields(null);
+      setFile(null);
+      setReviewing(false);
+      setDirty(false);
+    }
+  }, [open]);
   const generate = useServerFn(exportStandardContract);
-  const initialize = () => {
+  const initialize = useCallback(() => {
     const p = project.data;
     const o = owner.data;
-    if (!p || !o) return;
+    if (!p || !o || !terms) return;
+    setReference(terms);
+    setActiveSection("parties");
+    setPrepareError(null);
     const people = initialContractParties(o);
-    const propertyAddress = [p.address, p.city, p.postalCode && `CEP ${p.postalCode}`].filter(Boolean).join(" – ");
+    const propertyAddress = [p.address, p.city, p.postalCode && `CEP ${p.postalCode}`]
+      .filter(Boolean)
+      .join(" – ");
     setFields({
-      parties: people, qualification: buildQualification(people),
-      propertyDescription: [`Apartamento nº ${p.unit ?? ""}`, p.tower && `Torre ${p.tower}`, p.condominiumName && `localizado no ${p.condominiumName}`, propertyAddress && `situado na ${propertyAddress}`].filter(Boolean).join(", ") + ".",
-      pixKey: o.pixKey, signatureNames: people.map(person => person.fullName.toUpperCase()).join(" / "),
-      signatureCity: "Canela/RS", signatureDate: new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }),
-      administrationFee: Number(conditions?.["administration_fee"] ?? 20), durationMonths: Number(conditions?.["duration_months"] ?? 12),
-      maintenanceLimit: Number(conditions?.["maintenance_limit"] ?? 300), noticePeriodDays: Number(conditions?.["notice_period_days"] ?? 30),
-      ownerUseNoticeDays: Number(conditions?.["owner_use_notice_days"] ?? 3), exclusivity: conditions?.["exclusivity"] !== false, implementationFee: implementationFee ?? Number(conditions?.["implementation_fee"] ?? 500),
+      parties: people,
+      qualification: buildQualification(people),
+      propertyDescription:
+        [
+          `Apartamento nº ${p.unit ?? ""}`,
+          p.tower && `Torre ${p.tower}`,
+          p.condominiumName && `localizado no ${p.condominiumName}`,
+          propertyAddress && `situado na ${propertyAddress}`,
+        ]
+          .filter(Boolean)
+          .join(", ") + ".",
+      pixKey: o.pixKey,
+      signatureNames: people.map((person) => person.fullName.toUpperCase()).join(" / "),
+      signatureCity: "Canela/RS",
+      signatureDate: new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }),
+      administrationFee: Number(conditions?.["administration_fee"] ?? 20),
+      durationMonths: Number(conditions?.["duration_months"] ?? 12),
+      maintenanceLimit: Number(conditions?.["maintenance_limit"] ?? 300),
+      noticePeriodDays: Number(conditions?.["notice_period_days"] ?? 30),
+      ownerUseNoticeDays: Number(conditions?.["owner_use_notice_days"] ?? 3),
+      exclusivity: conditions?.["exclusivity"] !== false,
+      implementationFee: terms.fee == null ? "" : formatMoneyText(Math.round(terms.fee * 100)),
       payoutMode: conditions?.["payout_mode"] === "day10_report" ? "day10_report" : "platform_auto",
-      summaryTexts: { payout: String(conditions?.["payout_rule"] ?? "").trim() || undefined, ownerUse: String(conditions?.["owner_use_notes"] ?? "").trim() || undefined, marketing: String(conditions?.["marketing_rule"] ?? "").trim() || undefined, periodicShutdown: String(conditions?.["periodic_shutdown_rule"] ?? "").trim() || undefined },
+      summaryTexts: {
+        payout: String(conditions?.["payout_rule"] ?? "").trim() || undefined,
+        ownerUse: String(conditions?.["owner_use_notes"] ?? "").trim() || undefined,
+        marketing: String(conditions?.["marketing_rule"] ?? "").trim() || undefined,
+        periodicShutdown: String(conditions?.["periodic_shutdown_rule"] ?? "").trim() || undefined,
+      },
       ...initialContractWitnesses(),
     });
     setFile(null);
     setDirty(false);
     setReviewing(false);
+  }, [project.data, owner.data, conditions, terms]);
+  const change = <K extends keyof ContractEditorFields>(key: K, value: ContractEditorFields[K]) => {
+    if (busy) return;
+    printDocument.current?.dispose();
+    printDocument.current = null;
+    revision.current++;
+    setDirty(true);
+    setFields((f) => (f ? { ...f, [key]: value } : f));
+    setFile(null);
   };
-  const change = <K extends keyof PreparedContractFields>(key: K, value: PreparedContractFields[K]) => { if (busy) return; printDocument.current?.dispose(); printDocument.current = null; revision.current++; setDirty(true); setFields(f => f ? { ...f, [key]: value } : f); setFile(null); };
-  const validation = fields ? contractFieldsSchema.safeParse(fields) : null;
+  const feeCents = fields ? parseMoneyText(fields.implementationFee) : null;
+  const fee = feeCents == null ? null : feeCents / 100;
+  const validation = fields
+    ? contractFieldsSchema.safeParse({ ...fields, implementationFee: fee })
+    : null;
+  const source = reference && (
+    <p className="text-xs text-muted-foreground">
+      {reference.source}
+      {fee !== null && fee !== reference.fee && " · Valor ajustado nesta minuta"}
+    </p>
+  );
   const issues = validation && !validation.success ? validation.error.issues : [];
-  const fieldError = (path: string) => issues.find(issue => issue.path.join(".") === path)?.message;
+  const fieldError = (path: string) =>
+    issues.find((issue) => issue.path.join(".") === path)?.message;
+  const startControls =
+    project.isError || owner.isError || (!reviewedTerms && proposals.isError) ? (
+      <div role="alert">
+        Não foi possível carregar os dados do contrato.
+        <Button
+          variant="link"
+          onClick={() => {
+            if (project.isError) void project.refetch();
+            if (owner.isError) void owner.refetch();
+            if (!reviewedTerms && proposals.isError) void proposals.refetch();
+          }}
+        >
+          Tentar novamente
+        </Button>
+      </div>
+    ) : project.isPending || owner.isPending || !terms ? (
+      <p>Carregando dados do contrato…</p>
+    ) : !owner.data ? (
+      <p role="alert">Complete o cadastro do proprietário antes de gerar o contrato.</p>
+    ) : (
+      <Button onClick={initialize}>Conferir dados do cadastro</Button>
+    );
+  const feeSection = fields && (
+    <div className="space-y-1">
+      <Label htmlFor="contract-implementationFee">Implantação (item 15)</Label>
+      <MoneyInput
+        id="contract-implementationFee"
+        placeholder="A definir"
+        value={fields.implementationFee}
+        onValueChange={(value) => {
+          if (value !== fields.implementationFee) change("implementationFee", value);
+        }}
+        aria-invalid={!!fieldError("implementationFee")}
+        aria-describedby="contract-implementationFee-help"
+      />
+      <div id="contract-implementationFee-help">
+        {fieldError("implementationFee") && (
+          <p className="text-xs text-destructive">
+            Informe o valor da implantação ou digite 0,00 para confirmar a isenção.
+          </p>
+        )}
+        {source}
+      </div>
+    </div>
+  );
   const changeParty = (index: number, key: keyof ContractParty, value: string) => {
     if (!fields || busy) return;
     printDocument.current?.dispose(); printDocument.current = null;
@@ -108,10 +250,9 @@ export function ContractDocumentDialog({ implementationId, conditions, implement
     }
     finally { setBusy(false); }
   };
-  const autoTried = useRef(false);
-  useEffect(() => { if (!open) autoTried.current = false; }, [open]);
-  useEffect(() => { if (autoGenerate && open && !fields && project.data && owner.data) { initialize(); setReviewing(true); } }, [autoGenerate, open, fields, project.data, owner.data]);
-  useEffect(() => { if (autoGenerate && open && fields && validation?.success && !file && !busy && !autoTried.current) { autoTried.current = true; void prepare(); } else if (autoGenerate && open && fields && validation && !validation.success && !autoTried.current) { autoTried.current = true; setReviewing(false); } }, [autoGenerate, open, fields, validation?.success, file, busy]);
+  useEffect(() => {
+    if (open && reviewedTerms && !fields && !project.isError && !owner.isError) initialize();
+  }, [open, reviewedTerms, fields, project.isError, owner.isError, initialize]);
   const download = () => {
     if (!file) return;
     const url = URL.createObjectURL(file.blob);
@@ -129,8 +270,8 @@ export function ContractDocumentDialog({ implementationId, conditions, implement
         })}</nav>}
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6 sm:py-6">
         {!fields ? <div className="space-y-3">
-          {project.isPending || owner.isPending ? <p>Carregando cadastro…</p> : project.isError || owner.isError ? <p role="alert">Não foi possível carregar o cadastro.</p> : !owner.data ? <p role="alert">Complete o cadastro do proprietário antes de gerar o contrato.</p> : <Button onClick={initialize}>Conferir dados do cadastro</Button>}
-        </div> : reviewing && validation?.success ? <ContractReview fields={validation.data} /> : <fieldset disabled={busy} className="min-w-0 space-y-5">
+          {startControls}
+        </div> : reviewing && validation?.success ? <div className="space-y-4">{source}<ContractReview fields={validation.data} /></div> : <fieldset disabled={busy} className="min-w-0 space-y-5">
           <div hidden={activeSection !== "parties"} className="space-y-5">
           <h3 id="contract-section-parties" className="flex scroll-mt-4 items-center gap-2 text-lg font-semibold text-primary"><Users className="size-5" />Contratantes</h3>
           {fields.parties.map((person, index) => <section key={index} className="space-y-4 border-b border-border pb-5 last:border-b-0">
@@ -153,7 +294,8 @@ export function ContractDocumentDialog({ implementationId, conditions, implement
           <h3 id="contract-section-terms" className="flex scroll-mt-4 items-center gap-2 text-lg font-semibold text-primary"><SlidersHorizontal className="size-5" />Condições comerciais</h3>
           <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
             <div className="space-y-1 sm:col-span-2"><Label htmlFor="contract-pixKey">Chave Pix</Label><Input className="h-11 rounded-lg bg-muted/20 shadow-none focus-visible:bg-background" id="contract-pixKey" aria-invalid={!!fieldError('pixKey')} value={fields.pixKey} onChange={e => change('pixKey',e.target.value)} />{fieldError('pixKey') && <p className="text-xs text-destructive">{fieldError('pixKey')}</p>}</div>
-            {([['administrationFee','Administração (%)'],['durationMonths','Vigência (meses)'],['maintenanceLimit','Manutenção emergencial'],['noticePeriodDays','Rescisão (dias)'],['implementationFee','Implantação (item 15)']] as const).map(([key,label]) => <div key={key} className="space-y-1"><Label htmlFor={`contract-${key}`}>{label}</Label>{key === 'maintenanceLimit' || key === 'implementationFee' ? <MoneyCentsInput id={`contract-${key}`} cents={Math.round(fields[key] * 100)} onCentsChange={cents => change(key,cents / 100)} aria-invalid={!!fieldError(key)} /> : <Input className="h-11 rounded-lg bg-muted/20 shadow-none focus-visible:bg-background" id={`contract-${key}`} type="number" min="0" step={key === 'administrationFee' ? '0.01' : '1'} aria-invalid={!!fieldError(key)} value={fields[key]} onChange={e => change(key,Number(e.target.value))} />}{fieldError(key) && <p className="text-xs text-destructive">{fieldError(key)}</p>}</div>)}
+            {([['administrationFee','Administração (%)'],['durationMonths','Vigência (meses)'],['maintenanceLimit','Manutenção emergencial'],['noticePeriodDays','Rescisão (dias)']] as const).map(([key,label]) => <div key={key} className="space-y-1"><Label htmlFor={`contract-${key}`}>{label}</Label>{key === 'maintenanceLimit' ? <MoneyCentsInput id={`contract-${key}`} cents={Math.round(fields[key] * 100)} onCentsChange={cents => change(key,cents / 100)} aria-invalid={!!fieldError(key)} /> : <Input className="h-11 rounded-lg bg-muted/20 shadow-none focus-visible:bg-background" id={`contract-${key}`} type="number" min="0" step={key === 'administrationFee' ? '0.01' : '1'} aria-invalid={!!fieldError(key)} value={fields[key]} onChange={e => change(key,Number(e.target.value))} />}{fieldError(key) && <p className="text-xs text-destructive">{fieldError(key)}</p>}</div>)}
+            {feeSection}
             <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2">Repasse (item 5): automático pela plataforma quando disponível; se não, até o dia 10 do mês seguinte ao check-out, com a chave Pix acima.</p>
             <div className="flex items-center justify-between gap-3 border-t border-border pt-4 sm:col-span-2"><Label htmlFor="contract-exclusivity">Exclusividade</Label><Switch id="contract-exclusivity" disabled={busy} checked={fields.exclusivity} onCheckedChange={value => change('exclusivity',value)} /></div>
           </div>

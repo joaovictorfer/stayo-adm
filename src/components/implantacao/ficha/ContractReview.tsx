@@ -1,18 +1,16 @@
 import type { PreparedContractFields } from "@/lib/contract-preparation";
 import { buildContractCopy } from '@/lib/contract-copy';
-import { implementationText } from '@/lib/contract-standard-clauses';
-import { reais } from '@/lib/contract-values';
 
 const money = (value: number) => value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 export function ContractReview({ fields }: { fields: PreparedContractFields }) {
   const { rows } = buildContractCopy({ people: [], ownerAddress: {}, property: {}, pixKey: fields.pixKey,
+    implementationFee: fields.implementationFee,
     conditions: { administrationFee: fields.administrationFee, durationMonths: fields.durationMonths,
       maintenanceLimit: fields.maintenanceLimit, noticePeriodDays: fields.noticePeriodDays, exclusivity: fields.exclusivity,
       payoutRule: fields.summaryTexts?.payout ?? null, ownerUseNotes: fields.summaryTexts?.ownerUse ?? null,
       marketingRule: fields.summaryTexts?.marketing ?? null, periodicShutdownRule: fields.summaryTexts?.periodicShutdown ?? null } }, true);
   rows[0] = { title: rows[0]?.title ?? '1 – IMÓVEL OBJETO:', body: fields.propertyDescription };
-  rows[14] = { title: rows[14]?.title ?? '15 – DA IMPLANTAÇÃO:', body: implementationText(money(fields.implementationFee), reais(fields.implementationFee)) };
   const entries: [string, string][] = [
     ["Administração", `${fields.administrationFee}%`], ["Vigência", `${fields.durationMonths} meses`],
     ["Manutenção emergencial", money(fields.maintenanceLimit)], ["Implantação", money(fields.implementationFee)],
