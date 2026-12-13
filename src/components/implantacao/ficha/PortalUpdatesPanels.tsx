@@ -19,8 +19,9 @@ const input = "rounded-[var(--radius-control)] border px-3 py-2 text-sm";
 /** Linha do tempo pública: pertence ao Portal (o que o proprietário vê). */
 export function PortalTimelinePanel({ implementationId }: { implementationId: string }) {
   const qc = useQueryClient();
+  const queryKey = ["admin-portal-timeline", implementationId];
   const q = useQuery({
-    queryKey: ["implementation-timeline", implementationId],
+    queryKey,
     queryFn: () => listPortalTimeline(implementationId),
   });
   const [title, setTitle] = useState("");
@@ -37,7 +38,7 @@ export function PortalTimelinePanel({ implementationId }: { implementationId: st
     onSuccess: async () => {
       setTitle("");
       setDescription("");
-      await qc.invalidateQueries({ queryKey: ["implementation-timeline", implementationId] });
+      await qc.invalidateQueries({ queryKey });
       toast.success("Atualização publicada no portal");
     },
   });
