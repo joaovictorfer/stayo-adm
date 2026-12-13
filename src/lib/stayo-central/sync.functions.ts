@@ -13,40 +13,87 @@ import {
 } from "./owner-import";
 export { monthsFrom } from "./sync-support";
 
-export const syncUpcomingReservations = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator((i) => z.object({ today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), months: z.number().int().min(1).max(4) }).parse(i))
+export const syncUpcomingReservations = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((i) =>
+    z
+      .object({
+        today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        months: z.number().int().min(1).max(4),
+      })
+      .parse(i),
+  )
   .handler(async ({ context, data }) => {
     setResponseHeader("Cache-Control", "private, no-store");
     const http = await gate(context);
     return runUpcomingSync(context, http, data.today, data.months);
   });
 
-export const syncCentralReservations = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator((i) => z.object({ implementationId: z.string().uuid(), month: z.string().regex(/^\d{4}-\d{2}$/), fresh: z.boolean().optional() }).parse(i))
+export const syncCentralReservations = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((i) =>
+    z
+      .object({
+        implementationId: z.string().uuid(),
+        month: z.string().regex(/^\d{4}-\d{2}$/),
+        fresh: z.boolean().optional(),
+      })
+      .parse(i),
+  )
   .handler(async ({ context, data }) => {
     setResponseHeader("Cache-Control", "private, no-store");
     const http = await gate(context);
-    const { data: proj, error } = await context.supabase.from("implementation_projects")
-      .select("id, core_property_id").eq("id", data.implementationId).maybeSingle();
+    const { data: proj, error } = await context.supabase
+      .from("implementation_projects")
+      .select("id, core_property_id")
+      .eq("id", data.implementationId)
+      .maybeSingle();
     if (error || !proj) throw new Error("Ficha não encontrada.");
-    if (!proj.core_property_id) return { ok: false as const, reason: "not_linked" as const, imported: 0, updated: 0, found: 0 };
-    return { ok: true as const, reason: null, ...(await syncProjectMonth(context, http, proj, data.month, undefined, { fresh: data.fresh === true })) };
+    if (!proj.core_property_id)
+      return {
+        ok: false as const,
+        reason: "not_linked" as const,
+        imported: 0,
+        updated: 0,
+        found: 0,
+      };
+    return {
+      ok: true as const,
+      reason: null,
+      ...(await syncProjectMonth(context, http, proj, data.month, undefined, {
+        fresh: data.fresh === true,
+      })),
+    };
   });
 
 /** Ano inteiro: uma única leitura do Guia e importação mês a mês (mesmas regras do mês). */
-export const syncCentralReservationsYear = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator((i) => z.object({ implementationId: z.string().uuid(), year: z.number().int().min(2020).max(2100) }).parse(i))
+export const syncCentralReservationsYear = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((i) =>
+    z
+      .object({ implementationId: z.string().uuid(), year: z.number().int().min(2020).max(2100) })
+      .parse(i),
+  )
   .handler(async ({ context, data }) => {
     setResponseHeader("Cache-Control", "private, no-store");
     const http = await gate(context);
-    const { data: proj, error } = await context.supabase.from("implementation_projects")
-      .select("id, core_property_id").eq("id", data.implementationId).maybeSingle();
+    const { data: proj, error } = await context.supabase
+      .from("implementation_projects")
+      .select("id, core_property_id")
+      .eq("id", data.implementationId)
+      .maybeSingle();
     if (error || !proj) throw new Error("Ficha não encontrada.");
     const total = emptySyncTotals();
     if (!proj.core_property_id) return { ok: false as const, ...total };
     const cache = await listAll(http, "reservations", { property_id: proj.core_property_id });
     for (let m = 1; m <= 12; m++) {
-      const r = await syncProjectMonth(context, http, proj, `${data.year}-${String(m).padStart(2, "0")}`, cache);
+      const r = await syncProjectMonth(
+        context,
+        http,
+        proj,
+        `${data.year}-${String(m).padStart(2, "0")}`,
+        cache,
+      );
       addSyncTotals(total, r);
     }
     return { ok: true as const, ...total };
@@ -59,7 +106,11 @@ export const importCentralOwners = createServerFn({ method: "POST" })
     setResponseHeader("Cache-Control", "private, no-store");
     const http = await gate(context, "owners");
     const db = context.supabase;
-    const { data: projects, count, error } = await db
+    const {
+      data: projects,
+      count,
+      error,
+    } = await db
       .from("implementation_projects")
       .select(
         "id, code, owner_id, core_property_id, core_owner_id, updated_at, implementation_owners(owner_id, role)",

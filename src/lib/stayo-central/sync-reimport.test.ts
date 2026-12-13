@@ -1,9 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@tanstack/react-start", () => ({ createServerFn: () => {
-  const builder = { middleware: () => builder, inputValidator: () => builder, handler: (handler: unknown) => handler };
-  return builder;
-} }));
+vi.mock("@tanstack/react-start", () => ({
+  createServerFn: () => {
+    const builder = {
+      middleware: () => builder,
+      inputValidator: () => builder,
+      handler: (handler: unknown) => handler,
+    };
+    return builder;
+  },
+}));
 vi.mock("@tanstack/react-start/server", () => ({ setResponseHeader: vi.fn() }));
 vi.mock("@/integrations/supabase/auth-middleware", () => ({ requireSupabaseAuth: {} }));
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
@@ -51,10 +57,22 @@ const statement = {
     platform_fee: { cents: 10000 },
   },
 };
-const receivable = (gross: number | null = 100000) => ({ reservation_id: reservationId, financial_completeness: gross === null ? "incomplete" : "complete", missing_fields: gross === null ? ["gross"] : [],
-  field_status: { gross: gross === null ? "unknown" : "known", cleaning: "known", channel_commission: "known" },
-  values: { gross: { cents: gross }, cleaning: { cents: 10000 }, channel_commission: { cents: 10000 } },
-  direct_payout: { payout_status: "not_applicable", stayo_liability_recognized: false } });
+const receivable = (gross: number | null = 100000) => ({
+  reservation_id: reservationId,
+  financial_completeness: gross === null ? "incomplete" : "complete",
+  missing_fields: gross === null ? ["gross"] : [],
+  field_status: {
+    gross: gross === null ? "unknown" : "known",
+    cleaning: "known",
+    channel_commission: "known",
+  },
+  values: {
+    gross: { cents: gross },
+    cleaning: { cents: 10000 },
+    channel_commission: { cents: 10000 },
+  },
+  direct_payout: { payout_status: "not_applicable", stayo_liability_recognized: false },
+});
 
 let rows: any[];
 let financeBody: any;
@@ -178,7 +196,8 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     tasks = [];
     remoteItems = [remote];
     malformedPage = false;
-    vi.clearAllMocks(); vi.stubEnv("STAYO_API_TOKEN", "synthetic-test-token");
+    vi.clearAllMocks();
+    vi.stubEnv("STAYO_API_TOKEN", "synthetic-test-token");
     mocks.get.mockImplementation(async (path: string) => {
       if (path.endsWith("/statement")) return { ok: statementOk, data: { data: statementBody } };
       if (path.includes("/finance/receivables/") && finance404)
@@ -207,10 +226,23 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
   it("limpar e reimportar descarta valores e classificação anteriores, mantendo o mesmo registro", async () => {
     await runSync();
     const id = rows[0].id;
-    rows[0] = { ...rows[0], guest_name: "Nome antigo", payout_flow: "platform_auto", owner_direct_cents: 5000, missing_amounts: ["legacy_unreconciled"] };
+    rows[0] = {
+      ...rows[0],
+      guest_name: "Nome antigo",
+      payout_flow: "platform_auto",
+      owner_direct_cents: 5000,
+      missing_amounts: ["legacy_unreconciled"],
+    };
     await runSync(true);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ id, guest_name: "Titular Simulado", payout_flow: "stayo", owner_direct_cents: 0, gross_cents: 100000, missing_amounts: [] });
+    expect(rows[0]).toMatchObject({
+      id,
+      guest_name: "Titular Simulado",
+      payout_flow: "stayo",
+      owner_direct_cents: 0,
+      gross_cents: 100000,
+      missing_amounts: [],
+    });
   });
 
   it("limpar e reimportar com falha de consulta preserva os valores", async () => {
@@ -483,7 +515,12 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
 
   it("preserva ajuste manual e a observação da equipe", async () => {
     await runSync();
-    rows[0] = { ...rows[0], gross_cents: 111111, manual_amounts: ["gross"], notes: `Conferido pela equipe\n${rows[0].notes}` };
+    rows[0] = {
+      ...rows[0],
+      gross_cents: 111111,
+      manual_amounts: ["gross"],
+      notes: `Conferido pela equipe\n${rows[0].notes}`,
+    };
     financeBody = receivable(160000);
     await runSync();
     expect(rows[0].gross_cents).toBe(111111);
@@ -502,7 +539,8 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
   it("falha só do statement preserva CPF e aceita a leitura financeira v1.2 válida", async () => {
     await runSync();
     rows[0].guest_cpf = "52998224725";
-    financeBody = receivable(130000); statementOk = false;
+    financeBody = receivable(130000);
+    statementOk = false;
     await runSync();
     expect(rows[0]).toMatchObject({ gross_cents: 130000, guest_cpf: "52998224725" });
   });
@@ -510,7 +548,8 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
   it("falha das consultas não perde valores, pendências nem a versão anterior", async () => {
     await runSync();
     const before = structuredClone(rows[0]);
-    statementOk = false; financeOk = false;
+    statementOk = false;
+    financeOk = false;
     const result = await runSync();
     expect(result).toMatchObject({ failed: 1, preserved: 1 });
     expect(rows[0]).toMatchObject({
@@ -523,27 +562,54 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
   });
   it("erro de gravação é explícito e não anuncia importação", async () => {
     writeError = true;
-    expect(await runSync()).toMatchObject({ imported: 0, failed: 1, issues: [{ kind: "write", code: "Sem código", reason: expect.any(String) }] });
+    expect(await runSync()).toMatchObject({
+      imported: 0,
+      failed: 1,
+      issues: [{ kind: "write", code: "Sem código", reason: expect.any(String) }],
+    });
     expect(rows).toHaveLength(0);
   });
   it("lista incompleta interrompe o mês sem gravar nem remover", async () => {
-    await runSync(); const before = structuredClone(rows); malformedPage = true;
-    await expect(runSync()).rejects.toThrow("Paginação"); expect(rows).toEqual(before);
+    await runSync();
+    const before = structuredClone(rows);
+    malformedPage = true;
+    await expect(runSync()).rejects.toThrow("Paginação");
+    expect(rows).toEqual(before);
   });
   it("preserva competência com pagamento, inclusive cancelamento", async () => {
-    await runSync(); const before = structuredClone(rows); transfers = [{ competence: "2026-10" }]; remoteItems = [];
-    await runSync(); expect(rows).toEqual(before);
-    remoteItems = [remote]; financeBody = receivable(999999);
-    expect(await runSync()).toMatchObject({ protected: 1, updated: 0 }); expect(rows).toEqual(before);
+    await runSync();
+    const before = structuredClone(rows);
+    transfers = [{ competence: "2026-10" }];
+    remoteItems = [];
+    await runSync();
+    expect(rows).toEqual(before);
+    remoteItems = [remote];
+    financeBody = receivable(999999);
+    expect(await runSync()).toMatchObject({ protected: 1, updated: 0 });
+    expect(rows).toEqual(before);
   });
   it("preserva reserva com rotina concluída", async () => {
-    await runSync(); const before = structuredClone(rows);
-    tasks = [{ payout_reservation_id: rows[0].id, status: "concluida", completed_at: "2026-10-11T10:00:00Z" }];
-    financeBody = receivable(999999); await runSync(); expect(rows).toEqual(before);
-    remoteItems = []; await runSync(); expect(rows).toEqual(before);
+    await runSync();
+    const before = structuredClone(rows);
+    tasks = [
+      {
+        payout_reservation_id: rows[0].id,
+        status: "concluida",
+        completed_at: "2026-10-11T10:00:00Z",
+      },
+    ];
+    financeBody = receivable(999999);
+    await runSync();
+    expect(rows).toEqual(before);
+    remoteItems = [];
+    await runSync();
+    expect(rows).toEqual(before);
   });
   it("campo legado ausente preserva valor salvo em vez de zerar", async () => {
-    await runSync(); rows[0].notes = null; const before = rows[0].gross_cents; financeOk = false;
+    await runSync();
+    rows[0].notes = null;
+    const before = rows[0].gross_cents;
+    financeOk = false;
     mocks.get.mockImplementation(async (path: string) =>
       path.endsWith("/statement")
         ? { ok: true, data: { data: { finance: { status: "unavailable" } } } }
@@ -559,13 +625,24 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
               },
             },
     );
-    await runSync(); expect(rows[0].gross_cents).toBe(before); expect(rows[0].missing_amounts).toContain("gross");
+    await runSync();
+    expect(rows[0].gross_cents).toBe(before);
+    expect(rows[0].missing_amounts).toContain("gross");
   });
 
   it("adota o pagamento direto informado pelo STAYO APP sem pendência de modalidade", async () => {
     remoteItems = [{ ...remote, channel: "airbnb" }];
-    financeBody = { ...receivable(), direct_payout: { payout_status: "confirmed", stayo_liability_recognized: false, owner_received_direct: { cents: 72000 } } };
-    await runSync(); rows[0].payout_flow = "stayo"; rows[0].missing_amounts = ["payout_flow_pending"];
+    financeBody = {
+      ...receivable(),
+      direct_payout: {
+        payout_status: "confirmed",
+        stayo_liability_recognized: false,
+        owner_received_direct: { cents: 72000 },
+      },
+    };
+    await runSync();
+    rows[0].payout_flow = "stayo";
+    rows[0].missing_amounts = ["payout_flow_pending"];
     const result = await runSync();
     expect(rows[0].payout_flow).toBe("platform_auto");
     expect(rows[0].missing_amounts).not.toContain("payout_flow_pending");

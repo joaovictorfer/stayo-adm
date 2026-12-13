@@ -27,7 +27,13 @@ export const PROPOSAL_ITEM_TEMPLATES: ProposalItemTemplate[] = [
       "Contrato",
     ],
   },
-  { key: "limpeza-pos-obra", description: "Limpeza pós-obra", unitValue: 500, details: "", scope: [] },
+  {
+    key: "limpeza-pos-obra",
+    description: "Limpeza pós-obra",
+    unitValue: 500,
+    details: "",
+    scope: [],
+  },
   {
     key: "acompanhamento-fornecedores",
     description: "Acompanhamento de fornecedores",
@@ -35,6 +41,18 @@ export const PROPOSAL_ITEM_TEMPLATES: ProposalItemTemplate[] = [
     details: "",
     scope: [],
   },
-  { key: "limpeza-comercial", description: "Limpeza comercial", unitValue: 250, details: "", scope: [] },
-  { key: "lavagem-enxoval", description: "Lavagem de enxoval", unitValue: 200, details: "", scope: [] },
+  {
+    key: "limpeza-comercial",
+    description: "Limpeza comercial",
+    unitValue: 250,
+    details: "",
+    scope: [],
+  },
+  {
+    key: "lavagem-enxoval",
+    description: "Lavagem de enxoval",
+    unitValue: 200,
+    details: "",
+    scope: [],
+  },
 ];

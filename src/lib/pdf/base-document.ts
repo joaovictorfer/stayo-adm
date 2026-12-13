@@ -1,4 +1,11 @@
-import { PDFDocument, StandardFonts, rgb, type PDFImage, type PDFFont, type PDFPage } from "pdf-lib";
+import {
+  PDFDocument,
+  StandardFonts,
+  rgb,
+  type PDFImage,
+  type PDFFont,
+  type PDFPage,
+} from "pdf-lib";
 
 import officialLogo from "../../assets/stayo-logo-green.png.asset.json";
 
@@ -96,7 +103,7 @@ export class StayoPdfBuilder {
     }
 
     const dateStr = this.primaryDate.toLocaleDateString("pt-BR");
-    
+
     const titleWidth = this.fontRegular.widthOfTextAtSize(this.documentTitle, 10);
     this.currentPage.drawText(this.documentTitle, {
       x: PDF_STYLES.pageSize[0] - PDF_STYLES.margin - titleWidth,
@@ -105,7 +112,7 @@ export class StayoPdfBuilder {
       font: this.fontRegular,
       color: PDF_STYLES.colors.inkMuted,
     });
-    
+
     const dateWidth = this.fontRegular.widthOfTextAtSize(dateStr, 10);
     this.currentPage.drawText(dateStr, {
       x: PDF_STYLES.pageSize[0] - PDF_STYLES.margin - dateWidth,
@@ -123,19 +130,24 @@ export class StayoPdfBuilder {
   async drawCover(title: string, subtitle?: string, coverImageBytes?: Uint8Array) {
     this.currentPage = this.doc.addPage(PDF_STYLES.pageSize);
     this.pages.push(this.currentPage);
-    
-    let contentStartY = PDF_STYLES.pageSize[1] - (PDF_STYLES.pageSize[1] / 3);
+
+    let contentStartY = PDF_STYLES.pageSize[1] - PDF_STYLES.pageSize[1] / 3;
 
     if (coverImageBytes) {
       try {
         let image;
         // Check PNG magic bytes to select proper embedder
-        if (coverImageBytes[0] === 0x89 && coverImageBytes[1] === 0x50 && coverImageBytes[2] === 0x4e && coverImageBytes[3] === 0x47) {
+        if (
+          coverImageBytes[0] === 0x89 &&
+          coverImageBytes[1] === 0x50 &&
+          coverImageBytes[2] === 0x4e &&
+          coverImageBytes[3] === 0x47
+        ) {
           image = await this.doc.embedPng(coverImageBytes);
         } else {
           image = await this.doc.embedJpg(coverImageBytes);
         }
-        
+
         const dims = image.scaleToFit(PDF_STYLES.pageSize[0], PDF_STYLES.pageSize[1] * 0.45);
         this.currentPage.drawImage(image, {
           x: (PDF_STYLES.pageSize[0] - dims.width) / 2,
@@ -169,17 +181,20 @@ export class StayoPdfBuilder {
       this.spacer(8);
       this.text(subtitle, { size: 14, color: PDF_STYLES.colors.inkMuted });
     }
-    
+
     this.y = PDF_STYLES.margin + 60;
     this.rule();
-    this.text(`Gerado em: ${this.primaryDate.toLocaleDateString("pt-BR")}`, { size: 10, color: PDF_STYLES.colors.inkMuted });
+    this.text(`Gerado em: ${this.primaryDate.toLocaleDateString("pt-BR")}`, {
+      size: 10,
+      color: PDF_STYLES.colors.inkMuted,
+    });
   }
 
   text(value: string, opts: TextOptions = {}) {
     const size = opts.size ?? 10;
     this.ensureSpace(size + 6);
     const font = this.getFont(opts.font);
-    
+
     let x = opts.x ?? PDF_STYLES.margin;
     if (opts.align === "right") {
       const w = font.widthOfTextAtSize(value, size);

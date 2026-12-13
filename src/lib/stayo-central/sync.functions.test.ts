@@ -137,31 +137,60 @@ async function sync(titular: Record<string, unknown>, existing = true, statement
           },
   );
   const handler = syncCentralReservations as unknown as (input: unknown) => Promise<unknown>;
-  await handler({ context: { supabase, userId: "synthetic-admin" }, data: { implementationId: projectId, month: "2026-10" } });
-  return (existing ? writes.update : writes.insert).mock.calls[0]?.[0] as Record<string, unknown> | undefined;
+  await handler({
+    context: { supabase, userId: "synthetic-admin" },
+    data: { implementationId: projectId, month: "2026-10" },
+  });
+  return (existing ? writes.update : writes.insert).mock.calls[0]?.[0] as
+    Record<string, unknown> | undefined;
 }
 
 describe("Central reservation CPF import", () => {
-  beforeEach(() => { localRows = []; vi.clearAllMocks(); vi.stubEnv("STAYO_API_TOKEN", "synthetic-test-token"); });
+  beforeEach(() => {
+    localRows = [];
+    vi.clearAllMocks();
+    vi.stubEnv("STAYO_API_TOKEN", "synthetic-test-token");
+  });
 
   it("updates an existing reservation with the resolved titular CPF", async () => {
-    expect(await sync({ status: "resolved", name: "Titular sintético", cpf: syntheticCpf })).toMatchObject({ guest_cpf: "52998224725", gross_cents: 250000, cleaning_cents: 30000 });
+    expect(
+      await sync({ status: "resolved", name: "Titular sintético", cpf: syntheticCpf }),
+    ).toMatchObject({ guest_cpf: "52998224725", gross_cents: 250000, cleaning_cents: 30000 });
   });
 
   it("marks missing individual payment instead of retaining a real-looking zero", async () => {
-    expect(await sync({ status: "resolved" }, false)).toMatchObject({ owner_direct_cents: 0, missing_amounts: expect.arrayContaining(["owner_direct", "legacy_unreconciled"]) });
+    expect(await sync({ status: "resolved" }, false)).toMatchObject({
+      owner_direct_cents: 0,
+      missing_amounts: expect.arrayContaining(["owner_direct", "legacy_unreconciled"]),
+    });
   });
 
   it("imports the titular CPF on new reservations without changing payout routing", async () => {
-    expect(await sync({ status: "resolved", name: "Titular sintético", cpf: syntheticCpf }, false)).toMatchObject({ guest_name: "Titular sintético", guest_cpf: "52998224725", guest_document: null, payout_flow: "platform_auto" });
+    expect(
+      await sync({ status: "resolved", name: "Titular sintético", cpf: syntheticCpf }, false),
+    ).toMatchObject({
+      guest_name: "Titular sintético",
+      guest_cpf: "52998224725",
+      guest_document: null,
+      payout_flow: "platform_auto",
+    });
   });
 
-  it.each([{}, { status: "resolved", cpf: null }, { status: "resolved", cpf: "" }, { status: "ambiguous", cpf: syntheticCpf }, { status: "missing", cpf: syntheticCpf }, { status: "resolved", cpf: "00000000000" }])("does not erase a saved CPF for unavailable or invalid titular data: %j", async (titular) => {
+  it.each([
+    {},
+    { status: "resolved", cpf: null },
+    { status: "resolved", cpf: "" },
+    { status: "ambiguous", cpf: syntheticCpf },
+    { status: "missing", cpf: syntheticCpf },
+    { status: "resolved", cpf: "00000000000" },
+  ])("does not erase a saved CPF for unavailable or invalid titular data: %j", async (titular) => {
     expect(await sync(titular)).not.toHaveProperty("guest_cpf");
   });
 
   it("preserves a saved CPF when the provider statement request fails", async () => {
-    expect(await sync({ status: "resolved", cpf: syntheticCpf }, true, false)).not.toHaveProperty("guest_cpf");
+    expect(await sync({ status: "resolved", cpf: syntheticCpf }, true, false)).not.toHaveProperty(
+      "guest_cpf",
+    );
   });
   it("removes explicitly cancelled reservations in the Guide, keeping manually adjusted ones", async () => {
     localRows = [

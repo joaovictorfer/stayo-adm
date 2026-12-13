@@ -16,52 +16,138 @@ export type EntityId = string;
 
 /** Reviewed, read-only owner publication; no administrative notes or raw guest documents. */
 export interface OwnerWorkspaceReservation {
-  id: string; code: string; channel: string; guestName: string; cpfMasked: string | null;
+  id: string;
+  code: string;
+  channel: string;
+  guestName: string;
+  cpfMasked: string | null;
   /** Optional for already published snapshots; true suppresses identity disclosure in the UI. */
   identityPending?: boolean | undefined;
-  checkin: string; checkout: string; total: number | null; stayo: number | null; owner: number | null;
-  directReceipt: number | null; directConfirmed: boolean;
+  checkin: string;
+  checkout: string;
+  total: number | null;
+  stayo: number | null;
+  owner: number | null;
+  directReceipt: number | null;
+  directConfirmed: boolean;
 }
 export interface OwnerWorkspaceMonth {
-  competence: string; reservations: OwnerWorkspaceReservation[]; total: number | null;
-  ownerTotal: number | null; airbnbReceived: number | null; expenses: number;
-  transferred: number; closingAmount: number | null; balance: number | null;
+  competence: string;
+  reservations: OwnerWorkspaceReservation[];
+  total: number | null;
+  ownerTotal: number | null;
+  airbnbReceived: number | null;
+  expenses: number;
+  transferred: number;
+  closingAmount: number | null;
+  balance: number | null;
 }
 export interface OwnerWorkspaceHistory {
-  id: string; title: string; date: string; category: string; status: string;
+  id: string;
+  title: string;
+  date: string;
+  category: string;
+  status: string;
 }
 export interface OwnerWorkspaceSnapshot {
-  implementationId: string; propertyName: string; code: string; situation: string;
-  publishedAt: string; fee: number; months: OwnerWorkspaceMonth[]; history: OwnerWorkspaceHistory[];
+  implementationId: string;
+  propertyName: string;
+  code: string;
+  situation: string;
+  publishedAt: string;
+  fee: number;
+  months: OwnerWorkspaceMonth[];
+  history: OwnerWorkspaceHistory[];
 }
 
 /** Private administrative procurement, integer BRL cents; confirmation is not receipt. */
-export interface LinenOrderItem { code: string; name: string; category: string; size: string; color: string; quantity: number; unitCents: number }
-export interface LinenOrderPayload { supplier: string; number: string; date: string; delivery: string | null; discountCents: number; freightCents: number; totalCents: number; notes: string; items: LinenOrderItem[] }
+export interface LinenOrderItem {
+  code: string;
+  name: string;
+  category: string;
+  size: string;
+  color: string;
+  quantity: number;
+  unitCents: number;
+}
+export interface LinenOrderPayload {
+  supplier: string;
+  number: string;
+  date: string;
+  delivery: string | null;
+  discountCents: number;
+  freightCents: number;
+  totalCents: number;
+  notes: string;
+  items: LinenOrderItem[];
+}
 
-export type PropertyHistoryCategory = 'implantacao' | 'reserva' | 'compra' | 'manutencao' | 'higienizacao' | 'vistoria' | 'ocorrencia';
+export type PropertyHistoryCategory =
+  "implantacao" | "reserva" | "compra" | "manutencao" | "higienizacao" | "vistoria" | "ocorrencia";
 export interface PropertyHistoryEntry {
-  id: string; caseId: string | null; revision: number; title: string; description: string;
-  category: PropertyHistoryCategory; phase: 'implantacao' | 'operacao'; status: string;
-  occurredAt: string; dateOnly: boolean; createdAt: string; actor: string;
-  responsible: string; room: string; supplier: string; expectedQty: number | null;
-  receivedQty: number | null; checkedQty: number | null; expectedDate: string | null;
-  amountCents: number | null; correctionReason: string; reservationMonth?: string;
+  id: string;
+  caseId: string | null;
+  revision: number;
+  title: string;
+  description: string;
+  category: PropertyHistoryCategory;
+  phase: "implantacao" | "operacao";
+  status: string;
+  occurredAt: string;
+  dateOnly: boolean;
+  createdAt: string;
+  actor: string;
+  responsible: string;
+  room: string;
+  supplier: string;
+  expectedQty: number | null;
+  receivedQty: number | null;
+  checkedQty: number | null;
+  expectedDate: string | null;
+  amountCents: number | null;
+  correctionReason: string;
+  reservationMonth?: string;
 }
 
 export interface PayoutPaymentRequest {
-  id: string; implementation_id: string; competence: string; amount_cents: number; expires_at: string;
-  snapshot: { recipient: { name: string; city: string; pixType: "email" | "cpf" | "cnpj" | "phone" | "random"; pixKey: string } };
+  id: string;
+  implementation_id: string;
+  competence: string;
+  amount_cents: number;
+  expires_at: string;
+  snapshot: {
+    recipient: {
+      name: string;
+      city: string;
+      pixType: "email" | "cpf" | "cnpj" | "phone" | "random";
+      pixKey: string;
+    };
+  };
 }
 
 /** Separate STAYO receivables domain; all amounts are integer BRL cents. */
 export interface StayoCharge {
-  id: string; code: string; revision: number; title: string; recipient: string; email: string;
-  ownerId: string | null; implementationId: string | null; property: string | null; presentedProperty: string | null;
-  due: string; issued: string; competence: string; notes: string; internalNotes: string;
+  id: string;
+  code: string;
+  revision: number;
+  title: string;
+  recipient: string;
+  email: string;
+  ownerId: string | null;
+  implementationId: string | null;
+  property: string | null;
+  presentedProperty: string | null;
+  due: string;
+  issued: string;
+  competence: string;
+  notes: string;
+  internalNotes: string;
   items: { id: string; description: string; quantity: number; unitCents: number }[];
-  status: "draft" | "open" | "cancelled"; paymentStatus: "pending";
-  history: string[]; linkExpiresAt: string | null; linkRevoked: boolean;
+  status: "draft" | "open" | "cancelled";
+  paymentStatus: "pending";
+  history: string[];
+  linkExpiresAt: string | null;
+  linkRevoked: boolean;
 }
 
 export type ImplementationStatus =
@@ -162,7 +248,7 @@ export interface ImplementationProject {
   id: EntityId;
   code: string; // ex: IMP-00127
   status: ImplementationStatus;
-  operationalStatus?: 'operacao' | 'implantacao' | 'nao_classificado';
+  operationalStatus?: "operacao" | "implantacao" | "nao_classificado";
   /** FK para `OwnerRecord` (src/types/admin.ts) — nunca objeto embutido. */
   ownerId: EntityId | null;
   ownerName: string | null;
