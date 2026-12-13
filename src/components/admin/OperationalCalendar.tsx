@@ -65,7 +65,7 @@ export function OperationalCalendar() {
   const task = selected ? tasks.find((t) => t.reservationId === selected.id) : null;
   useEffect(() => {
     if (!selected) return;
-    const w = cleaningWindow(selected, stays);
+    const w = cleaningWindow(selected, data.data?.stays ?? []);
     setCleaningDate(task?.date ?? suggestedCleaningDate(w, today));
   }, [selected, task?.date, data.data, today]);
   const save = useMutation({

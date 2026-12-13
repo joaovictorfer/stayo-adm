@@ -102,16 +102,17 @@ export function OpTaskDialog({
     setAmountText(amount);
     setSavedFormKey(JSON.stringify({ form: initial, amountText: amount }));
   }, [open, task, defaultDate]);
+  const taskStatus = task?.status;
   useEffect(() => {
-    if (!open || !task) return;
+    if (!open || taskStatus == null) return;
     // Execution buttons save status immediately; never overwrite that status with the form's old snapshot.
-    setForm((current) => ({ ...current, status: task.status as OpTaskInput["status"] }));
+    setForm((current) => ({ ...current, status: taskStatus as OpTaskInput["status"] }));
     setSavedFormKey((key) => {
       if (!key) return key;
       const snapshot = JSON.parse(key) as { form: OpTaskInput; amountText: string };
-      return JSON.stringify({ ...snapshot, form: { ...snapshot.form, status: task.status } });
+      return JSON.stringify({ ...snapshot, form: { ...snapshot.form, status: taskStatus } });
     });
-  }, [open, task?.status]);
+  }, [open, taskStatus]);
   const set = <K extends keyof OpTaskInput>(k: K, v: OpTaskInput[K]) =>
     setForm((f) => ({ ...f, [k]: v }));
   const done = () => {

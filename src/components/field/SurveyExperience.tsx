@@ -57,17 +57,20 @@ export function SurveyExperience({
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const pendingItems = useRef<Record<string, SurveyItem>>({});
   const chain = useRef(Promise.resolve());
-  const persist = (entry: SurveyItem) => {
-    chain.current = chain.current.then(async () => {
-      try {
-        await saveSurveyItem(token, entry);
-        if (pendingItems.current[entry.id] === entry) delete pendingItems.current[entry.id];
-        setSaving(Object.keys(pendingItems.current).length ? "saving" : "saved");
-      } catch {
-        setSaving("error");
-      }
-    });
-  };
+  const persist = useCallback(
+    (entry: SurveyItem) => {
+      chain.current = chain.current.then(async () => {
+        try {
+          await saveSurveyItem(token, entry);
+          if (pendingItems.current[entry.id] === entry) delete pendingItems.current[entry.id];
+          setSaving(Object.keys(pendingItems.current).length ? "saving" : "saved");
+        } catch {
+          setSaving("error");
+        }
+      });
+    },
+    [token],
+  );
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
       if (Object.keys(pendingItems.current).length) e.preventDefault();
@@ -118,7 +121,7 @@ export function SurveyExperience({
         return next;
       });
     },
-    [index, token],
+    [index, persist],
   );
 
   if (error)

@@ -460,7 +460,7 @@ export function OwnerJourney({
         .catch(() => setSaveState("error"));
       return queue.current;
     },
-    [implementationId, proposalAccepted, queryClient, token],
+    [draftQ.data?.submittedAt, implementationId, proposalAccepted, queryClient, token],
   );
 
   useEffect(() => {
