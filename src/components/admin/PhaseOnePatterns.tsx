@@ -1,22 +1,60 @@
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType, KeyboardEvent, ReactNode } from "react";
 import { ImageOff, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-export function ModuleTabs<T extends string>({ value, onChange, options }: {
+export function ModuleTabs<T extends string>({
+  value,
+  onChange,
+  options,
+  fit,
+}: {
   value: T;
   onChange: (value: T) => void;
   options: Array<{ value: T; label: string; count?: number }>;
+  fit?: boolean;
 }) {
+  const move = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const count = options.length;
+    const next =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? count - 1
+          : event.key === "ArrowLeft"
+            ? (index - 1 + count) % count
+            : event.key === "ArrowRight"
+              ? (index + 1) % count
+              : null;
+    if (next == null || !options[next]) return;
+    event.preventDefault();
+    event.currentTarget.parentElement?.querySelectorAll("button")[next]?.focus();
+    onChange(options[next].value);
+  };
   return (
-    <div className="admin-module-tabs" role="tablist" aria-label="Filtros da página">
-      {options.map((option) => (
-        <Button key={option.value} type="button" variant="ghost" role="tab"
-          aria-selected={value === option.value} onClick={() => onChange(option.value)}
-          className={cn("admin-module-tab", value === option.value && "is-active")}
+    <div
+      className={cn("admin-module-tabs", fit && "max-md:flex-wrap max-md:justify-between")}
+      role="tablist"
+      aria-label="Filtros da página"
+    >
+      {options.map((option, index) => (
+        <Button
+          key={option.value}
+          type="button"
+          variant="ghost"
+          role="tab"
+          aria-selected={value === option.value}
+          onClick={() => onChange(option.value)}
+          onKeyDown={(event) => move(event, index)}
+          className={cn(
+            "admin-module-tab",
+            fit && "max-md:flex-auto! max-md:px-1! max-md:text-xs",
+            value === option.value && "is-active",
+          )}
         >
-          {option.label}{option.count !== undefined && <span>{option.count}</span>}
+          {option.label}
+          {option.count !== undefined && <span>{option.count}</span>}
         </Button>
       ))}
     </div>
