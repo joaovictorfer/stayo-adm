@@ -1,3 +1,4 @@
+import { CleaningStatusBadges } from "@/components/admin/CleaningStatusBadges";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Brush, CalendarDays, Check, ChevronLeft, ChevronRight, Users, Building2 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -79,7 +80,7 @@ export function OperationalCalendar() {
         const mine = stays.filter((s) => s.implementationId === p.id);
         const visible = mine.filter((s) => s.checkin < end && s.checkout >= start);
         return <div key={p.id} className="contents">
-          <div className="op-calendar-property" style={{ gridRow: row, gridColumn: 1 }}><strong className="break-words">{p.property}</strong><small>{p.code}</small><AdminStatusBadge tone={p.status.state === "pronto" ? "success" : p.status.state === "sujo" ? "danger" : p.status.state === "ocupado" ? "info" : "neutral"}>{p.status.state === "pronto" ? "Pronto" : p.status.state === "sujo" ? "Sujo" : p.status.state === "ocupado" ? "Ocupado" : "Sem registro"}</AdminStatusBadge></div>
+          <div className="op-calendar-property" style={{ gridRow: row, gridColumn: 1 }}><strong className="break-words">{p.property}</strong><small>{p.code}</small><CleaningStatusBadges status={p.status} /></div>
           {days.map((d, i) => <div key={d} className={`op-calendar-cell ${[0, 6].includes(dateValue(d).getDay()) ? "is-weekend" : ""} ${d === today ? "is-today" : ""}`} style={{ gridRow: row, gridColumn: i + 2 }} />)}
           {visible.map((s) => {
             const from = Math.max(0, days.findIndex((d) => d >= s.checkin));

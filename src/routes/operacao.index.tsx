@@ -1,3 +1,4 @@
+import { CleaningStatusBadges } from "@/components/admin/CleaningStatusBadges";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, Brush, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock3, ListChecks, LogIn, LogOut, Plus, Sparkles, Users } from "lucide-react";
@@ -16,7 +17,7 @@ import { opStaffQuery } from "@/lib/api/op-execution";
 import type { BoardTask } from "@/lib/api/op-tasks";
 import { opMovementsQuery } from "@/lib/api/op-movements-api";
 import { addDaysISO, localISODate, longDayLabel } from "@/lib/local-date";
-import type { CleaningState } from "@/lib/op-cleaning";
+import { matchesCleaningState } from "@/lib/op-cleaning";
 import { OperationalCalendar } from "@/components/admin/OperationalCalendar";
 import { CheckinPreparationPanel } from "@/components/admin/CheckinPreparationPanel";
 
@@ -33,9 +34,6 @@ export const Route = createFileRoute("/operacao/")({
 
 const shortDay = (iso: string) => new Intl.DateTimeFormat("pt-BR", { weekday: "short", day: "2-digit", timeZone: "UTC" }).format(new Date(`${iso}T12:00:00Z`));
 const dm = (iso: string | null) => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : "—";
-const stateInfo: Record<CleaningState, { label: string; tone: "success" | "danger" | "info" | "neutral" }> = {
-  pronto: { label: "Pronto", tone: "success" }, sujo: { label: "Sujo", tone: "danger" }, ocupado: { label: "Ocupado", tone: "info" }, sem_registro: { label: "Sem registro", tone: "neutral" },
-};
 type PropertyFilter = "todos" | "sujo" | "pronto" | "ocupado" | "sem_profissional";
 
 function OperationPage() {
@@ -67,7 +65,7 @@ function OperationOverview() {
   const dayMoves = (moves.data ?? []).filter((m) => m.date === date);
   const query = term.trim().toLocaleLowerCase("pt-BR");
   const matches = (label: string) => !query || label.toLocaleLowerCase("pt-BR").includes(query);
-  const shown = properties.filter((p) => matches(`${p.property} ${p.code}`) && (filter === "todos" || (filter === "sem_profissional" ? routines.some((r) => r.implementationId === p.id && !r.staffId) : p.status.state === filter)));
+  const shown = properties.filter((p) => matches(`${p.property} ${p.code}`) && (filter === "todos" || (filter === "sem_profissional" ? routines.some((r) => r.implementationId === p.id && !r.staffId) : matchesCleaningState(p.status, filter))));
   const tasks = (taskFilter === "atrasadas" ? late : taskFilter === "sem_profissional" ? openTasks.filter((t) => noTeam.some((r) => r.id === t.id)) : rows.filter((t) => d(t) === date))
     .filter((t) => matches(`${t.title} ${t.propertyName ?? ""} ${t.responsibleName ?? ""}`));
   const week = useMemo(() => Array.from({ length: 7 }, (_, i) => {
@@ -77,7 +75,7 @@ function OperationOverview() {
       tasks: rows.filter((t) => !taskDone(t) && t.dueDate?.slice(0, 10) === day).length };
   }), [date, moves.data, rows]);
   const edit = (t: BoardTask) => { setEditing(t); setOpen(true); };
-  const refresh = () => { for (const key of ["op-cleaning", "op-tasks", "op-costs"]) void qc.invalidateQueries({ queryKey: [key] }); };
+  const refresh = () => { for (const key of ["op-cleaning", "op-tasks", "op-movements", "op-costs"]) void qc.invalidateQueries({ queryKey: [key] }); };
   const activeStaff = (staff.data ?? []).filter((s) => s.active);
 
   return <div className="space-y-6">
@@ -86,11 +84,11 @@ function OperationOverview() {
       {([{ to: "/operacao/agenda", label: "Agenda", icon: CalendarDays }, { to: "/operacao/limpeza", label: "Limpeza dos imóveis", icon: Brush }, { to: "/operacao/equipe", label: "Equipe e Meu Dia", icon: Users }, { to: "/operacao/tarefas", label: "Todas as tarefas", icon: ListChecks }] as const).map((l) => <Button key={l.to} asChild variant="outline" size="sm"><Link to={l.to}><l.icon className="size-4" />{l.label}</Link></Button>)}
     </nav>
     <div className="portfolio-metrics">
-      <PortfolioMetric icon={Sparkles} value={board.isPending ? "—" : properties.filter((p) => p.status.state === "pronto").length} label="Imóveis prontos" tone="success" />
-      <PortfolioMetric icon={Brush} value={board.isPending ? "—" : properties.filter((p) => p.status.state === "sujo").length} label="Imóveis sujos" tone="warning" />
+      <PortfolioMetric icon={Sparkles} value={board.isPending || board.isError ? "—" : properties.filter((p) => p.status.state === "pronto").length} label="Imóveis prontos" tone="success" />
+      <PortfolioMetric icon={Brush} value={board.isPending || board.isError ? "—" : properties.filter((p) => p.status.state === "sujo").length} label="Imóveis sujos" tone="warning" />
       <PortfolioMetric icon={LogOut} value={moves.isPending ? "—" : dayMoves.filter((m) => m.type === "checkout").length} label={`Saídas · ${dm(date)}`} tone="info" />
       <PortfolioMetric icon={LogIn} value={moves.isPending ? "—" : dayMoves.filter((m) => m.type === "checkin").length} label={`Entradas · ${dm(date)}`} tone="info" />
-      <PortfolioMetric icon={Users} value={board.isPending ? "—" : noTeam.length} label="Limpezas sem profissional" tone={noTeam.length ? "warning" : "success"} />
+      <PortfolioMetric icon={Users} value={board.isPending || board.isError ? "—" : noTeam.length} label="Limpezas sem profissional" tone={noTeam.length ? "warning" : "success"} />
       <PortfolioMetric icon={Clock3} value={pending ? "—" : late.length} label="Tarefas atrasadas" tone={late.length ? "warning" : "success"} />
     </div>
     <div className="flex flex-wrap items-center justify-between gap-3 border-y border-border py-3 text-xs text-muted-foreground">
@@ -103,10 +101,9 @@ function OperationOverview() {
       <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="font-[var(--stayo-font-display)] text-xl font-semibold">Todos os imóveis</h2><p className="mt-1 text-sm text-muted-foreground">{shown.length} de {properties.length} imóveis</p></div><div className="w-full sm:w-72"><CompactSearch value={term} onChange={setTerm} placeholder="Buscar imóvel, tarefa ou profissional" /></div></div>
       <ModuleTabs value={filter} onChange={setFilter} options={[{ value: "todos", label: "Todos" }, { value: "sujo", label: "Sujos" }, { value: "pronto", label: "Prontos" }, { value: "ocupado", label: "Ocupados" }, { value: "sem_profissional", label: "Sem profissional" }]} />
       {board.isPending ? <p className="py-8 text-sm text-muted-foreground">Carregando imóveis…</p> : board.isError ? <p className="py-6 text-sm text-destructive">Não foi possível carregar os imóveis.</p> : shown.length === 0 ? <AdminEmptyState icon={Brush} title="Nenhum imóvel neste filtro" description="" /> : <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{shown.map((p) => {
-        const status = stateInfo[p.status.state];
         const next = p.next;
         return <article key={p.id} className="rounded-md border border-border bg-background p-4 transition-colors hover:border-primary/40">
-          <header className="flex items-start justify-between gap-2"><div className="min-w-0"><h3 className="break-words font-[var(--stayo-font-display)] text-base font-semibold">{p.property}</h3><span className="text-xs text-muted-foreground">{p.code}</span></div><AdminStatusBadge tone={status.tone}>{status.label}</AdminStatusBadge></header>
+          <header className="flex items-start justify-between gap-2"><div className="min-w-0"><h3 className="break-words font-[var(--stayo-font-display)] text-base font-semibold">{p.property}</h3><span className="text-xs text-muted-foreground">{p.code}</span></div><CleaningStatusBadges status={p.status} /></header>
           <dl className="my-4 grid grid-cols-2 gap-3 border-y border-border py-3 text-xs"><div><dt className="text-muted-foreground">Próxima entrada</dt><dd className="mt-1 font-semibold">{dm(p.status.nextCheckin)}</dd></div><div><dt className="text-muted-foreground">Última limpeza</dt><dd className="mt-1 font-semibold">{dm(p.status.lastCleaning)}</dd></div></dl>
           <div className="flex min-h-12 items-start gap-2 text-sm"><Brush className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><div className="min-w-0"><p className="font-medium">{next ? `Limpeza em ${dm(next.dueDate)}` : "Nenhuma limpeza em aberto"}</p><p className={next && !next.staffId ? "text-[var(--admin-danger)] text-xs" : "text-xs text-muted-foreground"}>{next ? next.staffName ?? "Sem profissional vinculado" : "—"}</p></div></div>
           <footer className="mt-3 flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => setCleaning(p)}><CheckCircle2 className="size-4" />Marcar limpo</Button>{next && <Button size="sm" variant="ghost" onClick={() => { const task = rows.find((t) => t.id === next.id); if (task) edit(task); }} disabled={!rows.some((t) => t.id === next.id)}><Users className="size-4" />Abrir rotina</Button>}</footer>

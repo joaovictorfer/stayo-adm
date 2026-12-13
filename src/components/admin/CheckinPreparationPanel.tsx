@@ -1,3 +1,4 @@
+import { CleaningStatusBadges } from "@/components/admin/CleaningStatusBadges";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { BedDouble, Brush, Building2, CalendarDays, ChevronRight, LayoutGrid, List, LogIn, LogOut, Sparkles, Users } from "lucide-react";
@@ -24,12 +25,6 @@ import { supabase } from "@/integrations/supabase/client";
 import { OperationalPropertyFacts } from "./OperationalPropertyFacts";
 
 type Tab = StayDayTab | "pronto" | "sujo" | "todos";
-const stateInfo = {
-  pronto: { label: "Limpo · pronto", tone: "success" },
-  sujo: { label: "Sujo · limpar", tone: "danger" },
-  ocupado: { label: "Ocupado", tone: "info" },
-  sem_registro: { label: "Sem registro", tone: "neutral" },
-} as const;
 const dm = (date: string | null) => date ? formatCalendarDate(date) : "—";
 
 export function CheckinPreparationPanel() {
@@ -96,12 +91,12 @@ export function CheckinPreparationPanel() {
         const current = stay ?? staysForDay(stays, date, "em_casa").find(s => s.implementationId === p.id);
         return <article key={stay?.id ?? p.id} data-reservation-id={stay?.id} className="grid items-center gap-3 border-b border-border py-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
           <div className="min-w-0"><h2 className="break-words font-[var(--stayo-font-display)] text-base font-semibold">{p.property}</h2><div className="mt-2">{facts(p.id)}</div></div>
-          <div className="space-y-2"><AdminStatusBadge tone={stateInfo[p.status.state].tone}>{stateInfo[p.status.state].label} · hoje</AdminStatusBadge><p className="text-xs text-muted-foreground">{current ? `${dm(current.checkin)} → ${dm(current.checkout)}` : `Próxima chegada: ${dm(p.status.nextCheckin)}`}</p></div>
+          <div className="space-y-2"><CleaningStatusBadges status={p.status} today /><p className="text-xs text-muted-foreground">{current ? `${dm(current.checkin)} → ${dm(current.checkout)}` : `Próxima chegada: ${dm(p.status.nextCheckin)}`}</p></div>
           <div className="min-w-0 text-xs"><p className="font-medium">{p.next ? p.next.staffName ?? "Sem profissional" : "Sem limpeza em aberto"}</p><p className="mt-1 text-muted-foreground">{p.next ? `Limpeza prevista: ${dm(p.next.dueDate)}` : `Última limpeza: ${dm(p.status.lastCleaning)}`}</p></div>
           <div className="flex flex-wrap gap-1">{current && <Button size="sm" variant="outline" onClick={() => openReservation(current)}>Reserva<ChevronRight className="size-4" /></Button>}<Button size="sm" variant="ghost" onClick={() => setCleaning(p)}><Sparkles className="size-4" />Marcar limpo</Button>{p.next && <Button size="sm" variant="ghost" disabled={!tasks.rows.some(t => t.id === p.next?.id)} onClick={() => setRoutine(tasks.rows.find(t => t.id === p.next?.id) ?? null)}>Rotina</Button>}</div>
         </article>;
       }) : propertyTab ? shownProperties.map(p => <article key={p.id} className="rounded-md border border-border bg-background p-4 transition-colors hover:border-primary/40 sm:p-5">
-        <header className="flex items-start gap-3">{photo(p.id, p.property)}<div className="min-w-0 flex-1"><h2 className="break-words font-[var(--stayo-font-display)] text-lg font-semibold">{p.property}</h2><p className="mb-2 text-xs text-muted-foreground">{p.code}</p><AdminStatusBadge tone={stateInfo[p.status.state].tone}>{stateInfo[p.status.state].label}</AdminStatusBadge></div></header>
+        <header className="flex items-start gap-3">{photo(p.id, p.property)}<div className="min-w-0 flex-1"><h2 className="break-words font-[var(--stayo-font-display)] text-lg font-semibold">{p.property}</h2><p className="mb-2 text-xs text-muted-foreground">{p.code}</p><CleaningStatusBadges status={p.status} /></div></header>
         <div className="mt-3">{facts(p.id)}</div>
         <dl className="my-4 grid grid-cols-2 gap-3 border-y border-border py-3 text-sm"><div><dt className="text-xs text-muted-foreground">Última limpeza</dt><dd className="mt-1 font-medium">{dm(p.status.lastCleaning)}</dd></div><div><dt className="text-xs text-muted-foreground">Próxima chegada</dt><dd className="mt-1 font-medium">{dm(p.status.nextCheckin)}</dd></div></dl>
         <p className="flex items-center gap-2 text-sm"><Users className="size-4 shrink-0 text-muted-foreground" /><span>{p.next ? p.next.staffName ?? "Limpeza sem profissional" : "Sem limpeza em aberto"}</span></p>
@@ -112,9 +107,8 @@ export function CheckinPreparationPanel() {
         const window = cleaningWindow(s, stays);
         const previous = stays.filter(other => other.implementationId === s.implementationId && other.id !== s.id && other.checkout <= s.checkin).sort((a,b) => b.checkout.localeCompare(a.checkout))[0];
         const linked = tasks.rows.find(t => t.source === "admin" && t.kind === "limpeza" && t.reservationId === (tab === "chegadas" ? previous?.id : s.id));
-        const status = stateInfo[p.status.state];
         return <article key={s.id} data-reservation-id={s.id} className="rounded-md border border-border bg-background p-4 transition-colors hover:border-primary/40 sm:p-5">
-          <header className="flex items-start gap-3">{photo(p.id, p.property)}<div className="min-w-0 flex-1"><h2 className="break-words font-[var(--stayo-font-display)] text-lg font-semibold">{p.property}</h2><p className="mt-1 break-words text-sm font-medium">{s.guest}</p><div className="mt-2 flex flex-wrap gap-2"><AdminStatusBadge tone="neutral">{s.channel || "Canal não informado"}</AdminStatusBadge><AdminStatusBadge tone={status.tone}>{status.label} · hoje</AdminStatusBadge></div></div></header>
+          <header className="flex items-start gap-3">{photo(p.id, p.property)}<div className="min-w-0 flex-1"><h2 className="break-words font-[var(--stayo-font-display)] text-lg font-semibold">{p.property}</h2><p className="mt-1 break-words text-sm font-medium">{s.guest}</p><div className="mt-2 flex flex-wrap gap-2"><AdminStatusBadge tone="neutral">{s.channel || "Canal não informado"}</AdminStatusBadge><CleaningStatusBadges status={p.status} today /></div></div></header>
           <div className="mt-3">{facts(p.id)}</div>
           <div className="my-4 grid grid-cols-2 gap-3"><div className="rounded-md bg-[var(--admin-success-soft)] p-3 text-[var(--admin-success)]"><p className="flex items-center gap-1.5 text-xs"><LogIn className="size-4" />Check-in</p><p className="mt-1 font-semibold">{dm(s.checkin)}</p></div><div className="rounded-md bg-[var(--admin-warning-soft)] p-3 text-[var(--admin-warning)]"><p className="flex items-center gap-1.5 text-xs"><LogOut className="size-4" />Check-out</p><p className="mt-1 font-semibold">{dm(s.checkout)}</p></div></div>
           <div className="space-y-2 border-y border-border py-3 text-sm"><div className="flex flex-wrap items-center justify-between gap-2"><p className="flex items-center gap-2 font-medium"><Brush className="size-4 text-primary" />{tab === "chegadas" ? "Limpeza de preparação" : "Limpeza após esta hospedagem"}</p>{tab !== "chegadas" && <AdminStatusBadge tone={window.kind === "out_in" ? "danger" : "neutral"}>{window.kind === "out_in" ? "Out-in · mesmo dia" : window.kind === "flexivel" ? "Janela flexível" : "Sem próxima chegada"}</AdminStatusBadge>}</div><p className="text-xs text-muted-foreground">{linked ? `${linked.responsibleName || "Sem profissional"} · ${linked.completedAt ? `Concluída · ${formatBrasiliaDateTime(linked.completedAt)}` : `Prevista · ${dm(linked.dueDate?.slice(0,10) ?? null)}`}` : "Nenhuma rotina vinculada encontrada"}</p>{tab !== "chegadas" && window.next && <p className="text-xs text-muted-foreground"><CalendarDays className="mr-1 inline size-3" />Próxima chegada: {dm(window.next.checkin)} · {window.next.guest}</p>}</div>
