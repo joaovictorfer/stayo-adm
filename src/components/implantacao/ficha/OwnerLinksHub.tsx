@@ -12,7 +12,13 @@ import { OwnerWorkspaceLinkPanel } from './OwnerWorkspaceLinkPanel';
 import type { ImplementationProject } from "../../../types/core";
 import type { CommercialProposalVersion } from "../../../types/commercial-proposal";
 
-export function OwnerLinksHub({ implementation, versions }: { implementation: ImplementationProject; versions: CommercialProposalVersion[] }) {
+export function OwnerLinksHub({
+  implementation,
+  versions,
+}: {
+  implementation: ImplementationProject;
+  versions: CommercialProposalVersion[] | null;
+}) {
   const [open, setOpen] = useState<"access" | "presentation" | "workspace" | null>(null);
   const owner = useQuery({ ...ownerQuery(implementation.ownerId ?? ""), enabled: Boolean(implementation.ownerId) });
   const ownerName = owner.data?.name ?? implementation.ownerName;

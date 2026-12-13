@@ -3,47 +3,61 @@ import { ChevronRight } from "lucide-react";
 
 import { Button } from "../../ui/button";
 import { ownerOnboardingLinkQuery, ownerOnboardingSubmissionQuery } from "../../../lib/api/queries";
-import { proposalStage, type ProposalStage } from "../../../lib/journey-states";
+import {
+  proposalStage,
+  type ProposalMetadata,
+  type ProposalStage,
+} from "../../../lib/journey-states";
 import { ownerOnboardingLinkStatus } from "../../../types/owner-onboarding";
-import type { CommercialProposalStatus } from "../../../types/commercial-proposal";
 
-const PROPOSAL: Record<ProposalStage, string> = { nenhuma: "Não criada", rascunho: "Rascunho", publicada: "Publicada", aceita: "Aceita" };
+const PROPOSAL: Record<ProposalStage, string> = {
+  nenhuma: "Não criada",
+  rascunho: "Rascunho",
+  publicada: "Publicada",
+  aceita: "Aceita",
+  carregando: "Consultando…",
+  indisponivel: "Indisponível",
+};
 
 /**
  * Três etapas distintas, cada uma com seu próprio link/permissão:
  * Proposta (link somente leitura), Cadastro (jornada para contrato) e Portal (conta).
  * Só leitura: não gera, envia nem revoga links.
  */
-export function useOwnerJourneyStatus(implementationId: string, versions: Array<{ status: CommercialProposalStatus }>) {
+export function useOwnerJourneyStatus(
+  implementationId: string,
+  versions: readonly ProposalMetadata[] | null,
+) {
   const linkQ = useQuery(ownerOnboardingLinkQuery(implementationId));
   const subQ = useQuery(ownerOnboardingSubmissionQuery(implementationId));
-  const stage = proposalStage(versions);
+  const stage = proposalStage(versions ?? [], versions ? "success" : "error");
   const link = linkQ.data ?? null;
   const ls = link ? ownerOnboardingLinkStatus(link) : null;
   const sub = subQ.data ?? null;
-  const loading = linkQ.isPending || subQ.isPending;
-  const cadastro = loading
-    ? "—"
-    : sub?.submittedAt
-      ? "Recebido"
-      : sub
-        ? "Em andamento"
-        : stage === "publicada" || stage === "aceita"
-          ? "Aguardando"
-          : "Não liberado";
-  const portal = loading
-    ? "—"
-    : !link
-      ? "Não criado"
-      : ls === "usado"
-        ? "Conta criada"
-        : ls === "revogado"
-          ? "Link revogado"
-          : ls === "expirado"
-            ? "Link expirado"
-            : link.lastAccessAt
-              ? "Acessado"
-              : "Link de acesso gerado";
+  const cadastro = subQ.isError
+    ? "Indisponível"
+    : subQ.isPending
+      ? "—"
+      : sub?.submittedAt
+        ? "Recebido"
+        : sub
+          ? "Em andamento"
+          : "Não iniciado";
+  const portal = linkQ.isError
+    ? "Indisponível"
+    : linkQ.isPending
+      ? "—"
+      : !link
+        ? "Não criado"
+        : ls === "usado"
+          ? "Conta criada"
+          : ls === "revogado"
+            ? "Link revogado"
+            : ls === "expirado"
+              ? "Link expirado"
+              : link.lastAccessAt
+                ? "Acessado"
+                : "Link de acesso gerado";
   return { proposta: PROPOSAL[stage], cadastro, portal };
 }
 
@@ -53,7 +67,7 @@ export function OwnerJourneyStatus({
   onOpenPortal,
 }: {
   implementationId: string;
-  versions: Array<{ status: CommercialProposalStatus }>;
+  versions: readonly ProposalMetadata[] | null;
   onOpenPortal?: () => void;
 }) {
   const s = useOwnerJourneyStatus(implementationId, versions);
@@ -66,7 +80,7 @@ export function OwnerJourneyStatus({
           ? { bg: "color-mix(in oklab, #b7791f 14%, white)", fg: "#8a5a12" }
           : { bg: "var(--stayo-surface, #f4f4f2)", fg: "var(--stayo-ink-muted)" };
   const rows = [
-    { label: "Proposta", hint: "Link de leitura", value: s.proposta },
+    { label: "Proposta", hint: "Status comercial", value: s.proposta },
     { label: "Cadastro", hint: "Dados do contrato", value: s.cadastro },
     { label: "Portal", hint: "Conta do proprietário", value: s.portal },
   ];

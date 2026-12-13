@@ -8,6 +8,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Field } from "../data/ListStates";
 import { adminApi, ownerOnboardingLinkQuery, ownerOnboardingSubmissionQuery } from "../../lib/api/queries";
 import { commercialProposalsApi } from "../../lib/api/commercial-proposals";
+import { currentPublishedProposal } from "../../lib/journey-states";
 import { countsInDefinedTotal } from "../../lib/proposal-pricing";
 import { maskDocument, maskPixKey } from "../../lib/owner-form-validation";
 import { ownerOnboardingLinkStatus, type OwnerOnboardingLinkStatus } from "../../types/owner-onboarding";
@@ -54,8 +55,8 @@ function ProposalGate({
           Falta publicar as condições comerciais
         </p>
         <p className="mt-1 text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
-          A oportunidade continua em rascunho. Para enviar o link de acesso ao proprietário, revise e publique
-          as condições; é a versão publicada que o proprietário verá no link.
+          A oportunidade continua em rascunho. Para enviar o link de acesso ao proprietário, revise
+          e publique as condições; é a versão publicada que o proprietário verá no link.
         </p>
         <Button size="sm" variant="outline" className="mt-2 min-h-10" onClick={goToConditions}>
           Revisar e publicar condições
@@ -71,8 +72,8 @@ function ProposalGate({
   return (
     <div className={box} style={{ borderColor: "var(--stayo-border)" }}>
       <p className="font-medium" style={{ color: "var(--stayo-ink)" }}>
-        Proposta disponível para o proprietário
-        {published.status === "accepted" ? " (já confirmada)" : ""}
+        Proposta v{published.version} disponível para o proprietário
+        {published.status === "accepted" ? " (aceite comercial registrado)" : ""}
       </p>
       <p className="mt-1 text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
         Publicada em{" "}
@@ -83,13 +84,14 @@ function ProposalGate({
               timeZone: "America/Sao_Paulo",
             })
           : "—"}{" "}
-        · {(published.snapshot?.items ?? published.items).length} {(published.snapshot?.items ?? published.items).length === 1 ? "serviço" : "serviços"} · valor definido{" "}
-        {fixedTotal.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+        · {(published.snapshot?.items ?? published.items).length}{" "}
+        {(published.snapshot?.items ?? published.items).length === 1 ? "serviço" : "serviços"} ·
+        valor definido {fixedTotal.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
       </p>
       {hasDraftChanges && (
         <p className="mt-1 text-xs" style={{ color: "var(--stayo-warning)" }}>
-          Há alterações que ainda não aparecem no link. Use “Salvar condições” na aba Comercial para
-          publicá-las.
+          Há alterações em rascunho que ainda não aparecem no link. Revise a proposta na aba
+          Comercial antes de publicar.
         </p>
       )}
       <Button variant="link" size="sm" className="mt-1 px-0" onClick={goToConditions}>
@@ -216,9 +218,7 @@ export function OwnerPortalPanel({
     queryFn: () => commercialProposalsApi.list(implementationId),
   });
   const versions = proposalsQuery.data ?? [];
-  const published = versions
-    .filter((v) => v.status === "published" || v.status === "accepted")
-    .sort((a, b) => b.version - a.version)[0];
+  const published = proposalsQuery.isSuccess ? currentPublishedProposal(versions) : null;
   const hasDraftChanges = versions.some(
     (v) => v.status === "draft" && (!published || v.updatedAt > (published.publishedAt ?? "")),
   );
@@ -290,7 +290,20 @@ export function OwnerPortalPanel({
       </div>
 
       <div className="mt-4">
-        {needsNewLink && <ProposalGate implementationId={implementationId} pending={proposalsQuery.isPending} error={proposalsQuery.isError} published={published ?? null} hasDraftChanges={hasDraftChanges} />}
+        {needsNewLink && (
+          <ProposalGate
+            implementationId={implementationId}
+            pending={proposalsQuery.isPending}
+            error={proposalsQuery.isError}
+            published={published ?? null}
+            hasDraftChanges={hasDraftChanges}
+          />
+        )}
+        {status !== "usado" && proposalsQuery.isError && (
+          <Button variant="link" size="sm" onClick={() => void proposalsQuery.refetch()}>
+            Conferir proposta novamente
+          </Button>
+        )}
         {linkQuery.isError ? (
           <p className="text-sm text-[var(--stayo-danger)]">
             Não foi possível verificar o link agora.{" "}
@@ -301,7 +314,12 @@ export function OwnerPortalPanel({
         ) : linkQuery.isPending || (status === "ativo" && tokenQuery.isPending) ? (
           <div className="h-11 animate-pulse rounded-[var(--radius-control)] bg-[var(--stayo-surface-muted,#f1efe9)]" />
         ) : tokenQuery.isError ? (
-          <p role="alert" className="text-sm text-destructive">Não foi possível recuperar o link. <Button variant="link" size="sm" onClick={() => void tokenQuery.refetch()}>Tentar novamente</Button></p>
+          <p role="alert" className="text-sm text-destructive">
+            Não foi possível recuperar o link.{" "}
+            <Button variant="link" size="sm" onClick={() => void tokenQuery.refetch()}>
+              Tentar novamente
+            </Button>
+          </p>
         ) : needsNewLink ? (
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm" style={{ color: "var(--stayo-ink-muted)" }}>
@@ -311,25 +329,36 @@ export function OwnerPortalPanel({
             </p>
             <Button
               onClick={() => createLink.mutate()}
-              disabled={createLink.isPending || proposalsQuery.isPending || proposalsQuery.isError || !canSend}
+              disabled={
+                createLink.isPending ||
+                proposalsQuery.isPending ||
+                proposalsQuery.isError ||
+                !canSend
+              }
               className="min-h-11"
             >
-               <Send /> {createLink.isPending ? "Gerando…" : "Gerar link de acesso"}
+              <Send /> {createLink.isPending ? "Gerando…" : "Gerar link de acesso"}
             </Button>
           </div>
         ) : ownerUrl ? (
           <>
-            {status !== "usado" && <ProposalGate
-              implementationId={implementationId}
-              pending={proposalsQuery.isPending}
-              error={proposalsQuery.isError}
-              published={published ?? null}
-              hasDraftChanges={hasDraftChanges}
-            />}
-            <div className={compact ? "mt-3 flex flex-wrap gap-2" : "mt-3 grid gap-2 sm:grid-cols-3"}>
+            {status !== "usado" && (
+              <ProposalGate
+                implementationId={implementationId}
+                pending={proposalsQuery.isPending}
+                error={proposalsQuery.isError}
+                published={published ?? null}
+                hasDraftChanges={hasDraftChanges}
+              />
+            )}
+            <div
+              className={compact ? "mt-3 flex flex-wrap gap-2" : "mt-3 grid gap-2 sm:grid-cols-3"}
+            >
               <Button
                 className="min-h-11"
-                disabled={!canSend || tokenQuery.isError || createLink.isPending || revokeLink.isPending}
+                disabled={
+                  !canSend || tokenQuery.isError || createLink.isPending || revokeLink.isPending
+                }
                 onClick={() => void copy(ownerUrl, "Link copiado")}
               >
                 <Copy /> Copiar link
@@ -337,56 +366,67 @@ export function OwnerPortalPanel({
               <Button
                 variant="outline"
                 className="min-h-11"
-                disabled={!canSend || tokenQuery.isError || createLink.isPending || revokeLink.isPending}
+                disabled={
+                  !canSend || tokenQuery.isError || createLink.isPending || revokeLink.isPending
+                }
                 onClick={() => void copy(message, "Mensagem copiada")}
               >
                 <Copy /> Copiar mensagem
               </Button>
-              <Button asChild variant="outline" className="min-h-11">
-                <a
-                  href={ownerUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="Abre a jornada real deste proprietário em nova aba"
-                >
-                   <ExternalLink /> {status === "usado" ? "Abrir Portal" : "Abrir jornada"}
-                </a>
+              <Button asChild={canSend} disabled={!canSend} variant="outline" className="min-h-11">
+                {canSend ? (
+                  <a
+                    href={ownerUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Abre a jornada real deste proprietário em nova aba"
+                  >
+                    <ExternalLink /> {status === "usado" ? "Abrir Portal" : "Abrir jornada"}
+                  </a>
+                ) : (
+                  "Abrir jornada"
+                )}
               </Button>
             </div>
-            <details className="mt-3">
-            {<summary className="cursor-pointer text-xs text-[var(--stayo-ink-muted)]">Ver mensagem para WhatsApp</summary>}
-            <div
-              className="mt-3 rounded-[var(--radius-control)] border p-3"
-              style={{ borderColor: "var(--stayo-border)" }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium" style={{ color: "var(--stayo-ink-muted)" }}>
-                  Mensagem do link de acesso (WhatsApp)
-                </span>
-                <Button variant="link" size="sm"
-                  onClick={() => setEditingMessage((v) => !v)}
+            {canSend && (
+              <details className="mt-3">
+                <summary className="cursor-pointer text-xs text-[var(--stayo-ink-muted)]">
+                  Ver mensagem para WhatsApp
+                </summary>
+                <div
+                  className="mt-3 rounded-[var(--radius-control)] border p-3"
+                  style={{ borderColor: "var(--stayo-border)" }}
                 >
-                  {editingMessage ? "Pronto" : "Editar"}
-                </Button>
-              </div>
-              {editingMessage ? (
-                <textarea
-                  value={message}
-                  onChange={(event) => setMessage(event.target.value)}
-                  rows={4}
-                  aria-label="Mensagem do link de acesso"
-                  className="mt-2 w-full rounded-[var(--radius-control)] border px-3 py-2 text-sm"
-                />
-              ) : (
-                <p className="mt-1 text-sm break-words" style={{ color: "var(--stayo-ink)" }}>
-                  {message}
-                </p>
-              )}
-              <p className="mt-2 text-[11px]" style={{ color: "var(--stayo-ink-muted)" }}>
-                Copiar não envia nada. Cole a mensagem no WhatsApp do proprietário.
-              </p>
-            </div>
-            </details>
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-xs font-medium"
+                      style={{ color: "var(--stayo-ink-muted)" }}
+                    >
+                      Mensagem do link de acesso (WhatsApp)
+                    </span>
+                    <Button variant="link" size="sm" onClick={() => setEditingMessage((v) => !v)}>
+                      {editingMessage ? "Pronto" : "Editar"}
+                    </Button>
+                  </div>
+                  {editingMessage ? (
+                    <textarea
+                      value={message}
+                      onChange={(event) => setMessage(event.target.value)}
+                      rows={4}
+                      aria-label="Mensagem do link de acesso"
+                      className="mt-2 w-full rounded-[var(--radius-control)] border px-3 py-2 text-sm"
+                    />
+                  ) : (
+                    <p className="mt-1 text-sm break-words" style={{ color: "var(--stayo-ink)" }}>
+                      {message}
+                    </p>
+                  )}
+                  <p className="mt-2 text-[11px]" style={{ color: "var(--stayo-ink-muted)" }}>
+                    Copiar não envia nada. Cole a mensagem no WhatsApp do proprietário.
+                  </p>
+                </div>
+              </details>
+            )}
           </>
         ) : null}
       </div>
