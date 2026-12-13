@@ -16,45 +16,23 @@ import { Input } from "@/components/ui/input";
 import { adminApi } from "../../lib/api/queries";
 import type { AuditEvent } from "../../types/audit";
 
-/**
- * Itens faltantes: combina faltas derivadas do enxoval (necessário > existente)
- * com itens manuais (module = "faltante") da mesma tabela, sem duplicar o
- * mesmo item (mesmo nome + ambiente). Inclusão e edição acontecem na própria
- * lista. Dispensar um bloqueador ou retirar o bloqueio exige justificativa,
- * registrada na auditoria antes da alteração.
- */
+import {
+  deriveInventoryState,
+  inventoryKey,
+  matchesSupplyFilter,
+  supplyShortcut,
+  type InventoryItem,
+  type InventoryPriority as Priority,
+  type InventoryStatus as SupplyStatus,
+  type SupplyPresetFilter,
+} from "@/lib/inventory";
+import { implementationSuppliesQuery, refreshSupplyViews } from "@/lib/api/implementation-supplies";
 
-type SupplyStatus = "pendente" | "comprado" | "entregue" | "instalado" | "nao_aplicavel";
-type Priority = "baixa" | "media" | "alta";
-
-interface SupplyItem {
-  id: string;
-  module: string;
-  name: string;
-  room: string | null;
-  size: string | null;
-  required_qty: number;
-  existing_qty: number;
-  status: SupplyStatus;
-  priority: Priority;
-  responsible: string | null;
-  blocks_readiness: boolean;
-  notes: string | null;
-}
-
-type Origin = "enxoval" | "manual" | "ambos";
-interface Row {
-  key: string;
-  primary: SupplyItem;
-  items: SupplyItem[];
-  origin: Origin;
-  missingQty: number;
-  blocks: boolean;
-  resolved: boolean;
-}
+type SupplyItem = InventoryItem & { updated_at: string };
+type SupplyPatch = Partial<Omit<SupplyItem, "id" | "updated_at" | "module">>;
+type Row = ReturnType<typeof deriveInventoryState<SupplyItem>>;
 
 type FilterType = "todos" | "bloqueadores" | "comprar" | "resolvidos";
-export type SupplyPresetFilter = "comprar" | "sem_responsavel" | "instalacao";
 
 const statusLabels: Record<SupplyStatus, string> = {
   pendente: "Pendente",
@@ -64,55 +42,8 @@ const statusLabels: Record<SupplyStatus, string> = {
   nao_aplicavel: "Dispensado",
 };
 const priorityLabels: Record<Priority, string> = { baixa: "Baixa", media: "Média", alta: "Alta" };
-const originLabels: Record<Origin, string> = {
-  enxoval: "Do enxoval",
-  manual: "Manual",
-  ambos: "Enxoval + manual",
-};
-
-const norm = (v: string | null | undefined) =>
-  (v ?? "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, " ");
-const keyOf = (name: string, room: string | null) => `${norm(name)}|${norm(room || "Geral")}`;
-
-const isClosed = (i: SupplyItem) => i.status === "instalado" || i.status === "nao_aplicavel";
-const enxovalMissing = (i: SupplyItem) => i.module === "enxoval" && i.existing_qty < i.required_qty;
-
-function buildRows(items: SupplyItem[]): Row[] {
-  const groups = new Map<string, SupplyItem[]>();
-  for (const item of items) {
-    const relevant =
-      item.module === "faltante" ||
-      enxovalMissing(item) ||
-      (item.module === "enxoval" && isClosed(item) && item.existing_qty < item.required_qty);
-    if (!relevant) continue;
-    const k = keyOf(item.name, item.room);
-    groups.set(k, [...(groups.get(k) ?? []), item]);
-  }
-  return [...groups.entries()].map(([key, group]) => {
-    const open = group.filter((i) => !isClosed(i));
-    const pool = open.length ? open : group;
-    const enx = pool.filter((i) => i.module === "enxoval");
-    const man = pool.filter((i) => i.module === "faltante");
-    const primary = enx[0] ?? man[0]!;
-    const missingQty = enx.length
-      ? enx.reduce((a, i) => a + Math.max(0, i.required_qty - i.existing_qty), 0)
-      : man.reduce((a, i) => a + i.required_qty, 0);
-    return {
-      key,
-      primary,
-      items: group,
-      origin: enx.length && man.length ? "ambos" : enx.length ? "enxoval" : "manual",
-      missingQty,
-      blocks: open.some((i) => i.blocks_readiness),
-      resolved: open.length === 0,
-    };
-  });
-}
+const originLabels = { inventory: "Do enxoval", manual: "Manual" };
+const itemKey = (item: SupplyItem) => inventoryKey(item.name, item.room);
 
 /** Itens fixos da implantação: sempre visíveis; só entram na lista quando ativados. */
 const PRESET_ITEMS: { name: string; room: string }[] = [
@@ -142,7 +73,13 @@ const emptyDraft = {
 const control =
   "h-9 w-full rounded-md border border-input bg-white px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-export function MissingItemsTab({ implementationId, preset }: { implementationId: string; preset?: SupplyPresetFilter | undefined }) {
+export function MissingItemsTab({
+  implementationId,
+  preset,
+}: {
+  implementationId: string;
+  preset?: SupplyPresetFilter | undefined;
+}) {
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<FilterType>("todos");
   const [draft, setDraft] = useState(emptyDraft);
@@ -152,46 +89,33 @@ export function MissingItemsTab({ implementationId, preset }: { implementationId
   const [dismissKey, setDismissKey] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
-  const query = useQuery({
-    queryKey: ["supply_items", implementationId],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("implementation_supply_items")
-        .select("*")
-        .eq("implementation_id", implementationId)
-        .order("display_order", { ascending: true })
-        .order("created_at", { ascending: true });
-      if (error) throw error;
-      return data as unknown as SupplyItem[];
-    },
-  });
-  const rows = useMemo(() => buildRows(query.data ?? []), [query.data]);
+  const [shortcut, setShortcut] = useState<string | null>(null);
+  const query = useQuery(implementationSuppliesQuery(implementationId));
+  // Nome e ambiente ajudam a localizar variantes. A edição é sempre por ID.
+  const rows = useMemo(
+    () =>
+      (query.data ?? [])
+        .filter((i) => i.module === "faltante" || i.existing_qty < i.required_qty)
+        .map(deriveInventoryState),
+    [query.data],
+  );
   const openRows = rows.filter((r) => !r.resolved);
   const counts = {
     todos: openRows.length,
-    bloqueadores: openRows.filter((r) => r.blocks).length,
-    comprar: openRows.filter((r) => r.items.some((i) => !isClosed(i) && i.status === "pendente"))
-      .length,
+    bloqueadores: openRows.filter((r) => r.blocker).length,
+    comprar: openRows.filter((r) => matchesSupplyFilter(r.item, "comprar")).length,
     resolvidos: rows.length - openRows.length,
   };
-  const visible = rows.filter((r) =>
-    preset === "comprar"
-      ? !r.resolved && r.items.some((i) => !isClosed(i) && i.status === "pendente")
-      : preset === "sem_responsavel"
-        ? !r.resolved && r.items.some((i) => !isClosed(i) && !i.responsible)
-        : preset === "instalacao"
-          ? !r.resolved && r.items.some((i) => i.status === "comprado" || i.status === "entregue")
-          : filter === "resolvidos"
-      ? r.resolved
-      : filter === "bloqueadores"
-        ? !r.resolved && r.blocks
-        : filter === "comprar"
-          ? !r.resolved && r.items.some((i) => !isClosed(i) && i.status === "pendente")
-          : !r.resolved,
-  );
+  const visible = rows.filter((row) => {
+    if (shortcut) return itemKey(row.item) === shortcut;
+    if (preset) return matchesSupplyFilter(row.item, preset);
+    if (filter === "resolvidos") return row.resolved;
+    if (filter === "bloqueadores") return row.blocker;
+    if (filter === "comprar") return matchesSupplyFilter(row.item, filter);
+    return !row.resolved;
+  });
 
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: ["supply_items", implementationId] });
+  const invalidate = () => refreshSupplyViews(queryClient, implementationId);
   const audit = (event: AuditEvent, metadata: Record<string, unknown>) =>
     adminApi.audit.log({
       actorId: null,
@@ -202,7 +126,7 @@ export function MissingItemsTab({ implementationId, preset }: { implementationId
     });
 
   const create = useMutation({
-    mutationFn: async (d: typeof emptyDraft) => {
+    mutationFn: async ({ d }: { d: typeof emptyDraft; shortcut?: string }) => {
       const { error } = await supabase.from("implementation_supply_items").insert([
         {
           implementation_id: implementationId,
@@ -222,17 +146,19 @@ export function MissingItemsTab({ implementationId, preset }: { implementationId
       ]);
       if (error) throw error;
     },
-    onSuccess: async () => {
-      setDraft((d) => ({
-        ...emptyDraft,
-        room: d.room,
-        priority: d.priority,
-        responsible: d.responsible,
-      }));
+    onSuccess: async (_, input) => {
+      setShortcut(input.shortcut ?? null);
+      if (!input.shortcut)
+        setDraft((d) => ({
+          ...emptyDraft,
+          room: d.room,
+          priority: d.priority,
+          responsible: d.responsible,
+        }));
       setAddError(null);
       toast.success("Item adicionado");
       await invalidate();
-      nameRef.current?.focus({ preventScroll: true });
+      if (!input.shortcut) nameRef.current?.focus({ preventScroll: true });
     },
     onError: (err: unknown) =>
       setAddError(
@@ -241,43 +167,60 @@ export function MissingItemsTab({ implementationId, preset }: { implementationId
   });
 
   const commit = () => {
-    if (!draft.name.trim() || create.isPending) return;
-    const k = keyOf(draft.name, draft.room.trim() || "Geral");
-    const dup = rows.find((r) => r.key === k && !r.resolved);
+    if (!draft.name.trim() || create.isPending || !query.isSuccess || query.isFetching) return;
+    const k = inventoryKey(draft.name, draft.room.trim());
+    const dup = openRows.find(
+      ({ item }) =>
+        itemKey(item) === k &&
+        (item.size ?? "").trim().toLowerCase() === draft.size.trim().toLowerCase(),
+    );
     if (dup) {
       setAddError(
-        `"${dup.primary.name}" em ${dup.primary.room || "Geral"} já está na lista (${originLabels[dup.origin].toLowerCase()}). Edite o item existente.`,
+        `"${dup.item.name}" em ${dup.item.room || "Geral"} já está na lista (${originLabels[dup.origin].toLowerCase()}). Edite o item existente.`,
       );
       return;
     }
-    create.mutate(draft);
+    create.mutate({ d: draft });
   };
 
   const patchItems = useMutation({
     mutationFn: async (input: {
       row: Row;
-      patch: Partial<SupplyItem>;
+      patch: SupplyPatch;
       auditEvent?: AuditEvent | undefined;
       reason?: string | undefined;
     }) => {
-      const ids = input.row.items
-        .filter((i) => (input.patch.status === "pendente" ? true : !isClosed(i)))
-        .map((i) => i.id);
+      const { item, blocker } = input.row;
+      if (
+        blocker &&
+        (input.patch.status === "nao_aplicavel" || input.patch.blocks_readiness === false) &&
+        (!input.auditEvent || (input.reason?.trim().length ?? 0) < 5)
+      ) {
+        throw new Error("Informe uma justificativa para retirar o bloqueio.");
+      }
       if (input.auditEvent) {
         await audit(input.auditEvent, {
-          items: ids,
-          name: input.row.primary.name,
-          room: input.row.primary.room,
-          wasBlocker: input.row.blocks,
+          items: [item.id],
+          wasBlocker: blocker,
           reason: input.reason ?? null,
-          patch: input.patch,
+          status: input.patch.status ?? item.status,
         });
       }
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("implementation_supply_items")
-        .update({ ...(input.patch as Record<string, unknown>), updated_at: new Date().toISOString() } as never)
-        .in("id", ids.length ? ids : input.row.items.map((i) => i.id));
+        .update({ ...input.patch, updated_at: new Date().toISOString() })
+        .eq("implementation_id", implementationId)
+        .eq("id", item.id)
+        .eq("updated_at", item.updated_at)
+        .select("id")
+        .maybeSingle();
       if (error) throw error;
+      if (!data) {
+        await invalidate();
+        throw new Error(
+          "Item alterado ou indisponível. Confira a lista antes de tentar novamente.",
+        );
+      }
     },
     onSuccess: async () => {
       await invalidate();
@@ -288,87 +231,46 @@ export function MissingItemsTab({ implementationId, preset }: { implementationId
       }),
   });
 
-  const togglePreset = useMutation({
-    mutationFn: async (preset: { name: string; room: string }) => {
-      const k = keyOf(preset.name, preset.room);
-      const existing = rows.find((r) => r.key === k);
-      if (existing && !existing.resolved) {
-        const manual = existing.items.filter((i) => i.module === "faltante" && !isClosed(i));
-        const removable = manual.filter((i) => i.status === "pendente");
-        if (removable.length !== manual.length || manual.length === 0) {
-          throw new Error(
-            `"${preset.name}" já tem andamento. Use Resolver ou Dispensar na lista abaixo.`,
-          );
-        }
-        const { error } = await supabase
-          .from("implementation_supply_items")
-          .delete()
-          .in("id", removable.map((i) => i.id));
-        if (error) throw error;
-        return;
-      }
-      if (existing?.resolved) {
-        // Reativa: volta o item manual fechado para pendente.
-        const manual = existing.items.filter((i) => i.module === "faltante");
-        if (manual.length) {
-          const { error } = await supabase
-            .from("implementation_supply_items")
-            .update({ status: "pendente", updated_at: new Date().toISOString() } as never)
-            .in("id", manual.map((i) => i.id));
-          if (error) throw error;
-          return;
-        }
-      }
-      const { error } = await supabase.from("implementation_supply_items").insert([
-        {
-          implementation_id: implementationId,
-          module: "faltante",
-          name: preset.name,
-          room: preset.room,
-          required_qty: 1,
-          existing_qty: 0,
-          priority: "media",
-          responsible: "stayo",
-          status: "pendente",
-          blocks_readiness: false,
-          display_order: (query.data?.length ?? 0) + 1,
-        },
-      ]);
-      if (error) throw error;
-    },
-    onSuccess: invalidate,
-    onError: (err: unknown) =>
-      toast.error("Não foi possível atualizar o item", {
-        description: err instanceof Error ? err.message : undefined,
-      }),
-  });
-
-  const activePresetKeys = new Set(rows.filter((r) => !r.resolved).map((r) => r.key));
+  const activePresetKeys = new Set(openRows.map(({ item }) => itemKey(item)));
+  const shortcutDisabled =
+    !query.isSuccess || query.isFetching || create.isPending || patchItems.isPending;
+  const openShortcut = (presetItem: { name: string; room: string }) => {
+    if (shortcutDisabled) return;
+    const { key, action } = supplyShortcut(
+      rows.map((row) => row.item),
+      presetItem,
+    );
+    if (action === "consultar") {
+      setShortcut(shortcut === key ? null : key);
+      return;
+    }
+    create.mutate({ d: { ...emptyDraft, ...presetItem }, shortcut: key });
+  };
 
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-1">
         <h2 className="text-sm font-semibold text-[var(--stayo-ink)]">Itens faltantes</h2>
         <p className="text-xs text-[var(--stayo-ink-muted)]">
-          Faltas do enxoval somadas aos itens manuais. O mesmo item aparece uma vez só.
+          Faltas do enxoval e itens manuais. Cada registro pode ser ajustado separadamente.
         </p>
       </div>
 
       {/* Itens fixos: ative apenas os que estão faltando */}
       <div className="rounded-lg border bg-white p-3">
         <p className="text-[11px] font-medium text-[var(--stayo-ink-muted)]">
-          Itens do imóvel — ative só os que estão faltando
+          Selecione para adicionar uma falta ou consultar os registros existentes.
         </p>
         <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Itens fixos">
           {PRESET_ITEMS.map((p) => {
-            const active = activePresetKeys.has(keyOf(p.name, p.room));
+            const active = activePresetKeys.has(inventoryKey(p.name, p.room));
             return (
               <button
                 key={p.name}
                 type="button"
                 aria-pressed={active}
-                disabled={togglePreset.isPending}
-                onClick={() => togglePreset.mutate(p)}
+                disabled={shortcutDisabled}
+                onClick={() => openShortcut(p)}
                 className={`min-h-9 rounded-full border px-3 text-xs font-medium transition-colors ${
                   active
                     ? "border-[var(--stayo-forest)] bg-[var(--stayo-forest)] text-white"
@@ -382,7 +284,21 @@ export function MissingItemsTab({ implementationId, preset }: { implementationId
         </div>
       </div>
 
-      <div className={preset ? "hidden" : "flex flex-wrap gap-2"} role="group" aria-label="Filtros">
+      {shortcut && (
+        <div className="flex items-center gap-2 text-sm">
+          <span>
+            Registros de {PRESET_ITEMS.find((p) => inventoryKey(p.name, p.room) === shortcut)?.name}
+          </span>
+          <button className="underline" type="button" onClick={() => setShortcut(null)}>
+            Voltar ao filtro
+          </button>
+        </div>
+      )}
+      <div
+        className={preset || shortcut ? "hidden" : "flex flex-wrap gap-2"}
+        role="group"
+        aria-label="Filtros"
+      >
         {(
           [
             ["todos", "Todos"],
@@ -484,7 +400,7 @@ export function MissingItemsTab({ implementationId, preset }: { implementationId
           <Button
             type="submit"
             className="h-9 gap-1.5"
-            disabled={!draft.name.trim() || create.isPending}
+            disabled={!draft.name.trim() || shortcutDisabled}
           >
             {create.isPending ? (
               <Loader2 className="size-3.5 animate-spin" />
@@ -545,7 +461,7 @@ export function MissingItemsTab({ implementationId, preset }: { implementationId
         </p>
       ) : visible.length === 0 ? (
         <p className="rounded-lg border bg-white p-6 text-center text-sm text-[var(--stayo-ink-muted)]">
-          {filter === "resolvidos"
+          {(preset ?? filter) === "resolvidos"
             ? "Nenhum item resolvido ainda."
             : "Nenhum item faltante neste filtro."}
         </p>
@@ -553,16 +469,23 @@ export function MissingItemsTab({ implementationId, preset }: { implementationId
         <ul className="divide-y rounded-lg border bg-white">
           {visible.map((row) => (
             <MissingRow
-              key={row.key}
+              key={row.item.id + row.item.updated_at}
               row={row}
-              editing={editingKey === row.key}
-              dismissing={dismissKey === row.key}
+              editing={editingKey === row.item.id}
+              dismissing={dismissKey === row.item.id}
               pending={patchItems.isPending}
-              onEdit={() => setEditingKey(editingKey === row.key ? null : row.key)}
-              onDismissToggle={() => setDismissKey(dismissKey === row.key ? null : row.key)}
+              onEdit={() => {
+                setDismissKey(null);
+                setEditingKey(editingKey === row.item.id ? null : row.item.id);
+              }}
+              onDismissToggle={() => {
+                setEditingKey(null);
+                setDismissKey(dismissKey === row.item.id ? null : row.item.id);
+              }}
               onPatch={(patch, auditEvent, reason) =>
                 patchItems.mutateAsync({ row, patch, auditEvent, reason }).then(() => {
-                  if (auditEvent === "supply.dismissed") setDismissKey(null);
+                  setDismissKey(null);
+                  setEditingKey(null);
                 })
               }
               onCloseEdit={() => setEditingKey(null)}
@@ -590,10 +513,10 @@ function MissingRow({
   pending: boolean;
   onEdit: () => void;
   onDismissToggle: () => void;
-  onPatch: (patch: Partial<SupplyItem>, auditEvent?: AuditEvent, reason?: string) => Promise<void>;
+  onPatch: (patch: SupplyPatch, auditEvent?: AuditEvent, reason?: string) => Promise<void>;
   onCloseEdit: () => void;
 }) {
-  const item = row.primary;
+  const item = row.item;
   const [edit, setEdit] = useState(() => ({
     name: item.name,
     qty: String(item.required_qty),
@@ -601,14 +524,14 @@ function MissingRow({
     priority: item.priority,
     responsible: item.responsible ?? "",
     status: item.status,
-    blocks: row.blocks,
+    blocks: row.blocker,
     size: item.size ?? "",
     notes: item.notes ?? "",
     reason: "",
   }));
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const unblocking = row.blocks && !edit.blocks;
+  const unblocking = row.blocker && !edit.blocks;
   const blockReason =
     row.origin === "manual"
       ? "Marcado pela equipe como bloqueador"
@@ -620,7 +543,7 @@ function MissingRow({
       return;
     }
     setError(null);
-    const patch: Partial<SupplyItem> = {
+    const patch: SupplyPatch = {
       room: edit.room.trim() || "Geral",
       priority: edit.priority,
       responsible: edit.responsible.trim() || null,
@@ -648,7 +571,7 @@ function MissingRow({
 
   return (
     <li className="p-3">
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3">
+      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-medium text-[var(--stayo-ink)]">{item.name}</span>
@@ -656,10 +579,8 @@ function MissingRow({
               {originLabels[row.origin]}
             </span>
             <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-700">
-              {row.resolved
-                ? statusLabels[
-                    row.items.some((i) => i.status === "instalado") ? "instalado" : "nao_aplicavel"
-                  ]
+              {!row.resolved && item.status === "instalado"
+                ? "Quantidade incompleta"
                 : statusLabels[item.status]}
             </span>
           </div>
@@ -669,7 +590,7 @@ function MissingRow({
             {item.responsible || "sem responsável"}
             {item.size ? ` · ${item.size}` : ""}
           </p>
-          {row.blocks && !row.resolved && (
+          {row.blocker && !row.resolved && (
             <p className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-[var(--stayo-danger)]">
               <ShieldAlert className="size-3.5" /> Bloqueia a prontidão · {blockReason}
             </p>
@@ -693,12 +614,19 @@ function MissingRow({
                 size="sm"
                 disabled={pending}
                 onClick={() =>
-                  void onPatch({ status: "instalado" }, "supply.resolved")
+                  void onPatch(
+                    row.origin === "manual"
+                      ? { status: "instalado" }
+                      : { status: "instalado", existing_qty: item.required_qty },
+                    "supply.resolved",
+                  )
                     .then(() => toast.success("Item resolvido"))
                     .catch(() => undefined)
                 }
               >
-                Resolver
+                {row.origin === "manual"
+                  ? "Resolver"
+                  : `Confirmar ${item.required_qty} un. no imóvel`}
               </Button>
               <Button
                 size="sm"
@@ -725,7 +653,7 @@ function MissingRow({
       {dismissing && !row.resolved && (
         <div className="mt-3 rounded-md border bg-amber-50/60 p-3">
           <label className="text-xs font-medium text-[var(--stayo-ink)]">
-            {row.blocks ? "Justificativa (obrigatória: item bloqueador)" : "Motivo (opcional)"}
+            {row.blocker ? "Justificativa (obrigatória: item bloqueador)" : "Motivo (opcional)"}
             <Input
               value={reason}
               onChange={(e) => setReason(e.target.value)}
@@ -736,7 +664,7 @@ function MissingRow({
           <div className="mt-2 flex gap-2">
             <Button
               size="sm"
-              disabled={pending || (row.blocks && reason.trim().length < 5)}
+              disabled={pending || (row.blocker && reason.trim().length < 5)}
               onClick={() =>
                 void onPatch(
                   { status: "nao_aplicavel" },
@@ -784,7 +712,8 @@ function MissingRow({
             </>
           ) : (
             <p className="text-xs text-[var(--stayo-ink-muted)] sm:col-span-2">
-              Nome e quantidade vêm do enxoval. Ajuste-os na aba Enxoval.
+              A quantidade necessária vem do enxoval. Confirme a quantidade total apenas quando
+              estiver disponível no imóvel.
             </p>
           )}
           <label className="text-[11px] font-medium text-[var(--stayo-ink-muted)]">
@@ -822,6 +751,9 @@ function MissingRow({
               onChange={(e) => setEdit({ ...edit, status: e.target.value as SupplyStatus })}
               className={`${control} mt-1`}
             >
+              {item.status === "instalado" && (
+                <option value="instalado">Quantidade incompleta</option>
+              )}
               <option value="pendente">Pendente (comprar)</option>
               <option value="comprado">Comprado</option>
               <option value="entregue">Entregue</option>

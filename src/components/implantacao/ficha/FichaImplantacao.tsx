@@ -36,7 +36,9 @@ import { InventoryItemDetails } from "../guide/InventoryItemDetails";
 import { InventorySubmissionsReview } from "../guide/InventorySubmissionsReview";
 import { GuidePanel, GuideSummary } from "../guide/GuidePanel";
 import { LinenWorkspace } from "../linen/LinenWorkspace";
-import { MissingItemsTab, type SupplyPresetFilter } from "../MissingItemsTab";
+import { MissingItemsTab } from "../MissingItemsTab";
+import { matchesSupplyFilter, type SupplyPresetFilter } from "@/lib/inventory";
+import { implementationSuppliesQuery, refreshSupplyViews } from "@/lib/api/implementation-supplies";
 import {
   addInventoryItem,
   duplicateInventoryItem,
@@ -132,20 +134,9 @@ const FILTERS: Array<{ id: Exclude<FullFilter, null>; label: string }> = [
   { id: "comprar", label: "Compra pendente" },
   { id: "sem_responsavel", label: "Sem responsável" },
   { id: "instalacao", label: "Instalação em andamento" },
+  { id: "resolvidos", label: "Pendências resolvidas" },
   { id: "revisar", label: "Envios para revisar" },
 ];
-
-/** Conta compras abertas pela mesma lista de suprimentos (inclui registros antigos). */
-function useSupplyCounts(implementationId: string) {
-  return useQuery({
-    queryKey: ["supply_items", implementationId],
-    queryFn: async () => {
-      const { data, error } = await supabase.from("implementation_supply_items").select("*").eq("implementation_id", implementationId);
-      if (error) throw error;
-      return (data ?? []) as Array<{ status: string; responsible: string | null }>;
-    },
-  });
-}
 
 export function FichaImplantacao({
   implementationId,
@@ -164,11 +155,14 @@ export function FichaImplantacao({
   const [adding, setAdding] = useState(false);
   const inv = useQuery(guidedInventoryQuery(implementationId));
   const subs = useQuery(inventorySubmissionsQuery(implementationId));
-  const supplies = useSupplyCounts(implementationId);
+  const supplies = useQuery(implementationSuppliesQuery(implementationId));
   const items = (inv.data ?? []).filter((i) => i.enabled);
   const unanswered = items.filter((i) => !i.inventory_answer).length;
   const missing = items.filter((i) => i.inventory_answer === "nao_tenho").length;
-  const purchases = (supplies.data ?? []).filter((x) => x.status === "pendente").length;
+  const supplyCount = (filter: SupplyPresetFilter) =>
+    supplies.isSuccess
+      ? supplies.data.filter((item) => matchesSupplyFilter(item, filter)).length
+      : "—";
   const pendingReview = (subs.data ?? []).filter((s) => s.status === "enviado");
   const pendingIds = new Set(pendingReview.map((s) => s.item_id).filter((x): x is string => !!x));
 
@@ -177,7 +171,7 @@ export function FichaImplantacao({
     const stats = [
       { label: "Sem resposta", value: unanswered },
       { label: "Faltas confirmadas", value: missing },
-      { label: "Compras pendentes", value: purchases },
+      { label: "Compras pendentes", value: supplyCount("comprar") },
     ];
     return (
       <section className="rounded-xl border bg-white p-4 sm:p-5" style={border} aria-label="Resumo da implantação">
@@ -224,20 +218,33 @@ export function FichaImplantacao({
     { id: "fornecedores", label: "Fornecedores e equipamentos" },
     { id: "enxoval", label: "Enxoval" },
   ];
-  const supplyFilter = filter === "comprar" || filter === "sem_responsavel" || filter === "instalacao" ? filter : null;
+  const supplyFilter =
+    filter === "comprar" ||
+    filter === "sem_responsavel" ||
+    filter === "instalacao" ||
+    filter === "resolvidos"
+      ? filter
+      : null;
   const invFilter = filter === "sem_resposta" || filter === "falta" || filter === "revisar" ? filter : undefined;
-  const countFor = (f: Exclude<FullFilter, null>) =>
-    f === "sem_resposta" ? unanswered : f === "falta" ? missing : f === "comprar" ? purchases
-    : f === "sem_responsavel" ? (supplies.data ?? []).filter((x) => x.status === "pendente" && !x.responsible).length
-    : f === "instalacao" ? (supplies.data ?? []).filter((x) => x.status === "comprado" || x.status === "entregue").length
-    : pendingReview.length;
+  const countFor = (f: Exclude<FullFilter, null>) => {
+    if (f === "comprar" || f === "instalacao" || f === "sem_responsavel" || f === "resolvidos")
+      return supplyCount(f);
+    if (f === "revisar") return subs.isSuccess ? pendingReview.length : "—";
+    return inv.isSuccess ? (f === "sem_resposta" ? unanswered : missing) : "—";
+  };
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-xl font-semibold sm:text-[1.75rem]" style={display}>Implantação completa</h2>
-          <p className="text-sm" style={muted}>{items.length - unanswered} de {items.length} conferidos · {missing} faltando</p>
+          <p className="text-sm" style={muted}>
+            {inv.isError
+              ? "Inventário indisponível"
+              : inv.isPending
+                ? "Carregando inventário…"
+                : `${items.length - unanswered} de ${items.length} conferidos · ${missing} respostas “Não tenho”`}
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <FieldTabletButton implementationId={implementationId} />
@@ -276,7 +283,13 @@ export function FichaImplantacao({
       {tab === "enxoval" ? (
         <EnxovalSlot implementationId={implementationId} />
       ) : supplyFilter ? (
-        <Surface><MissingItemsTab implementationId={implementationId} preset={supplyFilter} /></Surface>
+        <Surface>
+          <MissingItemsTab
+            key={implementationId + supplyFilter}
+            implementationId={implementationId}
+            preset={supplyFilter}
+          />
+        </Surface>
       ) : (
         (() => {
           const render = (slot?: InventoryRoomSlot) => (
@@ -404,11 +417,13 @@ export function InventoryWorkspace({
       setFailed(v);
     },
     onSuccess: () => setFailed(null),
+    onSettled: () => refreshSupplyViews(qc, implementationId),
   });
 
   // Toques rápidos são serializados para não gravar fora de ordem.
   const count = useMutation({
     scope: { id: `inventory-count-${implementationId}` },
+    onSettled: () => refreshSupplyViews(qc, implementationId),
     mutationFn: (v: { item: InventorySnapshotItem; qty: number }) => setInventoryCount(v.item, implementationId, v.qty),
     onMutate: async (v) => {
       await qc.cancelQueries({ queryKey: query.queryKey });

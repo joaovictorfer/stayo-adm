@@ -1,3 +1,4 @@
+import type { ReadinessState } from "@/lib/implementation-status";
 import { formatDateTime } from "@/lib/format-datetime";
 import {
   AlertCircle,
@@ -88,6 +89,7 @@ export function ReadinessCountersCard({
   total,
   submissionsPending,
   blockers,
+  readiness,
   onInventory,
   onSubmissions,
 }: {
@@ -98,6 +100,7 @@ export function ReadinessCountersCard({
   total: number;
   submissionsPending: number;
   blockers: number;
+  readiness: ReadinessState;
   onInventory: () => void;
   onSubmissions: () => void;
 }) {
@@ -113,7 +116,9 @@ export function ReadinessCountersCard({
   if (error)
     return (
       <section className="rounded-xl border bg-white p-5" style={surface} role="alert">
-        <p className="font-medium" style={{ color: "var(--stayo-navy)" }}>Não foi possível carregar o inventário.</p>
+        <p className="font-medium" style={{ color: "var(--stayo-navy)" }}>
+          Não foi possível conferir o inventário e as pendências.
+        </p>
         <Button variant="outline" className="mt-3" onClick={onRetry}>Tentar de novo</Button>
       </section>
     );
@@ -125,7 +130,9 @@ export function ReadinessCountersCard({
         <div className="min-w-0">
           <p className="text-xs font-semibold uppercase tracking-[0.14em]" style={muted}>Inventário</p>
           {total === 0 ? (
-            <p className="mt-2 text-lg font-medium" style={{ color: "var(--stayo-navy)" }}>Inventário ainda não carregado</p>
+            <p className="mt-2 text-lg font-medium" style={{ color: "var(--stayo-navy)" }}>
+              Nenhum item de inventário cadastrado
+            </p>
           ) : (
             <p className="mt-1 flex items-baseline gap-2" style={{ color: "var(--stayo-navy)" }}>
               <span className="text-5xl font-semibold tabular-nums" style={{ fontFamily: "Outfit, var(--stayo-font-ui), sans-serif" }}>{answered}</span>
@@ -165,7 +172,15 @@ export function ReadinessCountersCard({
           <ListChecks className="size-5 shrink-0" style={{ color: blockers ? "var(--stayo-danger, #b42318)" : "var(--stayo-ink-muted)" }} />
           <span className="min-w-0 flex-1">
             <span className="block font-medium" style={{ color: "var(--stayo-navy)" }}>Bloqueios de prontidão</span>
-            <span className="block text-sm" style={muted}>{blockers ? `${blockers} ${blockers === 1 ? "bloqueio" : "bloqueios"} impedem a entrega` : "Nenhum"}</span>
+            <span className="block text-sm" style={muted}>
+              {blockers
+                ? `${blockers} ${blockers === 1 ? "bloqueio impede" : "bloqueios impedem"} a entrega`
+                : readiness === "nao_avaliada"
+                  ? "Prontidão não avaliada"
+                  : readiness === "com_pendencias"
+                    ? "Há itens obrigatórios em aberto"
+                    : "Nenhum"}
+            </span>
           </span>
         </li>
       </ul>
