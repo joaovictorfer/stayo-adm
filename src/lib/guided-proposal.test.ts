@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildGuidedDraftInput,
+  flushGuidedDraft,
+  type GuidedDraftQueue,
   guidedOptionsFromVersion,
   guidedProposalIssue,
   includedProposalItems,
@@ -88,5 +90,95 @@ describe("proposta guiada", () => {
       count: 1,
       labels: ["Implantação"],
     });
+  });
+});
+
+describe("gravação de serviços da jornada", () => {
+  const option = optionFromTemplate(PROPOSAL_ITEM_TEMPLATES[0]!);
+
+  it("preserva pagamento e data ao restaurar itens antigos, inclusive sem opções", () => {
+    const paid = { ...option, paid: true, paidAt: "2026-12-01" };
+    const current = version({ items: [{ ...paid, total: paid.unitValue }] });
+    const options = guidedOptionsFromVersion(current);
+    const draft = buildGuidedDraftInput({
+      implementationId: current.implementationId,
+      version: current,
+      options,
+      commandId: "gravar-1",
+    });
+    for (const items of [options, draft.items, draft.itemOptions]) {
+      expect(items?.[0]).toMatchObject({ paid: true, paidAt: paid.paidAt });
+    }
+  });
+
+  it.each([
+    { description: " " },
+    { quantity: 0 },
+    { discount: 501 },
+    { unitValue: Number.NaN },
+    { unitValue: -1 },
+    { paid: false, paidAt: "2026-12-01" },
+    { paid: true, paidAt: "2026-02-30" },
+    { pricing: "conditional" as const },
+    { pricing: "optional" as const },
+    { pricing: "tbd" as const },
+    { included: false },
+  ])("impede salvar dados inconsistentes %j", (invalid) => {
+    expect(guidedProposalIssue([{ ...option, ...invalid }])).toBeTruthy();
+  });
+
+  it("não salva pela simples navegação", async () => {
+    const queue = { source: version(), pending: null, running: null };
+    await flushGuidedDraft(queue, async () => {
+      throw new Error("gravação inesperada");
+    });
+    expect(queue.source.draftRevision).toBe(3);
+  });
+
+  it("serializa cliques concorrentes, conserva a edição mais recente e usa a revisão devolvida", async () => {
+    const queue: GuidedDraftQueue = { source: null, pending: [option], running: null };
+    const calls: Array<[number | null, number]> = [];
+    const save = async (source: CommercialProposalVersion | null, items: typeof queue.pending) => {
+      calls.push([source?.draftRevision ?? null, items![0]!.unitValue]);
+      return version({ draftRevision: (source?.draftRevision ?? 0) + 1 });
+    };
+    const first = flushGuidedDraft(queue, save);
+    queue.pending = [{ ...option, unitValue: 720 }];
+    await Promise.all([first, flushGuidedDraft(queue, save)]);
+    expect(calls).toEqual([
+      [null, 500],
+      [1, 720],
+    ]);
+    expect(queue.pending).toBeNull();
+    expect(queue.source?.draftRevision).toBe(2);
+    expect(queue.running).toBeNull();
+  });
+
+  it("preserva a seleção inválida feita durante a gravação, bloqueia avanço e permite corrigir", async () => {
+    const queue: GuidedDraftQueue = { source: version(), pending: [option], running: null };
+    const saving = flushGuidedDraft(queue, async () => version({ draftRevision: 4 }));
+    queue.pending = [{ ...option, included: false }];
+    await expect(saving).rejects.toThrow("Falta adicionar");
+    expect(queue.pending[0]?.included).toBe(false);
+    expect(queue.running).toBeNull();
+    queue.pending = [option];
+    await flushGuidedDraft(queue, async (source) => {
+      expect(source?.draftRevision).toBe(4);
+      return version({ draftRevision: 5 });
+    });
+    expect(queue.source?.draftRevision).toBe(5);
+    expect(queue.pending).toBeNull();
+  });
+
+  it("uma falha conserva o rascunho e a revisão original para tentar de novo", async () => {
+    const queue: GuidedDraftQueue = { source: version(), pending: [option], running: null };
+    await expect(
+      flushGuidedDraft(queue, async () => {
+        throw new Error("Conflito");
+      }),
+    ).rejects.toThrow("Conflito");
+    expect(queue.pending).toEqual([option]);
+    expect(queue.source?.draftRevision).toBe(3);
+    expect(queue.running).toBeNull();
   });
 });

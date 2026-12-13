@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   deriveInventoryState,
   filterInventory,
+  matchesSupplyFilter,
+  supplyShortcut,
   hasOpenInventoryDuplicate,
   type InventoryItem,
 } from "./inventory";
@@ -64,5 +66,46 @@ describe("inventário unificado", () => {
     const state = deriveInventoryState(item({ status: "nao_aplicavel", existing_qty: 0 }));
     expect(state.resolved).toBe(true);
     expect(state.missingQty).toBe(0);
+  });
+});
+
+describe("atalhos e filtros de pendências", () => {
+  const preset = { name: "Sofá", room: "Sala" };
+  const manual = item({ ...preset, id: "manual", module: "faltante", blocks_readiness: true });
+  const dismissed = item({
+    ...preset,
+    id: "dispensado",
+    status: "nao_aplicavel",
+    blocks_readiness: true,
+  });
+  const sameName = item({
+    ...preset,
+    id: "variante",
+    size: "G",
+    status: "entregue",
+    responsible: " ",
+  });
+
+  it("consulta o registro ao tocar no atalho de um bloqueador ou de uma dispensa", () => {
+    for (const existing of [[manual], [dismissed], [manual, dismissed, sameName]]) {
+      expect(supplyShortcut(existing, { name: " SOFA ", room: "sala" }).action).toBe("consultar");
+    }
+    expect(supplyShortcut([manual], { ...preset, room: "Quarto" }).action).toBe("adicionar");
+  });
+  it("não soma nem oculta pendências homônimas no filtro de compra", () => {
+    const rows = [manual, dismissed, sameName, { ...manual, id: "menor", size: "P" }];
+    expect(rows.filter((r) => matchesSupplyFilter(r, "comprar")).map((r) => r.id)).toEqual([
+      "manual",
+      "menor",
+    ]);
+    expect(rows.filter((r) => matchesSupplyFilter(r, "instalacao"))).toEqual([sameName]);
+    expect(rows.filter((r) => matchesSupplyFilter(r, "sem_responsavel"))).toEqual([sameName]);
+    expect(rows.filter((r) => matchesSupplyFilter(r, "resolvidos"))).toEqual([dismissed]);
+  });
+  it("preserva a falta de enxoval incompleto mesmo com status instalado", () => {
+    const incomplete = { ...sameName, status: "instalado" as const };
+    expect(matchesSupplyFilter(incomplete, "comprar")).toBe(true);
+    expect(matchesSupplyFilter({ ...incomplete, existing_qty: 1 }, "comprar")).toBe(false);
+    expect(matchesSupplyFilter({ ...manual, status: "instalado" }, "comprar")).toBe(false);
   });
 });

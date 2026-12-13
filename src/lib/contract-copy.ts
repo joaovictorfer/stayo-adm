@@ -1,6 +1,7 @@
 import { formatBrazilianDocument, formatBrazilianPostalCode, maskDocument, maskPixKey } from "./owner-form-validation";
 import { conditionSections, formatPercent } from "./contract-conditions";
 import { formatBRL } from "./money";
+import { isImplementationFee } from "./contract-implementation-fee";
 import { STANDARD_CLAUSES, durationText, implementationText, maintenanceText, noticeText, pixLine } from "./contract-standard-clauses";
 import { reais } from './contract-values';
 import type { ProposalSnapshotContractConditions } from "@/types/commercial-proposal";
@@ -60,7 +61,12 @@ export function buildContractCopy(input: ContractCopyInput, includeSensitive = f
     { title: "12 – VIGÊNCIA:", body: durationText(c.durationMonths ?? STANDARD_CLAUSES.durationMonths) },
     { title: "13 – DA RESCISÃO:", body: noticeText(c.noticePeriodDays ?? STANDARD_CLAUSES.noticePeriodDays) },
     { title: "14 – DA VENDA DO IMÓVEL:", body: STANDARD_CLAUSES.sale },
-    { title: "15 – DA IMPLANTAÇÃO:", body: implementationText(formatBRL(input.implementationFee ?? STANDARD_CLAUSES.implementationFee).replace(/\u00a0/g, " "), reais(input.implementationFee ?? STANDARD_CLAUSES.implementationFee)) },
+    {
+      title: "15 – DA IMPLANTAÇÃO:",
+      body: isImplementationFee(input.implementationFee)
+        ? implementationText(formatBRL(input.implementationFee), reais(input.implementationFee))
+        : missing,
+    },
   ];
   const wrap = (content: string) => `<html><body><!--StartFragment--><div style="font-family:Arial,sans-serif;font-size:11pt;color:#000000;line-height:1.15">${content}</div><!--EndFragment--></body></html>`;
   const contractorsHtml = `<p style="text-align:justify;margin:0 0 12pt"><strong>CONTRATANTE(S):</strong> ${escape(contractors).replace(/\n\n/g, "</p><p style=\"text-align:justify;margin:0 0 12pt\">")}</p>`;

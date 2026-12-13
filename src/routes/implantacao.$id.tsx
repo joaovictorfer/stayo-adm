@@ -4,7 +4,14 @@ import { AppPropertyLinkCard } from "../components/implantacao/ficha/AppProperty
 import { PropertyHistory } from "../components/implantacao/ficha/PropertyHistory";
 import { inventorySubmissionsQuery } from "@/lib/api/owner-inventory";
 import type { CommercialProposalStatus } from "../types/commercial-proposal";
-import { journeyLabel, proposalStage, contractStageLabel, currentContractStage } from "../lib/journey-states";
+import {
+  currentJourneyProposal,
+  journeyLabel,
+  proposalStage,
+  proposalStageLabel,
+  contractStageLabel,
+  currentContractStage,
+} from "../lib/journey-states";
 import { usePropertyPendencies } from "../components/implantacao/ficha/property-pendencies";
 import { FichaProprietario } from "../components/implantacao/ficha/FichaProprietario";
 import { FichaImovel } from "@/components/implantacao/ficha/FichaImovel";
@@ -20,7 +27,7 @@ import { OwnerLinksHub } from "../components/implantacao/ficha/OwnerLinksHub";
 import { commercialProposalsApi } from "../lib/api/commercial-proposals";
 import type { CommercialProposalVersion } from "../types/commercial-proposal";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute, useBlocker } from "@tanstack/react-router";
 import {
   AlertCircle,
   ArrowLeft,
@@ -110,6 +117,8 @@ import { GuidePanel, GuideSummary } from "../components/implantacao/guide/GuideP
 import { OwnerJourneyStatus } from "../components/implantacao/ficha/OwnerJourneyStatus";
 import { InspectionsPanel, PortalTimelinePanel } from "../components/implantacao/ficha/PortalUpdatesPanels";
 import { SectionBoundary } from "../components/implantacao/ficha/SectionBoundary";
+import { implementationSuppliesQuery } from "@/lib/api/implementation-supplies";
+import { deriveInventoryState } from "@/lib/inventory";
 import { guidedInventoryQuery } from "../lib/api/guided-inventory";
 import { GuidedInventoryPanel, GuidedInventorySummary } from "../components/implantacao/guide/GuidedInventoryPanel";
 import { AmenitiesPanel, AmenitiesSummary } from "../components/implantacao/AmenitiesPanel";
@@ -136,6 +145,9 @@ import {
   alternateStatuses,
   computeProgress,
   computeReadiness,
+  checkReadinessTransition,
+  isResolvedForReadiness,
+  requiresReadinessJustification,
   itemStatusColor,
   itemStatusLabels,
   mainStatusFlow,
@@ -218,6 +230,7 @@ function ImplementationDetailPage() {
   const query = useQuery(implementationQuery(id));
   const itemsQuery = useQuery(implementationItemsQuery(id));
   const inventoryQ = useQuery(guidedInventoryQuery(id));
+  const supplies = useQuery(implementationSuppliesQuery(id));
   const submissionsQ = useQuery(inventorySubmissionsQuery(id));
   const qcVis = useQueryClient();
   useEffect(() => {
@@ -253,11 +266,20 @@ function ImplementationDetailPage() {
     }
   };
   const adminCover = useAdminCoverUrl(implementation?.id);
-  const nextItem = (itemsQuery.data ?? []).find((item) => item.status !== "concluido");
   const items = itemsQuery.data ?? [];
   const progress = computeProgress(items);
-  const readiness = computeReadiness(items);
-  const pendingItems = items.filter((item) => item.status !== "concluido");
+  const readiness = computeReadiness(items, supplies.data);
+  const readinessQueryState =
+    itemsQuery.isError || supplies.isError
+      ? "error"
+      : itemsQuery.isPending || supplies.isPending
+        ? "pending"
+        : "success";
+  const pendingItems = items.filter((item) => !isResolvedForReadiness(item));
+  const nextItem = pendingItems[0];
+  const pendingCount =
+    pendingItems.length +
+    (supplies.data ?? []).filter((item) => !deriveInventoryState(item).resolved).length;
   const propertyName = implementation?.nickname || implementation?.condominiumName || "Novo imóvel";
   const missingPropertyFields = implementation
     ? [
@@ -302,20 +324,36 @@ function ImplementationDetailPage() {
         : null;
 
   const section: FichaSection = search.secao ?? "visao";
-  const goSection = (secao: FichaSection) => {
+  const [proposalEditing, setProposalEditing] = useState(false);
+  const proposalCloseRef = useRef<(() => boolean) | null>(null);
+  const changeProposalEditor = (open: boolean) => {
+    if (proposalCloseRef.current?.() ?? true) setProposalEditing(open);
+  };
+  useBlocker({
+    shouldBlockFn: () => proposalCloseRef.current?.() === false,
+    enableBeforeUnload: false,
+  });
+  useEffect(() => {
     setProposalEditing(false);
+  }, [id, section]);
+  const goSection = (secao: FichaSection) => {
+    // A troca de seção passa pelo roteador. No retorno local, o editor faz a confirmação.
+    if (secao === section && proposalEditing) {
+      changeProposalEditor(false);
+      return;
+    }
     void navigate({ search: { secao: secao === "visao" ? undefined : secao }, resetScroll: false });
     if (typeof window !== "undefined") window.scrollTo({ top: 0 });
   };
-  const [proposalEditing, setProposalEditing] = useState(false);
   const proposalsQuery = useQuery({
     queryKey: ["commercial-proposals", id],
     queryFn: () => commercialProposalsApi.list(id),
     retry: 1,
   });
-  const latestProposal = [...(proposalsQuery.data ?? [])]
-    .filter((p) => p.status !== "superseded")
-    .sort((a, b) => b.version - a.version)[0];
+  const latestProposal = proposalsQuery.isSuccess
+    ? currentJourneyProposal(proposalsQuery.data)
+    : null;
+  const stage = proposalStage(proposalsQuery.data ?? [], proposalsQuery.status);
   const submissionQuery = useQuery(ownerOnboardingSubmissionQuery(id));
   const intakeSubmitted = Boolean(submissionQuery.data?.submittedAt);
   const conditionsQuery = useQuery({
@@ -337,8 +375,10 @@ function ImplementationDetailPage() {
     hasOwnerPhone: Boolean(implementation?.ownerPhone),
     missingPropertyFields,
     proposalStatus: latestProposal?.status ?? null,
+    proposalQueryState: proposalsQuery.status,
     intakeSubmitted,
-    pendingItems: pendingItems.length,
+    readinessQueryState,
+    pendingItems: pendingCount,
     pendingBlockers: readiness.pendingBlockers,
     commercialAction: commercial?.nextActionTitle ?? null,
   });
@@ -376,7 +416,10 @@ function ImplementationDetailPage() {
             },
           ]
         : []),
-      ...(p.acceptedAt
+      ...(p.acceptedAt &&
+      !(proposalsQuery.data ?? []).some(
+        (prior) => prior.version < p.version && prior.acceptedAt === p.acceptedAt,
+      )
         ? [
             {
               id: `pa-${p.id}`,
@@ -412,6 +455,21 @@ function ImplementationDetailPage() {
   const changeStatus = useMutation({
     mutationFn: async (status: ImplementationStatus) => {
       const from = implementation?.status ?? null;
+      if (from === status) return;
+      const reason = await checkReadinessTransition(status, async () => {
+        const [checklist, inventory] = await Promise.all([
+          itemsQuery.refetch({ throwOnError: true }),
+          supplies.refetch({ throwOnError: true }),
+        ]);
+        if (!checklist.isSuccess || !inventory.isSuccess) throw new Error("Leitura incompleta");
+        return computeReadiness(checklist.data, inventory.data);
+      });
+      if (reason) {
+        toast.error(reason, {
+          action: { label: "Ver implantação", onClick: () => goSection("implantacao") },
+        });
+        return;
+      }
       const updated = await coreApi.implementations.update(id, { status });
       await adminApi.audit.log({
         actorId: null,
@@ -422,26 +480,70 @@ function ImplementationDetailPage() {
       });
       return updated;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["implementations"] });
+    onError: () =>
+      toast.error("Não foi possível confirmar a alteração de etapa. Atualize a ficha."),
+    onSuccess: async (updated) => {
+      if (updated) await queryClient.invalidateQueries({ queryKey: ["implementations"] });
     },
   });
 
   const buildPending = (): PendingEntry[] => {
     if (!implementation) return [];
-                  const pend: PendingEntry[] = [];
-                  if (!implementation.ownerName || !implementation.ownerPhone)
-                    pend.push({ id: "owner", section: "proprietario", icon: "owner", title: "Proprietário", detail: "Completar dados de contato", chip: "Pendente" });
-                  else if (latestProposal?.status === "accepted" && !intakeSubmitted)
-                    pend.push({ id: "owner", section: "proprietario", icon: "owner", title: "Proprietário", detail: "Cadastro ainda não enviado", chip: "Aguardando" });
-                  if (!latestProposal || latestProposal.status === "draft")
-                    pend.push({ id: "prop", section: "proposta", icon: "doc", title: "Comercial", detail: latestProposal ? "Publicar proposta" : "Montar a proposta", chip: "Pendente" });
-                  else if (latestProposal.status === "published")
-                    pend.push({ id: "prop", section: "proposta", icon: "doc", title: "Comercial", detail: "Aguardando aceite da proposta", chip: "Aguardando" });
-                  if (propertyPendencyCount)
-                    pend.push({ id: "imovel", section: "imovel", icon: "home", title: "Imóvel", detail: `${propertyPendencyCount} ${propertyPendencyCount === 1 ? "pendência" : "pendências"} em aberto`, chip: "Pendente" });
-                  if (pendingItems.length)
-                    pend.push({ id: "impl", section: "implantacao", icon: "list", title: "Implantação", detail: `${pendingItems.length} ${pendingItems.length === 1 ? "item" : "itens"} em aberto${readiness.pendingBlockers ? ` · ${readiness.pendingBlockers} ${readiness.pendingBlockers === 1 ? "bloqueador" : "bloqueadores"}` : ""}`, chip: "Pendente" });
+    const pend: PendingEntry[] = [];
+    if (!implementation.ownerName || !implementation.ownerPhone)
+      pend.push({
+        id: "owner",
+        section: "proprietario",
+        icon: "owner",
+        title: "Proprietário",
+        detail: "Completar dados de contato",
+        chip: "Pendente",
+      });
+    else if (latestProposal?.status === "accepted" && !intakeSubmitted)
+      pend.push({
+        id: "owner",
+        section: "proprietario",
+        icon: "owner",
+        title: "Proprietário",
+        detail: "Cadastro ainda não enviado",
+        chip: "Aguardando",
+      });
+    if (proposalsQuery.isSuccess && (!latestProposal || latestProposal.status === "draft"))
+      pend.push({
+        id: "prop",
+        section: "proposta",
+        icon: "doc",
+        title: "Comercial",
+        detail: latestProposal ? "Publicar proposta" : "Montar a proposta",
+        chip: "Pendente",
+      });
+    else if (latestProposal?.status === "published")
+      pend.push({
+        id: "prop",
+        section: "proposta",
+        icon: "doc",
+        title: "Comercial",
+        detail: `Aguardando aceite da proposta v${latestProposal.version}`,
+        chip: "Aguardando",
+      });
+    if (propertyPendencyCount)
+      pend.push({
+        id: "imovel",
+        section: "imovel",
+        icon: "home",
+        title: "Imóvel",
+        detail: `${propertyPendencyCount} ${propertyPendencyCount === 1 ? "pendência" : "pendências"} em aberto`,
+        chip: "Pendente",
+      });
+    if (readinessQueryState === "success" && pendingCount)
+      pend.push({
+        id: "impl",
+        section: "implantacao",
+        icon: "list",
+        title: "Implantação",
+        detail: `${pendingCount} ${pendingCount === 1 ? "item" : "itens"} em aberto${readiness.pendingBlockers ? ` · ${readiness.pendingBlockers} ${readiness.pendingBlockers === 1 ? "bloqueador" : "bloqueadores"}` : ""}`,
+        chip: "Pendente",
+      });
     return pend;
   };
 
@@ -456,6 +558,7 @@ function ImplementationDetailPage() {
         <NotFoundPanel message="Implantação não encontrada" />
       ) : wizardStep ? (
         <OpportunityJourney
+          closeGuard={proposalCloseRef}
           implementation={implementation}
           step={wizardStep}
           onStepChange={(etapa) =>
@@ -496,7 +599,14 @@ function ImplementationDetailPage() {
                 {propertyName}
               </h1>
               <p className="truncate text-sm" style={{ color: "var(--stayo-ink-muted)" }}>
-                {implementation.ownerName || "Proprietário não informado"} · {isPropertyOperating(implementation) ? 'Em operação' : journeyLabel({ status: implementation.status, isDraft: Boolean(draftQuery.data?.isDraft), proposal: proposalStage(proposalsQuery.data ?? []) })}
+                {implementation.ownerName || "Proprietário não informado"} ·{" "}
+                {isPropertyOperating(implementation)
+                  ? "Em operação"
+                  : journeyLabel({
+                      status: implementation.status,
+                      isDraft: Boolean(draftQuery.data?.isDraft),
+                      proposal: stage,
+                    })}
               </p>
               {(implementation.city || implementation.condominiumName) && (
                 <div className="mt-2 hidden flex-wrap gap-2 sm:flex">
@@ -514,8 +624,7 @@ function ImplementationDetailPage() {
               )}
             </div>
             {(() => {
-              const done = items.length - pendingItems.length;
-              const pct = items.length ? Math.round((done / items.length) * 100) : 0;
+              const { done, total, percent: pct } = progress;
               const r = 26;
               const c = 2 * Math.PI * r;
               return (
@@ -525,11 +634,27 @@ function ImplementationDetailPage() {
                       <circle cx="32" cy="32" r={r} fill="none" strokeWidth="6" style={{ stroke: "var(--stayo-border)" }} />
                       <circle cx="32" cy="32" r={r} fill="none" strokeWidth="6" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - pct / 100)} style={{ stroke: "var(--stayo-success, var(--stayo-navy))" }} />
                     </svg>
-                    <span className="absolute inset-0 grid place-items-center text-sm font-semibold" style={{ color: "var(--stayo-navy)", fontFamily: "var(--stayo-font-display)" }}>{pct}%</span>
+                    <span
+                      className="absolute inset-0 grid place-items-center text-sm font-semibold"
+                      style={{
+                        color: "var(--stayo-navy)",
+                        fontFamily: "var(--stayo-font-display)",
+                      }}
+                    >
+                      {itemsQuery.isSuccess ? `${pct}%` : "—"}
+                    </span>
                   </div>
                   <div className="text-sm">
                     <p className="font-semibold" style={{ color: "var(--stayo-navy)" }}>Itens concluídos</p>
-                    <p style={{ color: "var(--stayo-ink-muted)" }}>{items.length ? `${done} de ${items.length}` : "Nenhum item ainda"}</p>
+                    <p style={{ color: "var(--stayo-ink-muted)" }}>
+                      {itemsQuery.isError
+                        ? "Checklist indisponível"
+                        : itemsQuery.isPending
+                          ? "Carregando…"
+                          : total
+                            ? `${done} de ${total}`
+                            : "Sem itens aplicáveis"}
+                    </p>
                   </div>
                 </div>
               );
@@ -578,7 +703,10 @@ function ImplementationDetailPage() {
           <FichaNav
             current={section}
             onChange={goSection}
-            badges={{ implantacao: pendingItems.length ? String(pendingItems.length) : "" }}
+            badges={{
+              implantacao:
+                readinessQueryState !== "success" ? "—" : pendingCount ? String(pendingCount) : "",
+            }}
           />
           <div>
             <main
@@ -587,15 +715,50 @@ function ImplementationDetailPage() {
             >
               {section === "visao" ? (
                 (() => {
-                  const done = items.length - pendingItems.length;
+                  const { done, total } = progress;
+                  const loading = readinessQueryState === "pending" || inventoryQ.isPending;
+                  const error = readinessQueryState === "error" || inventoryQ.isError;
                   const inv = (inventoryQ.data ?? []).filter((i) => i.enabled);
                   const inventoryTotal = inv.length;
                   const inventoryAnswered = inv.filter((i) => i.inventory_answer).length;
                   const rows: SheetRow[] = [
-                    { section: "proposta", label: "Comercial", status: latestProposal ? `Proposta v${latestProposal.version} ${proposalStatusLabel[latestProposal.status].toLowerCase()}` : "Proposta não criada", tone: !latestProposal ? "muted" : latestProposal.status === "draft" ? "warn" : "ok" },
+                    {
+                      section: "proposta",
+                      label: "Comercial",
+                      status: latestProposal
+                        ? `Proposta v${latestProposal.version} ${proposalStatusLabel[latestProposal.status].toLowerCase()}`
+                        : proposalStageLabel[stage],
+                      tone: !latestProposal
+                        ? "muted"
+                        : latestProposal.status === "accepted"
+                          ? "ok"
+                          : "warn",
+                    },
                     { section: "proposta", label: "Contrato", status: contractStageLabel[currentContractStage()], tone: "muted" },
                     { section: "imovel", label: "Imóvel", status: propertyPendencyCount ? `${propertyPendencyCount} ${propertyPendencyCount === 1 ? "pendência" : "pendências"} em aberto` : "Dados principais completos", tone: propertyPendencyCount ? "warn" : "ok" },
-                    { section: "implantacao", label: "Implantação", status: itemsQuery.isPending || inventoryQ.isPending ? "—" : items.length ? `${done} de ${items.length} ${items.length === 1 ? "item concluído" : "itens concluídos"}` : inventoryTotal ? `Inventário: ${inventoryAnswered} de ${inventoryTotal} respondidos` : "Sem itens", tone: items.length ? (readiness.pendingBlockers ? "danger" : done === items.length ? "ok" : "progress") : inventoryTotal ? (inventoryAnswered === inventoryTotal ? "ok" : "progress") : "muted" },
+                    {
+                      section: "implantacao",
+                      label: "Implantação",
+                      status: error
+                        ? "Dados indisponíveis"
+                        : loading
+                          ? "—"
+                          : readiness.pendingBlockers
+                            ? "Bloqueios de prontidão"
+                            : total
+                              ? `${done} de ${total} no checklist`
+                              : inventoryTotal
+                                ? `Inventário: ${inventoryAnswered} de ${inventoryTotal} respondidos`
+                                : "Sem itens",
+                      tone:
+                        error || loading
+                          ? "muted"
+                          : readiness.pendingBlockers
+                            ? "danger"
+                            : !readiness.ready || pendingCount
+                              ? "progress"
+                              : "ok",
+                    },
                     { section: "proprietario", label: "Proprietário", status: !implementation.ownerName ? "Não informado" : intakeSubmitted ? "Cadastro recebido" : "Cadastro aguardando", tone: !implementation.ownerName ? "warn" : intakeSubmitted ? "ok" : "warn" },
                   ];
                   return (
@@ -607,13 +770,18 @@ function ImplementationDetailPage() {
                           <OwnerPortalPanel implementationId={implementation.id} ownerId={implementation.ownerId} ownerName={implementation.ownerName ?? null} hideSubmission />
                         </div>
                         <ReadinessCountersCard
-                          loading={inventoryQ.isPending}
-                          error={inventoryQ.isError}
-                          onRetry={() => void inventoryQ.refetch()}
+                          loading={loading || submissionsQ.isPending}
+                          error={error || submissionsQ.isError}
+                          onRetry={() => {
+                            for (const source of [itemsQuery, inventoryQ, supplies, submissionsQ]) {
+                              if (source.isError) void source.refetch();
+                            }
+                          }}
                           answered={inventoryAnswered}
                           total={inventoryTotal}
                           submissionsPending={(submissionsQ.data ?? []).filter((x) => x.status === "enviado").length}
                           blockers={readiness.pendingBlockers}
+                          readiness={readiness.state}
                           onInventory={() => goSection("implantacao")}
                           onSubmissions={() => goSection("implantacao")}
                         />
@@ -653,22 +821,25 @@ function ImplementationDetailPage() {
                   <div className="flex flex-col gap-4">
                     <button
                       type="button"
-                      onClick={() => setProposalEditing(false)}
+                      onClick={() => changeProposalEditor(false)}
                       className="flex min-h-11 items-center gap-1 self-start text-sm font-medium"
                       style={{ color: "var(--stayo-forest)" }}
                     >
                       <ArrowLeft className="size-4" /> Voltar ao resumo
                     </button>
-                    <ProposalTab implementationId={implementation.id} />
+                    <ProposalTab
+                      implementationId={implementation.id}
+                      closeGuard={proposalCloseRef}
+                    />
                   </div>
                 ) : (
                   <FichaCommercial
+                    closeGuard={proposalCloseRef}
                     nextSteps={buildPending().filter((p) => p.id === "prop")}
                     onGoSection={goSection}
                     implementationId={implementation.id}
-                    proposal={latestProposal ? { version: latestProposal.version, statusLabel: proposalStatusLabel[latestProposal.status], snapshot: latestProposal.status === "draft" ? null : latestProposal.snapshot ?? null, total: latestProposal.total ?? null } : null}
-                    onNewVersion={() => setProposalEditing(true)}
-                    onHistory={() => setProposalEditing(true)}
+                    onNewVersion={() => changeProposalEditor(true)}
+                    onHistory={() => changeProposalEditor(true)}
                     extras={
                       <>
                         <Collapsible title="Contrato" summary="Cláusulas, partes, andamento e documentos">
@@ -678,7 +849,7 @@ function ImplementationDetailPage() {
                             ownerName={implementation.ownerName}
                             proposal={latestProposal ?? null}
                             onGoOwner={() => goSection("proprietario")}
-                            onEditProposal={() => setProposalEditing(true)}
+                            onEditProposal={() => changeProposalEditor(true)}
                             onHistory={() => goSection("historico")}
                           />
                         </Collapsible>
@@ -697,6 +868,22 @@ function ImplementationDetailPage() {
                 </div>
               ) : section === "implantacao" ? (
                 <div className="flex flex-col gap-4">
+                  {itemsQuery.isError ? (
+                    <ErrorRows onRetry={() => void itemsQuery.refetch()} />
+                  ) : itemsQuery.isSuccess && items.length > 0 ? (
+                    <Collapsible
+                      title="Checklist de prontidão"
+                      summary={`${pendingItems.length} em aberto · ${progress.done} de ${progress.total} concluídos`}
+                    >
+                      <Checklist
+                        implementationId={implementation.id}
+                        items={items}
+                        loading={false}
+                        error={false}
+                        onRetry={() => void itemsQuery.refetch()}
+                      />
+                    </Collapsible>
+                  ) : null}
                   <FichaImplantacao implementationId={implementation.id} mode="full" wrapInventory={(inventory, group) => <AmenitiesPanel group={group} implementationId={implementation.id} bedrooms={implementation.bedrooms ?? null} render={inventory} />} />
                   <Collapsible title="Ver mais" summary="Vistorias registradas">
                     <InspectionsPanel implementationId={implementation.id} />
@@ -706,11 +893,26 @@ function ImplementationDetailPage() {
                 <SectionBoundary label="a ficha do proprietário">
                 <FichaProprietario
                   implementation={implementation}
-                  portal={<SectionBoundary label="os links do proprietário"><OwnerLinksHub implementation={implementation} versions={proposalsQuery.data ?? []} /></SectionBoundary>}
+                    portal={
+                      <SectionBoundary label="os links do proprietário">
+                        <OwnerLinksHub
+                          implementation={implementation}
+                          versions={proposalsQuery.isSuccess ? proposalsQuery.data : null}
+                        />
+                      </SectionBoundary>
+                    }
                   review={<OwnerIntakeReview implementationId={implementation.id} ownerName={implementation.ownerName} />}
                   pending={buildPending().filter((p) => p.id === "owner")}
                   proposal={latestProposal ?? null}
-                  journey={isPropertyOperating(implementation) ? 'Em operação' : journeyLabel({ status: implementation.status, isDraft: Boolean(draftQuery.data?.isDraft), proposal: proposalStage(proposalsQuery.data ?? []) })}
+                    journey={
+                      isPropertyOperating(implementation)
+                        ? "Em operação"
+                        : journeyLabel({
+                            status: implementation.status,
+                            isDraft: Boolean(draftQuery.data?.isDraft),
+                            proposal: stage,
+                          })
+                    }
                   onGo={goSection}
                 />
                 </SectionBoundary>
@@ -1379,6 +1581,7 @@ function Checklist({
 }) {
   const queryClient = useQueryClient();
 
+  const [dismissId, setDismissId] = useState<EntityId | null>(null);
   const generate = useMutation({
     mutationFn: () => coreApi.implementations.generateChecklist(implementationId),
     onSuccess: async () => {
@@ -1389,6 +1592,8 @@ function Checklist({
   });
 
   const updateStatus = useMutation({
+    onError: () =>
+      toast.error("Não foi possível alterar o item. Confira seu acesso e tente novamente."),
     mutationFn: ({ itemId, status }: { itemId: EntityId; status: ImplementationItem["status"] }) =>
       coreApi.implementations.updateChecklistItem(itemId, {
         status,
@@ -1408,6 +1613,8 @@ function Checklist({
   });
 
   const override = useMutation({
+    onError: () =>
+      toast.error("Não foi possível liberar o bloqueio. Confira seu acesso e tente novamente."),
     mutationFn: async ({
       itemId,
       reason,
@@ -1417,24 +1624,27 @@ function Checklist({
       reason: string;
       by: string;
     }) => {
-      const updated = await coreApi.implementations.updateChecklistItem(itemId, {
-        readinessOverrideReason: reason,
-        readinessOverrideBy: by,
-        readinessOverrideAt: new Date().toISOString(),
-      });
+      const dismissing = dismissId === itemId;
+      if (!reason.trim() || !by.trim()) throw new Error("Override incompleto");
       await adminApi.audit.log({
         actorId: null,
         event: "readiness.override",
         entityType: "implementation-item",
         entityId: itemId,
-        metadata: { reason, by },
+        metadata: { reason, by, status: dismissing ? "nao_aplicavel" : "pulado" },
       });
-      return updated;
+      return coreApi.implementations.updateChecklistItem(itemId, {
+        ...(dismissing ? { status: "nao_aplicavel", completedAt: null, completedBy: null } : {}),
+        readinessOverrideReason: reason.trim(),
+        readinessOverrideBy: by.trim(),
+        readinessOverrideAt: new Date().toISOString(),
+      });
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({
         queryKey: ["implementations", "items", implementationId],
       });
+      setDismissId(null);
     },
   });
 
@@ -1498,14 +1708,16 @@ function Checklist({
     );
   }
 
-  const totalItems = items.length;
-  const completedItems = items.filter((i) => i.status === "concluido").length;
-  const pendingItems = items.filter((i) => i.status !== "concluido");
+  const {
+    done: completedItems,
+    total: totalItems,
+    percent: progressPercent,
+  } = computeProgress(items);
+  const pendingItems = items.filter((i) => !isResolvedForReadiness(i));
   const blockersPending = pendingItems.filter((i) => i.blocker).length;
   const nextAction = [...pendingItems].sort(
     (a, b) => Number(b.blocker) - Number(a.blocker) || a.order - b.order,
   )[0];
-  const progressPercent = totalItems > 0 ? Math.round((completedItems / totalItems) * 100) : 0;
 
   return (
     <div className="flex flex-col gap-4">
@@ -1578,8 +1790,7 @@ function Checklist({
       <Accordion type="single" collapsible className="w-full space-y-3">
         {[...groups.entries()].map(([phase, categories]) => {
           const phaseItems = Array.from(categories.values()).flat();
-          const phaseTotal = phaseItems.length;
-          const phaseCompleted = phaseItems.filter((i) => i.status === "concluido").length;
+          const { total: phaseTotal, done: phaseCompleted } = computeProgress(phaseItems);
 
           return (
             <AccordionItem
@@ -1636,13 +1847,17 @@ function Checklist({
                               </span>
                               <select
                                 value={item.status}
-                                onChange={(e) =>
-                                  updateStatus.mutate({
-                                    itemId: item.id,
-                                    status: e.target.value as ImplementationItem["status"],
-                                  })
-                                }
-                                disabled={updateStatus.isPending}
+                                onChange={(e) => {
+                                  const status = e.target.value as ImplementationItem["status"];
+                                  if (requiresReadinessJustification(item, status)) {
+                                    setDismissId(item.id);
+                                    return;
+                                  }
+                                  setDismissId(null);
+                                  updateStatus.mutate({ itemId: item.id, status });
+                                }}
+                                aria-label={`Status de ${item.title}`}
+                                disabled={updateStatus.isPending || override.isPending}
                                 className="flex-shrink-0 w-36 rounded-[var(--radius-control)] border px-2 py-1 text-[11px] outline-none disabled:opacity-60 bg-transparent font-medium"
                                 style={{
                                   borderColor: "var(--stayo-border)",
@@ -1688,9 +1903,18 @@ function Checklist({
                               {item.ownerVisible && <Tag label="Visível" tone="gold" />}
                             </div>
                           </div>
-                          {item.status === "pulado" && (item.mandatory || item.blocker) && (
+                          {(dismissId === item.id ||
+                            (item.status === "pulado" && (item.mandatory || item.blocker))) && (
                             <div className="mt-2 text-xs">
-                              <ReadinessOverrideRow item={item} onConfirm={override.mutate} />
+                              <ReadinessOverrideRow
+                                key={dismissId === item.id ? "dispensa" : "pulado"}
+                                onCancelDismiss={
+                                  dismissId === item.id ? () => setDismissId(null) : undefined
+                                }
+                                item={item}
+                                pending={override.isPending || updateStatus.isPending}
+                                onConfirm={override.mutate}
+                              />
                             </div>
                           )}
                         </li>
@@ -1717,16 +1941,20 @@ function Checklist({
  */
 function ReadinessOverrideRow({
   item,
+  pending,
+  onCancelDismiss,
   onConfirm,
 }: {
   item: ImplementationItem;
+  pending: boolean;
+  onCancelDismiss: (() => void) | undefined;
   onConfirm: (input: { itemId: EntityId; reason: string; by: string }) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(Boolean(onCancelDismiss));
   const [reason, setReason] = useState("");
   const [by, setBy] = useState("");
 
-  if (item.readinessOverrideAt) {
+  if (item.readinessOverrideAt && !onCancelDismiss) {
     return (
       <p
         className="rounded-[var(--radius-control)] px-3 py-2 text-xs"
@@ -1744,8 +1972,9 @@ function ReadinessOverrideRow({
       style={{ borderColor: "var(--stayo-danger)", color: "var(--stayo-danger)" }}
     >
       <p>
-        Item pulado, mas {item.mandatory ? "obrigatório" : "bloqueador"} — continua impedindo a
-        prontidão desta implantação, salvo override.
+        {onCancelDismiss
+          ? "Informe quem autorizou a dispensa e por que este item não se aplica."
+          : "Este item pulado ainda impede a prontidão da implantação."}
       </p>
       {expanded ? (
         <div className="mt-2 flex flex-col gap-2">
@@ -1759,23 +1988,24 @@ function ReadinessOverrideRow({
           <input
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="Justificativa do override"
+            placeholder="Justificativa"
             className="rounded-[var(--radius-control)] border px-2 py-1 text-xs outline-none"
             style={{ borderColor: "var(--stayo-border)", color: "var(--stayo-ink)" }}
           />
           <div className="flex gap-2">
             <button
               type="button"
-              disabled={reason.trim() === "" || by.trim() === ""}
+              disabled={pending || !reason.trim() || !by.trim()}
               onClick={() => onConfirm({ itemId: item.id, reason, by })}
               className="rounded-[var(--radius-control)] px-2 py-1 text-xs disabled:opacity-50"
               style={{ backgroundColor: "var(--stayo-danger)", color: "#fdfdfb" }}
             >
-              Confirmar override
+              {onCancelDismiss ? "Confirmar dispensa" : "Confirmar override"}
             </button>
             <button
               type="button"
-              onClick={() => setExpanded(false)}
+              onClick={onCancelDismiss ?? (() => setExpanded(false))}
+              disabled={pending}
               className="text-xs underline"
               style={{ color: "var(--stayo-ink-muted)" }}
             >

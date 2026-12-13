@@ -71,8 +71,11 @@ import type { CommercialProposalStatus } from "../types/commercial-proposal";
 
 const JOURNEY_NEXT: Record<string, string> = {
   Rascunho: "Continuar cadastro",
+  "Proposta em rascunho": "Revisar e publicar proposta",
   "Proposta publicada": "Aguardar aceite da proposta",
-  "Proposta aceita": "Planejar implantação",
+  "Proposta aceita": "Ver cadastro do proprietário",
+  "Consultando proposta…": "Ver ficha",
+  "Proposta indisponível": "Ver ficha",
 };
 const journeyNextAction = (label: string) => JOURNEY_NEXT[label] ?? null;
 
@@ -81,27 +84,28 @@ function useJourneyLabels() {
   const q = useQuery({
     queryKey: ["implementations", "journey-states"],
     queryFn: async () => {
-      const [projects, proposals] = await Promise.all([
-        supabase.from("implementation_projects").select("id, origin, draft_completed_at"),
-        supabase.from("proposals").select("implementation_id, status"),
-      ]);
-      if (projects.error) throw projects.error;
-      if (proposals.error) throw proposals.error;
-      return { projects: projects.data ?? [], proposals: proposals.data ?? [] };
+      // Filtra o snapshot na origem sem transferir dados comerciais para a lista.
+      const { data, error } = await supabase
+        .from("implementation_projects")
+        .select("id, origin, draft_completed_at, proposals(version, status)")
+        .or("status.eq.draft,snapshot.not.is.null", { referencedTable: "proposals" })
+        .order("version", { referencedTable: "proposals", ascending: false });
+      if (error) throw error;
+      return data;
     },
     staleTime: 30_000,
   });
   return (item: ImplementationProject) => {
-    if (isPropertyOperating(item)) return 'Em operação';
-    const p = q.data?.projects.find((r) => r.id === item.id);
-    if (!q.data || !p) return statusLabels[item.status];
-    const versions = q.data.proposals
-      .filter((r) => r.implementation_id === item.id)
-      .map((r) => ({ status: r.status as CommercialProposalStatus }));
+    if (isPropertyOperating(item)) return "Em operação";
+    const p = q.data?.find((r) => r.id === item.id);
+    const versions = (p?.proposals ?? []).map((r) => ({
+      version: r.version,
+      status: r.status as CommercialProposalStatus,
+    }));
     return journeyLabel({
       status: item.status,
-      isDraft: isDraftOrigin(p.origin, p.draft_completed_at),
-      proposal: proposalStage(versions),
+      isDraft: isDraftOrigin(p?.origin, p?.draft_completed_at),
+      proposal: proposalStage(versions, q.isSuccess && !p ? "error" : q.status),
     });
   };
 }
@@ -516,10 +520,10 @@ function OpportunityList({
               >
                 {/* Mobile card */}
                 <div className="flex flex-col gap-3 sm:hidden">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
+                  <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+                    <div className="min-w-0 flex-[1_1_8rem]">
                       <p
-                        className="line-clamp-2 text-[15px] font-semibold leading-snug"
+                        className="line-clamp-2 text-[15px] font-semibold leading-snug [overflow-wrap:anywhere]"
                         style={{ color: "var(--stayo-ink)" }}
                       >
                         {opportunityTitle(item)}

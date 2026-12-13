@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import { refreshSupplyViews } from "@/lib/api/implementation-supplies";
+import { conditionsQuery, type Conditions } from "@/lib/api/commercial-conditions";
+import { useCommercialDraft, type CommercialCloseGuard } from "./useCommercialDraft";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Input } from "@/components/ui/input";
-import { MoneyInput, MoneyCentsInput, parseMoneyText, formatMoneyText } from "@/components/ui/money-input";
+import { MoneyInput, parseMoneyText, formatMoneyText } from "@/components/ui/money-input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { formatBRL } from "@/lib/money";
@@ -28,12 +31,6 @@ interface Decisions {
   advisory_full_desc: string | null;
   advisory_services: Service[];
 }
-const FIELDS = Object.keys({
-  initial_cleaning_option: 1, initial_cleaning_fee: 1, initial_cleaning_cost_bearer: 1,
-  initial_cleaning_notes: 1, linen_mode: 1, linen_notes: 1, advisory_mode: 1,
-  advisory_implementation_desc: 1, advisory_full_desc: 1, advisory_services: 1,
-}).join(",");
-
 const DEFAULT_IMPL_DESC =
   "Planejamento da implantação, lista de itens, orientação de compras e preparação do anúncio.";
 const DEFAULT_FULL_DESC =
@@ -45,18 +42,8 @@ const empty: Decisions = {
   advisory_implementation_desc: null, advisory_full_desc: null, advisory_services: [],
 };
 
-function parseMoney(text: string): number | null {
-  const clean = text.replace(/[^\d,.-]/g, "").replace(/\./g, "").replace(",", ".");
-  if (!clean.trim()) return null;
-  const n = Number(clean);
-  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
-}
-
 function MoneyField({ value, onChange, label }: { value: number | null; onChange: (v: number | null) => void; label: string }) {
   const [text, setText] = useState(value == null ? "" : formatMoneyText(Math.round(value * 100)));
-  useEffect(() => {
-    setText(value == null ? "" : formatMoneyText(Math.round(value * 100)));
-  }, [value]);
   return (
     <label className="block text-xs font-medium">
       {label}
@@ -65,8 +52,11 @@ function MoneyField({ value, onChange, label }: { value: number | null; onChange
           placeholder="Valor a definir"
           aria-label={label}
           value={text}
-          onValueChange={setText}
-          onBlur={() => onChange(parseMoney(text))}
+          onValueChange={(input) => {
+            setText(input);
+            const cents = parseMoneyText(input);
+            onChange(!input.trim() ? null : cents == null ? NaN : cents / 100);
+          }}
           className="max-w-[160px]"
         />
       </div>
@@ -111,22 +101,15 @@ function Options<T extends string>({
   );
 }
 
-export function ImplementationDecisionsPanel({ implementationId }: { implementationId: string }) {
+type Props = { implementationId: string; closeGuard?: CommercialCloseGuard };
+
+export function ImplementationDecisionsPanel(props: Props) {
+  return <DecisionsEditor key={props.implementationId} {...props} />;
+}
+
+function DecisionsEditor({ implementationId, closeGuard }: Props) {
   const queryClient = useQueryClient();
-  const key = ["implementation-decisions", implementationId];
-  const q = useQuery({
-    queryKey: key,
-    queryFn: async (): Promise<Decisions> => {
-      const { data, error } = await supabase
-        .from("implementation_contract_conditions")
-        .select(FIELDS)
-        .eq("implementation_id", implementationId)
-        .maybeSingle();
-      if (error) throw error;
-      const row = (data ?? {}) as Partial<Decisions>;
-      return { ...empty, ...row, advisory_services: Array.isArray(row.advisory_services) ? row.advisory_services : [] };
-    },
-  });
+  const q = useQuery(conditionsQuery(implementationId));
   const linenQ = useQuery({
     queryKey: ["implementation-decisions", "linen", implementationId],
     queryFn: async () => {
@@ -135,57 +118,41 @@ export function ImplementationDecisionsPanel({ implementationId }: { implementat
         .select("id,name,required_qty,existing_qty,unit_cost")
         .eq("implementation_id", implementationId)
         .eq("module", "enxoval")
+        .neq("status", "nao_aplicavel")
         .order("display_order");
       if (error) throw error;
       return (data ?? []).filter((i) => i.required_qty > i.existing_qty);
     },
   });
 
-  const [d, setD] = useState<Decisions>(empty);
-  const [state, setState] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  const loaded = useRef(false);
-  const lastSaved = useRef("");
-  useEffect(() => {
-    if (loaded.current || !q.data) return;
-    setD(q.data);
-    lastSaved.current = JSON.stringify(q.data);
-    loaded.current = true;
-  }, [q.data]);
-
-  const save = async (value: Decisions) => {
-    const sig = JSON.stringify(value);
-    if (sig === lastSaved.current) return;
-    setState("saving");
-    const { error } = await supabase
-      .from("implementation_contract_conditions")
-      .upsert(
-        { implementation_id: implementationId, ...value, updated_at: new Date().toISOString() },
-        { onConflict: "implementation_id" },
-      );
-    if (error) return setState("error");
-    lastSaved.current = sig;
-    setState("saved");
-    void queryClient.invalidateQueries({ queryKey: ["implementation-contract-conditions", implementationId] });
+  const [draft, setDraft] = useState<{
+    original: Conditions | null;
+    patch: Partial<Decisions>;
+  } | null>(null);
+  const original = draft ? draft.original : q.data;
+  const d: Decisions = {
+    ...empty,
+    ...original,
+    advisory_services: Array.isArray(original?.advisory_services)
+      ? (original.advisory_services as Service[])
+      : [],
+    ...draft?.patch,
   };
-  const dRef = useRef(d);
-  dRef.current = d;
-  useEffect(() => {
-    if (!loaded.current) return;
-    const t = window.setTimeout(() => void save(d), 700);
-    return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [d]);
-  useEffect(() => {
-    const flush = () => loaded.current && void save(dRef.current);
-    window.addEventListener("pagehide", flush);
-    return () => {
-      window.removeEventListener("pagehide", flush);
-      flush();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const set = <K extends keyof Decisions>(k: K, v: Decisions[K]) => setD((c) => ({ ...c, [k]: v }));
+  const invalid = [d.initial_cleaning_fee, ...d.advisory_services.map((s) => s.value)].some(
+    (n) => n != null && (!Number.isFinite(n) || n < 0),
+  );
+  const set = <K extends keyof Decisions>(k: K, v: Decisions[K]) => {
+    if (q.data === undefined || q.isError) return;
+    setDraft((previous) => {
+      const origin = previous ? previous.original : q.data;
+      const patch = { ...previous?.patch, [k]: v };
+      const invalidValue =
+        Number.isNaN(v) || (Array.isArray(v) && v.some((service) => Number.isNaN(service.value)));
+      if (!invalidValue && JSON.stringify(origin?.[k] ?? empty[k]) === JSON.stringify(v))
+        delete patch[k];
+      return Object.keys(patch).length ? { original: origin, patch } : null;
+    });
+  };
 
   const [newItem, setNewItem] = useState({ name: "", qty: "1" });
   const addItem = useMutation({
@@ -204,19 +171,36 @@ export function ImplementationDecisionsPanel({ implementationId }: { implementat
     onSuccess: () => {
       setNewItem({ name: "", qty: "1" });
       void queryClient.invalidateQueries({ queryKey: ["implementation-decisions", "linen", implementationId] });
-      void queryClient.invalidateQueries({ queryKey: ["supply-items"] });
+      void refreshSupplyViews(queryClient, implementationId);
     },
   });
 
+  const { saving, save, error } = useCommercialDraft(
+    implementationId,
+    !!draft || !!newItem.name,
+    closeGuard,
+    addItem.isPending,
+  );
   const cleaningPaid = d.initial_cleaning_option === "stayo_initial" || d.initial_cleaning_option === "stayo_post_construction";
   const linenBuy = d.linen_mode === "partial" || d.linen_mode === "stayo_supplier";
   const missing = linenQ.data ?? [];
 
+  const retry = (
+    <p role="alert" className="text-xs">
+      Não foi possível carregar as decisões.{" "}
+      <button className="underline" type="button" onClick={() => void q.refetch()}>
+        Tentar novamente
+      </button>
+    </p>
+  );
+  if (q.isError) return retry;
   if (q.isPending) return <p className="text-xs text-muted-foreground">Carregando decisões…</p>;
 
   return (
-    <section
-      className="space-y-6 rounded-[var(--radius-card)] border bg-white p-4"
+    <fieldset
+      key={original?.updated_at ?? "empty"}
+      disabled={saving || addItem.isPending}
+      className="min-w-0 space-y-6 rounded-[var(--radius-card)] border bg-white p-4"
       style={{ borderColor: "var(--stayo-border)" }}
       aria-label="Decisões da implantação"
     >
@@ -226,14 +210,9 @@ export function ImplementationDecisionsPanel({ implementationId }: { implementat
             Decisões da implantação
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Opcionais no rascunho. Entram na proposta ao publicar; versões confirmadas não mudam.
+            Salve o rascunho antes de publicar as condições.
           </p>
         </div>
-        <span role="status" className="text-xs text-muted-foreground">
-          {state === "saving" ? "Salvando…" : state === "saved" ? "Salvo" : state === "error" ? (
-            <button type="button" className="underline" onClick={() => void save(d)}>Não salvo — tentar novamente</button>
-          ) : null}
-        </span>
       </div>
 
       <div className="space-y-3">
@@ -288,7 +267,25 @@ export function ImplementationDecisionsPanel({ implementationId }: { implementat
         {linenBuy && (
           <div className="space-y-2 rounded-[var(--radius-control)] bg-muted p-3">
             <p className="text-xs font-medium">Itens a comprar</p>
-            {missing.length === 0 && <p className="text-xs text-muted-foreground">Nenhum item ainda.</p>}
+            {linenQ.isError ? (
+              <p role="alert" className="text-xs">
+                Enxoval indisponível.{" "}
+                <button type="button" className="underline" onClick={() => void linenQ.refetch()}>
+                  Tentar novamente
+                </button>
+              </p>
+            ) : linenQ.isPending ? (
+              <p className="text-xs">Carregando enxoval…</p>
+            ) : (
+              missing.length === 0 && (
+                <p className="text-xs text-muted-foreground">Nenhum item ainda.</p>
+              )
+            )}
+            {addItem.isError && (
+              <p role="alert" className="text-xs">
+                Não foi possível adicionar o item.
+              </p>
+            )}
             <ul className="space-y-1 text-sm">
               {missing.map((i) => (
                 <li key={i.id} className="flex justify-between gap-2">
@@ -303,14 +300,19 @@ export function ImplementationDecisionsPanel({ implementationId }: { implementat
               className="flex flex-wrap gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (newItem.name.trim()) addItem.mutate();
+                if (newItem.name.trim() && linenQ.isSuccess && !addItem.isPending) addItem.mutate();
               }}
             >
               <Input aria-label="Novo item de enxoval" placeholder="Ex.: Toalha de banho" value={newItem.name}
                 onChange={(e) => setNewItem((c) => ({ ...c, name: e.target.value }))} className="min-w-[160px] flex-1" />
               <Input aria-label="Quantidade" inputMode="numeric" value={newItem.qty}
                 onChange={(e) => setNewItem((c) => ({ ...c, qty: e.target.value }))} className="w-16" />
-              <Button type="submit" size="sm" variant="outline" disabled={addItem.isPending || !newItem.name.trim()}>
+              <Button
+                type="submit"
+                size="sm"
+                variant="outline"
+                disabled={!linenQ.isSuccess || addItem.isPending || !newItem.name.trim()}
+              >
                 <Plus className="h-3.5 w-3.5" /> Adicionar
               </Button>
             </form>
@@ -328,12 +330,11 @@ export function ImplementationDecisionsPanel({ implementationId }: { implementat
           options={ADVISORY_CHOICES}
           value={d.advisory_mode}
           onChange={(v) => {
-            setD((c) => ({
-              ...c,
-              advisory_mode: v,
-              advisory_implementation_desc: c.advisory_implementation_desc ?? (v === "implementation_only" ? DEFAULT_IMPL_DESC : null),
-              advisory_full_desc: c.advisory_full_desc ?? (v === "full" ? DEFAULT_FULL_DESC : null),
-            }));
+            set("advisory_mode", v);
+            if (v === "implementation_only" && !d.advisory_implementation_desc) {
+              set("advisory_implementation_desc", DEFAULT_IMPL_DESC);
+            }
+            if (v === "full" && !d.advisory_full_desc) set("advisory_full_desc", DEFAULT_FULL_DESC);
           }}
         />
         {d.advisory_mode === "implementation_only" && (
@@ -369,6 +370,20 @@ export function ImplementationDecisionsPanel({ implementationId }: { implementat
           </div>
         )}
       </div>
-    </section>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <span role="status" className="text-xs text-muted-foreground">
+          {invalid ? "Confira os valores digitados." : error}
+        </span>
+        <Button
+          type="button"
+          disabled={!draft || invalid || saving}
+          onClick={async () => {
+            if (draft && (await save(draft.original, draft.patch))) setDraft(null);
+          }}
+        >
+          {saving ? "Salvando…" : "Salvar rascunho"}
+        </Button>
+      </div>
+    </fieldset>
   );
 }
