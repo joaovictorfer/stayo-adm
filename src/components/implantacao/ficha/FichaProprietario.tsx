@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
+import { ownerActionAccess } from "@/config/owner-actions";
+import { useAuthSession } from "@/lib/auth/session";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Building2, ChevronRight, Eye, EyeOff, Home, Users } from "lucide-react";
 import { Button } from "../../ui/button";
@@ -73,6 +75,8 @@ export function FichaProprietario({
   onGo: (section: FichaSection) => void;
 }) {
   const queryClient = useQueryClient();
+  const { profile } = useAuthSession();
+  const { canManageOwner } = ownerActionAccess(profile);
   const ownerQueryResult = useQuery({
     ...ownerQuery(implementation.ownerId ?? ""),
     enabled: Boolean(implementation.ownerId),
@@ -94,6 +98,7 @@ export function FichaProprietario({
   }, [owner]);
   const save = useMutation({
     mutationFn: async () => {
+      if (!canManageOwner) throw new Error("Sem permissão para editar o proprietário.");
       if (!owner) throw new Error("Aguarde o carregamento do proprietário.");
       const result = ownerAdminEditSchema.safeParse(form);
       if (!result.success) {
@@ -150,10 +155,10 @@ export function FichaProprietario({
         <div className="min-w-0 space-y-2.5">
           <OwnerRegistrationSheet
             implementation={implementation}
-            onEditOwner={owner ? openEdit : undefined}
+            onEditOwner={canManageOwner && owner ? openEdit : undefined}
             official={owner}
             onAcceptSubmitted={
-              owner
+              canManageOwner && owner
                 ? async (key, value) => {
                     const next = {
                       name: owner.name ?? "",
@@ -205,7 +210,7 @@ export function FichaProprietario({
                           (implementation.ownerId ? 1 : 0) + otherImplementations.length,
                         )}
                   </span>
-                  {implementation.ownerId && (
+                  {canManageOwner && implementation.ownerId && (
                     <Button asChild variant="link" size="sm" className="px-0">
                       <Link to="/proprietarios/$id" params={{ id: implementation.ownerId }}>
                         Ver vínculos <ChevronRight />
@@ -254,7 +259,7 @@ export function FichaProprietario({
           {portal}
         </aside>
       </div>
-      <Dialog open={editing} onOpenChange={setEditing}>
+      <Dialog open={canManageOwner && editing} onOpenChange={setEditing}>
         <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-lg">
           <DialogHeader>
             <DialogTitle>Editar dados do proprietário</DialogTitle>

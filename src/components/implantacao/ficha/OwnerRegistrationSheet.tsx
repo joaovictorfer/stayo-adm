@@ -552,21 +552,25 @@ export function OwnerRegistrationSheet({
                               checking={x.f.divergence.checking}
                               onOfficial={() => void decide(x.key, "usar_oficial", x.f)}
                               onCheck={() => void decide(x.key, "conferir_local", x.f)}
-                              onSubmitted={async () => {
-                                if (!onAcceptSubmitted) return;
-                                setBusy(true);
-                                try {
-                                  await onAcceptSubmitted(
-                                    x.officialKey!,
-                                    x.f.divergence!.submitted,
-                                  );
-                                  toast.success("Valor enviado aceito como oficial");
-                                } catch (e) {
-                                  toast.error((e as Error).message || "Não foi possível aceitar.");
-                                } finally {
-                                  setBusy(false);
-                                }
-                              }}
+                              onSubmitted={
+                                onAcceptSubmitted &&
+                                (async () => {
+                                  setBusy(true);
+                                  try {
+                                    await onAcceptSubmitted(
+                                      x.officialKey!,
+                                      x.f.divergence!.submitted,
+                                    );
+                                    toast.success("Valor enviado aceito como oficial");
+                                  } catch (e) {
+                                    toast.error(
+                                      (e as Error).message || "Não foi possível aceitar.",
+                                    );
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                })
+                              }
                             />
                           ) : (
                             <div key={x.key} className="min-w-0">

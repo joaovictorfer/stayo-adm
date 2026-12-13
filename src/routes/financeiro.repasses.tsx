@@ -27,6 +27,8 @@ import {
   CircleDashed,
 } from "lucide-react";
 import { useServerFn } from "@tanstack/react-start";
+import { ownerActionAccess } from "@/config/owner-actions";
+import { useAuthSession } from "@/lib/auth/session";
 import type { OwnerReview } from "@/lib/stayo-central/owner-import";
 import { syncCentralReservations, importCentralOwners } from "@/lib/stayo-central/sync.functions";
 import { AdminPageHeader } from "@/components/admin/AdminPrimitives";
@@ -140,6 +142,8 @@ const monthRange = (m: string) => {
 
 function Page() {
   const qc = useQueryClient();
+  const { profile } = useAuthSession();
+  const { canOpenProperty, canImportOwners } = ownerActionAccess(profile);
   const { q: searchText, imovel: historyProperty, mes: historyMonth } = Route.useSearch();
   const q = searchText ?? "";
   const navigate = Route.useNavigate();
@@ -250,7 +254,7 @@ function Page() {
       !retry &&
       fresh &&
       !confirm(
-        "Limpar e reimportar do zero? Os valores importados deste período serão apagados e trazidos de novo do STAYO APP; reservas que não vierem mais saem do relatório. Meses com repasse pago e ajustes manuais são mantidos.",
+        "Reimportar os valores deste período do STAYO APP? Meses com repasse pago e ajustes manuais são mantidos. Somente reservas canceladas ou bloqueadas no APP e sem histórico protegido podem ser removidas.",
       )
     )
       return;
@@ -293,7 +297,7 @@ function Page() {
           ),
         (result) => ({
           failed: result.failed > 0,
-          detail: `${result.found} reserva(s) · ${result.imported} nova(s), ${result.updated} atualizada(s)${result.preserved ? ` · ${result.preserved} preservada(s) por falha` : ""}${result.protected ? ` · ${result.protected} protegida(s) por pagamento ou serviço concluído` : ""}${result.kept ? ` · ${result.kept} ajuste(s) manual(is) preservado(s)` : ""}${result.removed ? ` · ${result.removed} cancelada(s)/movida(s) retirada(s)` : ""}`,
+          detail: `${result.found} reserva(s) · ${result.imported} nova(s), ${result.updated} atualizada(s)${result.preserved ? ` · ${result.preserved} preservada(s) por falha` : ""}${result.protected ? ` · ${result.protected} protegida(s) por pagamento ou histórico da rotina` : ""}${result.kept ? ` · ${result.kept} ajuste(s) manual(is) preservado(s)` : ""}${result.removed ? ` · ${result.removed} cancelada(s)/bloqueada(s) retirada(s)` : ""}`,
           issues: result.issues.map((i) => `${i.code}: ${i.reason}`),
         }),
       );
@@ -303,6 +307,7 @@ function Page() {
   };
   const [ownerReviews, setOwnerReviews] = useState<OwnerReview[]>([]);
   const runOwners = async () => {
+    if (!canImportOwners || syncing) return;
     setSyncing(true);
     try {
       const r = await ownersFn();
@@ -471,17 +476,19 @@ function Page() {
         )}
         {impl && (
           <div className="payout-filter-actions">
-            <Button
-              variant="outline"
-              size="icon"
-              className="h-11 w-11"
-              disabled={syncing}
-              onClick={runOwners}
-              title="Importar proprietários vinculados"
-              aria-label="Importar proprietários vinculados"
-            >
-              <Users />
-            </Button>
+            {canImportOwners && (
+              <Button
+                variant="outline"
+                size="icon"
+                className="h-11 w-11"
+                disabled={syncing}
+                onClick={runOwners}
+                title="Importar proprietários vinculados"
+                aria-label="Importar proprietários vinculados"
+              >
+                <Users />
+              </Button>
+            )}
             <Button
               className="payout-primary h-11"
               disabled={!impl || syncing}
@@ -495,7 +502,7 @@ function Page() {
               className="h-11"
               disabled={!impl || syncing}
               onClick={() => void runSync(false, true)}
-              title="Apaga os valores importados do período e traz tudo de novo do STAYO APP"
+              title="Reimporta os valores do STAYO APP e preserva os ajustes manuais"
             >
               <RotateCcw />
               Limpar e reimportar
@@ -524,7 +531,7 @@ function Page() {
         )}
       </div>
 
-      {ownerReviews.length > 0 && (
+      {canImportOwners && ownerReviews.length > 0 && (
         <details className="rounded-lg border bg-white p-3 text-sm">
           <summary className="cursor-pointer font-medium">
             Vínculos de proprietários para revisar ({ownerReviews.length})
@@ -567,14 +574,16 @@ function Page() {
               {period === "ano" ? `Ano de ${year}` : monthTitle} · competência pela data de check-in
             </p>
           </div>
-          <Link
-            to="/implantacao/$id"
-            params={{ id: impl }}
-            className="admin-inline-link shrink-0"
-            aria-label={`Abrir ficha de ${propertyTitle}`}
-          >
-            Ficha do imóvel <ArrowUpRight size={15} />
-          </Link>
+          {canOpenProperty && (
+            <Link
+              to="/implantacao/$id"
+              params={{ id: impl }}
+              className="admin-inline-link shrink-0"
+              aria-label={`Abrir ficha de ${propertyTitle}`}
+            >
+              Ficha do imóvel <ArrowUpRight size={15} />
+            </Link>
+          )}
         </div>
       )}
 
@@ -860,7 +869,8 @@ function Page() {
               <p role="status" className="rounded-md border bg-muted p-3 text-sm">
                 <b>Subtotal preliminar, não é fechamento definitivo:</b>{" "}
                 {[
-                  s.unavailableCount > 0 && `Recebíveis indisponíveis (${s.unavailableCount})`,
+                  s.unavailableCount > 0 &&
+                    `Reservas fora do cálculo por pendência (${s.unavailableCount})`,
                   s.missingFeeCount > 0 && "taxa de administração a confirmar",
                   s.legacyCount > 0 &&
                     `${s.legacyCount} reserva(s) da integração anterior aguardam conciliação v1.2`,

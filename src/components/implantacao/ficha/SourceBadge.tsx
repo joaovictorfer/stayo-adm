@@ -46,7 +46,7 @@ export function DivergenceBox({
   checking: boolean;
   checkLabel?: string;
   onOfficial: () => void;
-  onSubmitted: () => void;
+  onSubmitted: (() => void) | undefined;
   onCheck: () => void;
   busy?: boolean;
 }) {
@@ -91,16 +91,18 @@ export function DivergenceBox({
         >
           Usar {officialLabel.toLowerCase()}
         </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-10 bg-white"
-          disabled={busy}
-          onClick={onSubmitted}
-        >
-          Aceitar {submittedLabel.toLowerCase()}
-        </Button>
+        {onSubmitted && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-10 bg-white"
+            disabled={busy}
+            onClick={onSubmitted}
+          >
+            Aceitar {submittedLabel.toLowerCase()}
+          </Button>
+        )}
         {!checking && (
           <Button
             type="button"
