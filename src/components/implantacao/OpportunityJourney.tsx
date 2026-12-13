@@ -1,31 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowRight,
-  ArrowLeft,
   Check,
   ChevronRight,
   CircleUserRound,
   ClipboardCheck,
   CloudOff,
-  Copy,
-  ExternalLink,
   FileText,
   House,
   Info,
-  Link2,
   Loader2,
   MoreHorizontal,
   Trash2,
   type LucideIcon,
   X,
 } from "lucide-react";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { Button } from "../ui/button";
@@ -46,21 +35,22 @@ import {
 import { DeleteImplementationButton } from "./DeleteImplementationButton";
 import { GuidePanel } from "./guide/GuidePanel";
 import { GuidedInventoryPanel } from "./guide/GuidedInventoryPanel";
-import { supabase } from "@/integrations/supabase/client";
 import {
-  useOpportunityAutosave,
-  type SaveState,
-} from "../../hooks/use-opportunity-autosave";
+  CommercialConflict,
+  conditionsQuery,
+  saveCommercialDraft,
+  type Conditions,
+  type ConditionsPatch as Cond,
+} from "../../lib/api/commercial-conditions";
+import type { CommercialCloseGuard } from "./useCommercialDraft";
+import { useOpportunityAutosave, type SaveState } from "../../hooks/use-opportunity-autosave";
 import {
   autosaveOpportunity,
   loadOpportunityForm,
   type FormField,
   type FormValues,
 } from "../../lib/api/opportunity-form";
-import {
-  completeOpportunityDraft,
-  saveOpportunityContact,
-} from "../../lib/api/opportunities";
+import { completeOpportunityDraft, saveOpportunityContact } from "../../lib/api/opportunities";
 import {
   adminApi,
   adminCondominiumsListQuery,
@@ -71,14 +61,13 @@ import { commercialProposalsApi } from "../../lib/api/commercial-proposals";
 import { getOpportunityDraftState } from "../../lib/api/opportunities";
 import { journeyLabel, proposalStage } from "../../lib/journey-states";
 import { opportunityPreparationSummaryQuery } from "../../lib/api/opportunity-review";
-import {
-  presentationInvitesApi,
-  presentationUrl,
-} from "../../lib/api/presentation-invites";
+import { draftSource, draftSourceKey, saveProposalDraft } from "./proposal-draft";
+import { parseBRLInput } from "../../lib/money-input";
 import {
   buildGuidedDraftInput,
+  flushGuidedDraft,
+  type GuidedDraftQueue,
   guidedOptionsFromVersion,
-  guidedProposalIssue,
   optionFromTemplate,
 } from "../../lib/guided-proposal";
 import { formatBrazilianPhone } from "../../lib/owner-form-validation";
@@ -92,11 +81,10 @@ import type { ImplementationProject } from "../../types/core";
 import type { AdminCondominium } from "../../types/admin";
 import { PROPOSAL_ITEM_TEMPLATES } from "../../config/proposal-item-templates";
 import { resolveQuickCommercialConfirmationDefaults } from "../../config/commercial-defaults";
-import type {
-  CommercialProposalVersion,
-  ProposalItemOption,
-} from "../../types/commercial-proposal";
+import type { ProposalItemOption } from "../../types/commercial-proposal";
 
+const validMoney = (value: string) =>
+  /^((\d{1,3}(\.\d{3})+|\d+)(,\d{1,2})?|\d+\.\d{1,2})$/.test(value);
 const inputClass =
   "w-full min-h-12 rounded-[var(--radius-control)] border px-3 py-3 text-base outline-none transition focus:ring-2 focus:ring-[var(--stayo-forest)]/25";
 const inputStyle = {
@@ -106,30 +94,12 @@ const inputStyle = {
 };
 const muted = { color: "var(--stayo-ink-muted)" };
 
-type Cond = Partial<
-  Record<
-    | "administration_fee"
-    | "turnover_cleaning_fee"
-    | "initial_cleaning_option"
-    | "initial_cleaning_other"
-    | "linen_mode"
-    | "advisory_mode"
-    | "exclusivity"
-    | "duration_months"
-    | "notice_period_days"
-    | "owner_use_limit_mode"
-    | "owner_use_limit_days"
-    | "owner_use_limit_period"
-    | "assignment_mode",
-    unknown
-  >
->;
-
 export function OpportunityJourney(props: {
   implementation: ImplementationProject;
   step: JourneyStep;
   onStepChange: (step: JourneyStep) => void;
   onExit: () => void;
+  closeGuard?: CommercialCloseGuard;
 }) {
   const formQ = useQuery({
     queryKey: ["opportunity", "form", props.implementation.id],
@@ -146,16 +116,12 @@ export function OpportunityJourney(props: {
     return (
       <div role="alert" className="py-10 text-sm">
         Não conseguimos abrir o cadastro.{" "}
-        <button
-          type="button"
-          className="underline"
-          onClick={() => void formQ.refetch()}
-        >
+        <button type="button" className="underline" onClick={() => void formQ.refetch()}>
           Tentar novamente
         </button>
       </div>
     );
-  return <JourneyBody {...props} initial={formQ.data.values} />;
+  return <JourneyBody key={props.implementation.id} {...props} initial={formQ.data.values} />;
 }
 
 function JourneyBody({
@@ -163,12 +129,14 @@ function JourneyBody({
   step,
   onStepChange,
   onExit,
+  closeGuard,
   initial,
 }: {
   implementation: ImplementationProject;
   step: JourneyStep;
   onStepChange: (step: JourneyStep) => void;
   onExit: () => void;
+  closeGuard?: CommercialCloseGuard;
   initial: FormValues;
 }) {
   const id = implementation.id;
@@ -178,6 +146,20 @@ function JourneyBody({
   const index = JOURNEY_STEPS.findIndex((s) => s.id === step);
   const topRef = useRef<HTMLDivElement>(null);
 
+  // Mudar de etapa não é uma edição e não deve gerar uma gravação.
+  const lastSavedStep = useRef<JourneyStep | null>(null);
+  const markEdited = () => {
+    if (lastSavedStep.current === step) return;
+    lastSavedStep.current = step;
+    void autosaveOpportunity(id, { draft_step: step }, {}).catch(() => {
+      if (lastSavedStep.current === step) lastSavedStep.current = null;
+    });
+  };
+  const setField = (key: FormField, value: string) => {
+    markEdited();
+    auto.set(key, value);
+  };
+
   // Contato (nome/telefone) salvo à parte, com o mesmo padrão de debounce.
   const [contact, setContact] = useState({
     name: implementation.ownerName ?? "",
@@ -186,37 +168,43 @@ function JourneyBody({
       : "",
   });
   const [contactState, setContactState] = useState<SaveState>("idle");
+  const contactRef = useRef(contact);
+  const contactRunning = useRef<Promise<boolean> | null>(null);
   const contactTimer = useRef<number | null>(null);
   const contactDirty = useRef(false);
   const saveContact = async (): Promise<boolean> => {
+    if (contactRunning.current) return contactRunning.current;
     if (!contactDirty.current) return true;
-    const errs = validateContact({ title: v.nickname || "xxx", ...contact });
-    if (errs.name || errs.phone) {
-      setContactState("error");
-      return false;
-    }
-    setContactState("saving");
-    try {
-      await saveOpportunityContact(id, {
-        contactName: contact.name,
-        phone: contact.phone,
-        title: "",
-        existingOwnerId: null,
-      });
-      contactDirty.current = false;
-      setContactState("saved");
+    const run = async () => {
+      while (contactDirty.current) {
+        const current = contactRef.current;
+        const errs = validateContact({ title: "xxx", ...current });
+        if (errs.name || errs.phone) return false;
+        await saveOpportunityContact(id, {
+          contactName: current.name,
+          phone: current.phone,
+          title: "",
+          existingOwnerId: null,
+        });
+        if (current === contactRef.current) contactDirty.current = false;
+      }
       void queryClient.invalidateQueries({ queryKey: ["implementations"] });
       return true;
-    } catch {
-      setContactState("error");
-      return false;
-    }
+    };
+    contactRunning.current = run().catch(() => false);
+    const ok = await contactRunning.current;
+    contactRunning.current = null;
+    setContactState(ok ? "saved" : "error");
+    return ok;
   };
   const changeContact = (k: "name" | "phone", value: string) => {
-    setContact((c) => ({
-      ...c,
+    const next = {
+      ...contactRef.current,
       [k]: k === "phone" ? formatBrazilianPhone(value) : value,
-    }));
+    };
+    markEdited();
+    contactRef.current = next;
+    setContact(next);
     contactDirty.current = true;
     setContactState("saving");
     if (contactTimer.current) window.clearTimeout(contactTimer.current);
@@ -224,106 +212,93 @@ function JourneyBody({
   };
 
   // Condições da proposta: gravação por coluna em implementation_contract_conditions.
-  const condQ = useQuery({
-    queryKey: ["implementation-contract-conditions", id],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("implementation_contract_conditions")
-        .select("*")
-        .eq("implementation_id", id)
-        .maybeSingle();
-      if (error) throw error;
-      return data as Cond | null;
-    },
+  const condQ = useQuery(conditionsQuery(id));
+  const condBase = useRef<Conditions | null | undefined>(undefined);
+  const [condConflict, setCondConflict] = useState(false);
+  const commercialDefaultsQ = useQuery({
+    ...commercialTermDefaultsQuery(),
+    enabled: condQ.isSuccess && condQ.data === null,
   });
-  const commercialDefaultsQ = useQuery(commercialTermDefaultsQuery());
-  const [cond, setCond] = useState<Cond>({});
-  useEffect(() => {
-    if (condQ.data) setCond(condQ.data);
-  }, [condQ.data]);
+  const [condEdits, setCondEdits] = useState<Cond>({});
+  const defaults = resolveQuickCommercialConfirmationDefaults(commercialDefaultsQ.data ?? []);
+  const initialConditions: Cond = {
+    administration_fee: defaults.administrationFee,
+    turnover_cleaning_fee: defaults.turnoverCleaningFee,
+    exclusivity: defaults.exclusivity,
+    duration_months: defaults.durationMonths,
+    notice_period_days: defaults.noticePeriodDays,
+  };
+  const cond = { ...(condQ.data ?? initialConditions), ...condEdits };
   const [condState, setCondState] = useState<SaveState>("idle");
   const condPending = useRef<Cond>({});
   const condRunning = useRef<Promise<boolean> | null>(null);
   const runCondSave = useCallback(async (): Promise<boolean> => {
-    if (condRunning.current) await condRunning.current;
-    const patch = condPending.current;
-    if (!Object.keys(patch).length) return true;
-    condPending.current = {};
-    setCondState("saving");
-    const request = (async () => {
-      try {
-        const { error } = await supabase
-          .from("implementation_contract_conditions")
-          .upsert(
-            {
-              implementation_id: id,
-              ...patch,
-              updated_at: new Date().toISOString(),
-            } as never,
-            {
-              onConflict: "implementation_id",
-            },
-          );
-        if (error) throw error;
-        setCondState(
-          Object.keys(condPending.current).length ? "saving" : "saved",
-        );
-        return true;
-      } catch {
-        condPending.current = { ...patch, ...condPending.current };
-        setCondState("error");
-        return false;
+    if (condRunning.current) return condRunning.current;
+    if (!Object.keys(condPending.current).length) return true;
+    if (condConflict) return false;
+    const run = async () => {
+      while (Object.keys(condPending.current).length) {
+        const patch = condPending.current;
+        condPending.current = {};
+        try {
+          if (condBase.current === undefined) throw new CommercialConflict();
+          const saved = await saveCommercialDraft(id, condBase.current, patch);
+          condBase.current = saved;
+          await queryClient.cancelQueries({
+            queryKey: conditionsQuery(id).queryKey,
+          });
+          queryClient.setQueryData(conditionsQuery(id).queryKey, saved);
+          void queryClient.invalidateQueries({
+            queryKey: ["implementation-contract-conditions", id, "summary"],
+          });
+        } catch (error) {
+          if (error instanceof CommercialConflict) setCondConflict(true);
+          condPending.current = { ...patch, ...condPending.current };
+          return false;
+        }
       }
-    })();
-    condRunning.current = request;
-    const ok = await request;
+      return true;
+    };
+    setCondState("saving");
+    condRunning.current = run();
+    const ok = await condRunning.current;
     condRunning.current = null;
-    if (ok && Object.keys(condPending.current).length) return runCondSave();
+    if (ok) {
+      setCondEdits({});
+      condBase.current = undefined;
+    }
+    setCondState(ok ? "saved" : "error");
     return ok;
-  }, [id]);
-  const condDefaults = useRef<Cond>({});
+  }, [id, queryClient, condConflict]);
   const setC = (patch: Cond) => {
-    setCond((c) => ({ ...c, ...patch }));
-    condPending.current = { ...condDefaults.current, ...condPending.current, ...patch };
-    condDefaults.current = {};
+    if (condConflict || !condQ.isSuccess || (condQ.data === null && !commercialDefaultsQ.isSuccess))
+      return;
+    if (Object.entries(patch).every(([key, value]) => (cond[key as keyof Cond] ?? null) === value))
+      return;
+    markEdited();
+    const firstEdit = condBase.current === undefined;
+    if (firstEdit) condBase.current = condQ.data;
+    const edited = condQ.data === null && firstEdit ? { ...initialConditions, ...patch } : patch;
+    setCondEdits((previous) => ({ ...previous, ...edited }));
+    condPending.current = { ...condPending.current, ...edited };
     setCondState("saving");
     void runCondSave();
   };
 
-  // Uma implantação sem linha de condições recebe o padrão vigente uma única
-  // vez. Depois disso, a própria linha é o snapshot editável da implantação.
-  const defaultsInitialized = useRef(false);
-  useEffect(() => {
+  const reloadConditions = async () => {
     if (
-      step !== "proposta" ||
-      condQ.isPending ||
-      commercialDefaultsQ.isPending ||
-      condQ.data !== null ||
-      defaultsInitialized.current
+      condRunning.current ||
+      !window.confirm("Descartar suas alterações não salvas nas condições?")
     )
       return;
-    defaultsInitialized.current = true;
-    const defaults = resolveQuickCommercialConfirmationDefaults(
-      commercialDefaultsQ.data ?? [],
-    );
-    const initial: Cond = {
-      administration_fee: defaults.administrationFee,
-      turnover_cleaning_fee: defaults.turnoverCleaningFee,
-      exclusivity: defaults.exclusivity,
-      duration_months: defaults.durationMonths,
-      notice_period_days: defaults.noticePeriodDays,
-    };
-    // Só exibe o padrão; grava junto com a primeira edição ou ao avançar.
-    setCond(initial);
-    condDefaults.current = initial;
-  }, [
-    commercialDefaultsQ.data,
-    commercialDefaultsQ.isPending,
-    condQ.data,
-    condQ.isPending,
-    runCondSave,
-    step,
-  ]);
+    const result = await condQ.refetch();
+    if (!result.isSuccess) return;
+    condPending.current = {};
+    condBase.current = undefined;
+    setCondEdits({});
+    setCondConflict(false);
+    setCondState("idle");
+  };
 
   const proposalsQ = useQuery({
     queryKey: ["commercial-proposals", id],
@@ -333,102 +308,136 @@ function JourneyBody({
     ...opportunityPreparationSummaryQuery(id),
     enabled: step === "revisao",
   });
-  const versions = proposalsQ.data ?? [];
-  const draftProposal =
-    versions.find((version) => version.status === "draft") ?? null;
-  const latestPublished =
-    versions.find((version) => version.status !== "draft") ?? null;
-  const proposalSource = draftProposal ?? latestPublished;
-  const [proposalOptions, setProposalOptions] = useState<ProposalItemOption[]>(
-    [],
-  );
-  const [proposalLoadedKey, setProposalLoadedKey] = useState<string | null>(
-    null,
-  );
+  const needsDefaults = condQ.data === null;
+  const commercialError =
+    condQ.isError || proposalsQ.isError || (needsDefaults && commercialDefaultsQ.isError);
+  const commercialPending =
+    condQ.isPending || proposalsQ.isPending || (needsDefaults && commercialDefaultsQ.isPending);
+  const retryCommercial = () => {
+    if (condQ.isError) void condQ.refetch();
+    if (proposalsQ.isError) void proposalsQ.refetch();
+    if (needsDefaults && commercialDefaultsQ.isError) void commercialDefaultsQ.refetch();
+  };
+
+  const proposalSource = draftSource(proposalsQ.data ?? []);
+  const queue = useRef<GuidedDraftQueue>({
+    source: null,
+    pending: null,
+    running: null,
+  });
+  const [proposalOptions, setProposalOptions] = useState<ProposalItemOption[]>([]);
   const [proposalState, setProposalState] = useState<SaveState>("idle");
-  const proposalDirty = useRef(false);
-  const proposalOptionsRef = useRef<ProposalItemOption[]>([]);
-  const proposalRunning = useRef<Promise<boolean> | null>(null);
+  const [proposalError, setProposalError] = useState<string | null>(null);
   const proposalTimer = useRef<number | null>(null);
   useEffect(() => {
-    const key = proposalSource
-      ? `${proposalSource.id}:${proposalSource.status}:${proposalSource.draftRevision}:${proposalSource.updatedAt}`
-      : "empty";
-    if (proposalDirty.current || key === proposalLoadedKey) return;
-    const restored = guidedOptionsFromVersion(proposalSource ?? null);
-    proposalOptionsRef.current = restored;
-    setProposalOptions(restored);
-    setProposalLoadedKey(key);
-  }, [proposalLoadedKey, proposalSource]);
+    if (!proposalsQ.isSuccess || queue.current.pending || queue.current.running) return;
+    queue.current.source = proposalSource;
+    setProposalOptions(guidedOptionsFromVersion(proposalSource));
+  }, [proposalSource, proposalsQ.isSuccess]);
 
-  const saveProposal = useCallback(async (): Promise<boolean> => {
-    if (proposalRunning.current) await proposalRunning.current;
-    const currentOptions = proposalOptionsRef.current;
-    if (!proposalDirty.current || guidedProposalIssue(currentOptions))
-      return true;
-    setProposalState("saving");
-    const request = (async () => {
-      try {
-        const saved = await commercialProposalsApi.saveDraft(
-          buildGuidedDraftInput({
-            implementationId: id,
-            version: draftProposal ?? latestPublished,
-            options: currentOptions,
-            commandId: crypto.randomUUID(),
-          }),
-        );
-        proposalDirty.current = false;
-        setProposalLoadedKey(
-          `${saved.id}:${saved.status}:${saved.draftRevision}:${saved.updatedAt}`,
-        );
-        setProposalState("saved");
-        await queryClient.invalidateQueries({
-          queryKey: ["commercial-proposals", id],
+  const saveProposal = async (): Promise<boolean> => {
+    const edits = queue.current;
+    if (!edits.pending && !edits.running) return true;
+    if (queryClient.getQueryState(["commercial-proposals", id])?.status !== "success") {
+      setProposalState("error");
+      setProposalError("Confira a proposta antes de salvar os serviços.");
+      return false;
+    }
+    try {
+      await flushGuidedDraft(edits, async (source, options) => {
+        const input = buildGuidedDraftInput({
+          implementationId: id,
+          version: source,
+          options,
+          commandId: crypto.randomUUID(),
         });
-        return true;
-      } catch {
-        setProposalState("error");
-        return false;
-      }
-    })();
-    proposalRunning.current = request;
-    const ok = await request;
-    proposalRunning.current = null;
-    return ok;
-  }, [draftProposal, id, latestPublished, queryClient]);
+        const saved = await saveProposalDraft(
+          commercialProposalsApi,
+          draftSourceKey(source),
+          source,
+          input,
+        );
+        await queryClient.cancelQueries({ queryKey: ["commercial-proposals", id] });
+        queryClient.setQueryData<typeof proposalsQ.data>(
+          ["commercial-proposals", id],
+          (versions) => [saved, ...(versions ?? []).filter((v) => v.id !== saved.id)],
+        );
+        return saved;
+      });
+      setProposalError(null);
+      setProposalState("saved");
+      void queryClient.invalidateQueries({
+        queryKey: ["implementations", "journey-states"],
+      });
+      return true;
+    } catch (err) {
+      setProposalError(err instanceof Error ? err.message : "Confira os serviços e tente de novo.");
+      setProposalState("error");
+      return false;
+    }
+  };
 
   const changeProposalOptions = (next: ProposalItemOption[]) => {
-    proposalOptionsRef.current = next;
+    markEdited();
+    queue.current.pending = next;
     setProposalOptions(next);
-    proposalDirty.current = true;
+    setProposalError(null);
     setProposalState("saving");
     if (proposalTimer.current) window.clearTimeout(proposalTimer.current);
     proposalTimer.current = window.setTimeout(() => void saveProposal(), 900);
   };
-
-  // Navegar entre etapas não grava. A etapa só é registrada depois de uma
-  // edição real do usuário (estado salvo diferente do idle).
-  const lastSavedStep = useRef<string | null>(null);
-  const userEdited = [auto.state, contactState, condState, proposalState].some(
-    (s) => s !== "idle",
-  );
+  const discardProposalEdits = async () => {
+    if (
+      queue.current.running ||
+      !window.confirm("Descartar as alterações não salvas dos serviços?")
+    )
+      return;
+    if (proposalTimer.current) window.clearTimeout(proposalTimer.current);
+    const pending = queue.current.pending;
+    const result = await proposalsQ.refetch();
+    if (!result.isSuccess || queue.current.pending !== pending || queue.current.running) return;
+    const source = draftSource(result.data);
+    queue.current.source = source;
+    queue.current.pending = null;
+    setProposalOptions(guidedOptionsFromVersion(source));
+    setProposalError(null);
+    setProposalState("idle");
+  };
   useEffect(() => {
     window.scrollTo({ top: 0 });
   }, [id, step]);
-  useEffect(() => {
-    if (!userEdited || lastSavedStep.current === step) return;
-    lastSavedStep.current = step;
-    void autosaveOpportunity(id, { draft_step: step }, {}).catch(
-      () => undefined,
-    );
-  }, [id, step, userEdited]);
 
-  const saveState: SaveState = [
-    auto.state,
-    contactState,
-    condState,
-    proposalState,
-  ].includes("error")
+  useEffect(() => {
+    const edits = queue.current;
+    const saving = () => Boolean(edits.running || condRunning.current || contactRunning.current);
+    const unsaved = () =>
+      Boolean(edits.pending || contactDirty.current || Object.keys(condPending.current).length);
+    const mayClose = () => {
+      if (saving()) {
+        toast.info("Aguarde o salvamento do cadastro.");
+        return false;
+      }
+      return !unsaved() || window.confirm("Descartar as alterações não salvas do cadastro?");
+    };
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (saving() || unsaved()) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    if (closeGuard) closeGuard.current = mayClose;
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => {
+      if (closeGuard?.current === mayClose) closeGuard.current = null;
+      if (contactTimer.current) window.clearTimeout(contactTimer.current);
+      if (proposalTimer.current) window.clearTimeout(proposalTimer.current);
+      window.removeEventListener("beforeunload", beforeUnload);
+    };
+  }, [closeGuard]);
+
+  const saveState: SaveState = [auto.state, contactState, condState, proposalState].includes(
+    "error",
+  )
     ? "error"
     : [auto.state, contactState, condState, proposalState].includes("saving")
       ? "saving"
@@ -451,11 +460,20 @@ function JourneyBody({
       runCondSave(),
       saveProposal(),
     ]);
-    if (!a || !b || !c || !d)
+    const saved =
+      a &&
+      b &&
+      c &&
+      d &&
+      !queue.current.pending &&
+      !contactDirty.current &&
+      !Object.keys(condPending.current).length &&
+      !condRunning.current;
+    if (!saved)
       toast.error("Não foi possível salvar agora", {
         description: "O que você digitou continua aqui.",
       });
-    return a && b && c && d;
+    return saved;
   };
   const [editingFromReview, setEditingFromReview] = useState(false);
   const go = async (next: JourneyStep) => {
@@ -480,12 +498,7 @@ function JourneyBody({
     if (ok) onExit();
   };
 
-  const [publishedResult, setPublishedResult] = useState<{
-    version: CommercialProposalVersion;
-    link: string | null;
-  } | null>(null);
-  const finalSubmission = useRef<"complete" | "publish" | null>(null);
-
+  const finalSubmission = useRef(false);
   const isLast = index === JOURNEY_STEPS.length - 1;
   const next = async () => {
     if (editingFromReview) return void returnToReview();
@@ -509,95 +522,15 @@ function JourneyBody({
       });
       onExit();
     },
-    onError: (e) =>
-      toast.error(
-        e instanceof Error ? e.message : "Não foi possível concluir.",
-      ),
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Não foi possível concluir."),
   });
 
-  const proposalIssue = guidedProposalIssue(proposalOptions);
-  const publish = useMutation({
-    mutationFn: async () => {
-      if (proposalIssue) throw new Error(proposalIssue);
-      const ok = await flushAll();
-      if (!ok) throw new Error("Salve os dados antes de publicar a proposta.");
-
-      // Criar a ficha continua sendo uma ação separada da publicação no banco.
-      // Nesta ação composta, concluímos o rascunho primeiro; o comando é idempotente.
-      await completeOpportunityDraft(id);
-
-      const currentVersions = await commercialProposalsApi.list(id);
-      const currentDraft =
-        currentVersions.find((version) => version.status === "draft") ?? null;
-      const currentPublished =
-        currentVersions.find((version) => version.status === "published") ??
-        currentVersions.find((version) => version.status === "accepted") ??
-        currentVersions.find((version) => version.status !== "draft") ??
-        null;
-
-      // Sem draft novo, uma versão já publicada é reutilizada. Isso evita criar
-      // proposta idêntica apenas porque o usuário voltou à revisão e clicou de novo.
-      let published = currentPublished;
-      if (currentDraft) {
-        published = await commercialProposalsApi.publish({
-          proposalId: currentDraft.id,
-          expectedRevision: currentDraft.draftRevision,
-          commandId: crypto.randomUUID(),
-        });
-      } else if (!published) {
-        const saved = await commercialProposalsApi.saveDraft(
-          buildGuidedDraftInput({
-            implementationId: id,
-            version: null,
-            options: proposalOptionsRef.current,
-            commandId: crypto.randomUUID(),
-          }),
-        );
-        published = await commercialProposalsApi.publish({
-          proposalId: saved.id,
-          expectedRevision: saved.draftRevision,
-          commandId: crypto.randomUUID(),
-        });
-      }
-
-      if (!published)
-        throw new Error("Não foi possível localizar a proposta publicada.");
-      return published;
-    },
-    onSuccess: async (published) => {
-      // Publicar não gera/revoga token automaticamente. O link seguro existente
-      // continua disponível como ação explícita na confirmação de publicação.
-      setPublishedResult({ version: published, link: null });
-      await queryClient.invalidateQueries({
-        queryKey: ["commercial-proposals", id],
-      });
-      toast.success("Ficha criada e proposta publicada", {
-        description: "Nenhuma mensagem foi enviada ao proprietário.",
-      });
-    },
-    onError: (error) =>
-      toast.error("Não foi possível criar e publicar", {
-        description:
-          error instanceof Error
-            ? error.message
-            : "Revise os dados e tente novamente.",
-      }),
-  });
   const submitComplete = () => {
-    if (finalSubmission.current) return;
-    finalSubmission.current = "complete";
+    if (finalSubmission.current || commercialError || commercialPending) return;
+    finalSubmission.current = true;
     complete.mutate(undefined, {
       onSettled: () => {
-        finalSubmission.current = null;
-      },
-    });
-  };
-  const submitPublish = () => {
-    if (finalSubmission.current) return;
-    finalSubmission.current = "publish";
-    publish.mutate(undefined, {
-      onSettled: () => {
-        finalSubmission.current = null;
+        finalSubmission.current = false;
       },
     });
   };
@@ -609,7 +542,7 @@ function JourneyBody({
         <TextField
           label="Título da implantação"
           value={v.nickname}
-          onChange={(x) => auto.set("nickname", x)}
+          onChange={(x) => setField("nickname", x)}
         />
         <TextField
           label="Nome do proprietário"
@@ -635,15 +568,28 @@ function JourneyBody({
         implementationId={id}
         initialCondominiumId={implementation.condominiumId ?? null}
         v={v}
-        set={auto.set}
+        set={setField}
         flush={auto.flush}
       />
     );
   } else if (step === "proposta") {
-    content = condQ.isPending ? (
+    content = condConflict ? (
+      <p role="alert" className="text-sm text-destructive">
+        As condições foram alteradas por outra sessão. Confira a versão atual antes de editar.{" "}
+        <Button variant="link" onClick={() => void reloadConditions()}>
+          Recarregar condições
+        </Button>
+      </p>
+    ) : commercialError ? (
+      <p role="alert" className="text-sm text-destructive">
+        Não foi possível consultar os dados comerciais.{" "}
+        <Button variant="link" onClick={retryCommercial}>
+          Tentar novamente
+        </Button>
+      </p>
+    ) : commercialPending ? (
       <div className="flex items-center gap-2 py-10 text-sm" style={muted}>
-        <Loader2 className="size-4 animate-spin" /> Carregando condições da
-        proposta…
+        <Loader2 className="size-4 animate-spin" /> Carregando condições da proposta…
       </div>
     ) : (
       <ProposalBlocks
@@ -655,9 +601,7 @@ function JourneyBody({
       />
     );
   } else if (step === "implantacao") {
-    content = (
-      <PreparationWorkspace implementationId={id} />
-    );
+    content = <PreparationWorkspace implementationId={id} />;
   } else {
     const propertyIdentification =
       [v.condominium_name, v.tower, v.unit]
@@ -691,12 +635,8 @@ function JourneyBody({
         : cond.exclusivity === false
           ? "Sem exclusividade"
           : "Exclusividade a definir",
-      cond.duration_months == null
-        ? "Vigência a definir"
-        : `${cond.duration_months} meses`,
-      cond.notice_period_days == null
-        ? "Aviso a definir"
-        : `${cond.notice_period_days} dias`,
+      cond.duration_months == null ? "Vigência a definir" : `${cond.duration_months} meses`,
+      cond.notice_period_days == null ? "Aviso a definir" : `${cond.notice_period_days} dias`,
     ].join(" · ");
     const preparationPrimary = preparationReviewQ.isPending
       ? "Carregando resumo…"
@@ -704,18 +644,7 @@ function JourneyBody({
         ? "Resumo indisponível"
         : `${preparationReviewQ.data?.checked ?? 0} ${(preparationReviewQ.data?.checked ?? 0) === 1 ? "item conferido" : "itens conferidos"} · ${preparationReviewQ.data?.missing ?? 0} ${preparationReviewQ.data?.missing === 1 ? "faltante" : "faltantes"}`;
 
-    content = publishedResult ? (
-      <PublishedProposalSuccess
-        result={publishedResult}
-        implementationId={id}
-        onBack={onExit}
-        onLinkGenerated={(link) =>
-          setPublishedResult((current) =>
-            current ? { ...current, link } : current,
-          )
-        }
-      />
-    ) : (
+    content = (
       <div className="flex flex-col gap-4">
         <section
           className="overflow-hidden rounded-[var(--radius-card)] border"
@@ -732,10 +661,7 @@ function JourneyBody({
               Você pode completar os demais detalhes depois.
             </p>
           </div>
-          <div
-            className="border-t px-4 sm:px-6"
-            style={{ borderColor: "var(--stayo-border)" }}
-          >
+          <div className="border-t px-4 sm:px-6" style={{ borderColor: "var(--stayo-border)" }}>
             <ReviewSummaryRow
               icon={CircleUserRound}
               title="Contato"
@@ -753,8 +679,20 @@ function JourneyBody({
             <ReviewSummaryRow
               icon={FileText}
               title="Comercial"
-              primary={commercialPrimary}
-              secondary={commercialSecondary}
+              primary={
+                commercialError
+                  ? "Dados comerciais indisponíveis"
+                  : commercialPending
+                    ? "Consultando condições…"
+                    : commercialPrimary
+              }
+              secondary={
+                commercialError
+                  ? "Abra a etapa Comercial para tentar novamente."
+                  : commercialPending
+                    ? "Aguarde a consulta."
+                    : commercialSecondary
+              }
               onEdit={() => void editFromReview("proposta")}
             />
             <ReviewSummaryRow
@@ -776,9 +714,7 @@ function JourneyBody({
               }}
             >
               <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <p>
-                A ficha já existe. A proposta é publicada depois, pela área Comercial.
-              </p>
+              <p>A ficha já existe. A proposta é publicada depois, pela área Comercial.</p>
             </div>
           </div>
         </section>
@@ -797,7 +733,7 @@ function JourneyBody({
           <Button
             type="button"
             className="min-h-12 bg-[var(--stayo-forest)] text-[var(--primary-foreground)] hover:bg-[var(--stayo-forest)]/90 sm:min-w-56"
-            disabled={complete.isPending}
+            disabled={complete.isPending || commercialError || commercialPending}
             onClick={submitComplete}
           >
             {complete.isPending ? (
@@ -829,9 +765,7 @@ function JourneyBody({
       <header className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-semibold">
-              {implementation.code}
-            </span>
+            <span className="truncate text-sm font-semibold">{implementation.code}</span>
             <span
               className="hidden rounded-full px-2 py-0.5 text-[11px] font-semibold sm:inline"
               style={{
@@ -884,6 +818,14 @@ function JourneyBody({
         </div>
       </header>
 
+      {commercialStep && proposalError && (
+        <div role="alert" className="rounded-lg border p-3 text-sm text-destructive">
+          {proposalError}{" "}
+          <Button variant="link" size="sm" onClick={() => void discardProposalEdits()}>
+            Recarregar serviços salvos
+          </Button>
+        </div>
+      )}
       <div>{content}</div>
 
       {step !== "revisao" && (
@@ -894,16 +836,12 @@ function JourneyBody({
             borderColor: "var(--stayo-border)",
           }}
         >
-          <Button
-            type="button"
-            variant="outline"
-            className="min-h-12"
-            onClick={back}
-          >
+          <Button type="button" variant="outline" className="min-h-12" onClick={back}>
             {editingFromReview ? "Voltar para revisão" : "Voltar etapa"}
           </Button>
           <Button
             type="button"
+            disabled={commercialStep && (commercialError || commercialPending)}
             onClick={() => void next()}
             className="min-h-12 flex-1 bg-[var(--stayo-forest)] text-[var(--primary-foreground)] hover:bg-[var(--stayo-forest)]/90 sm:ml-auto sm:flex-none sm:px-8"
           >
@@ -915,13 +853,7 @@ function JourneyBody({
   );
 }
 
-const STEP_TITLES = [
-  "Contato",
-  "Imóvel",
-  "Comercial",
-  "Preparação",
-  "Revisão",
-] as const;
+const STEP_TITLES = ["Contato", "Imóvel", "Comercial", "Preparação", "Revisão"] as const;
 
 function PreparationWorkspace({ implementationId }: { implementationId: string }) {
   const [mode, setMode] = useState<"now" | "later" | null>(null);
@@ -1764,12 +1696,7 @@ function ProposalBlocks({
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
         });
-  const boolChoice =
-    cond.exclusivity === true
-      ? "sim"
-      : cond.exclusivity === false
-        ? "nao"
-        : null;
+  const boolChoice = cond.exclusivity === true ? "sim" : cond.exclusivity === false ? "nao" : null;
   const duration = proposalNumberChoice(cond.duration_months, [6, 12]);
   const notice = proposalNumberChoice(cond.notice_period_days, [30, 60]);
   const preparationValue =
@@ -1804,16 +1731,13 @@ function ProposalBlocks({
         <div>
           <h2 className="text-lg font-semibold">Padrão STAYO</h2>
           <p className="mt-1 text-sm" style={muted}>
-            Estes valores já vêm confirmados para uma nova implantação e podem
-            ser ajustados aqui.
+            Estes valores já vêm confirmados para uma nova implantação e podem ser ajustados aqui.
           </p>
         </div>
 
         <div className="grid gap-5 sm:grid-cols-2">
           <label className="block">
-            <span className="mb-1.5 block text-sm font-medium">
-              Taxa de administração
-            </span>
+            <span className="mb-1.5 block text-sm font-medium">Taxa de administração</span>
             <div className="relative">
               <input
                 aria-label="Taxa de administração"
@@ -1822,11 +1746,13 @@ function ProposalBlocks({
                 defaultValue={num(cond.administration_fee)}
                 onBlur={(event) => {
                   const value = Number(event.target.value.replace(",", "."));
+                  if (!Number.isFinite(value) || value < 0 || value > 100) {
+                    toast.error("Informe uma taxa de administração entre 0 e 100%.");
+                    event.target.value = num(cond.administration_fee);
+                    return;
+                  }
                   setC({
-                    administration_fee:
-                      event.target.value.trim() === "" || Number.isNaN(value)
-                        ? null
-                        : Math.min(100, Math.max(0, value)),
+                    administration_fee: event.target.value.trim() === "" ? null : value,
                   });
                 }}
                 className={`${inputClass} pr-10`}
@@ -1841,9 +1767,7 @@ function ProposalBlocks({
             </div>
           </label>
           <label className="block">
-            <span className="mb-1.5 block text-sm font-medium">
-              Limpeza comercial
-            </span>
+            <span className="mb-1.5 block text-sm font-medium">Limpeza comercial</span>
             <div className="relative">
               <span
                 className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm font-medium"
@@ -1857,14 +1781,15 @@ function ProposalBlocks({
                 inputMode="decimal"
                 defaultValue={money(cond.turnover_cleaning_fee)}
                 onBlur={(event) => {
-                  const value = Number(
-                    event.target.value.replace(/\./g, "").replace(",", "."),
-                  );
+                  const raw = event.target.value.trim();
+                  if (raw && !validMoney(raw)) {
+                    toast.error("Confira o valor da limpeza comercial.");
+                    event.target.value = money(cond.turnover_cleaning_fee);
+                    return;
+                  }
+                  const value = parseBRLInput(raw);
                   setC({
-                    turnover_cleaning_fee:
-                      event.target.value.trim() === "" || Number.isNaN(value)
-                        ? null
-                        : Math.max(0, value),
+                    turnover_cleaning_fee: raw === "" ? null : value,
                   });
                 }}
                 className={`${inputClass} pl-10`}
@@ -1874,10 +1799,7 @@ function ProposalBlocks({
           </label>
         </div>
 
-        <div
-          className="border-t pt-5"
-          style={{ borderColor: "var(--stayo-border)" }}
-        >
+        <div className="border-t pt-5" style={{ borderColor: "var(--stayo-border)" }}>
           <Question title="Preparação para operação">
             <p className="text-sm" style={muted}>
               Como o imóvel será entregue para iniciar a operação?
@@ -1902,32 +1824,25 @@ function ProposalBlocks({
             />
             {preparationValue === "commercial_cleaning" && (
               <p className="text-xs" style={muted}>
-                Usa o mesmo valor de Limpeza comercial acima; não há um segundo
-                valor para preencher.
+                Usa o mesmo valor de Limpeza comercial acima; não há um segundo valor para
+                preencher.
               </p>
             )}
           </Question>
         </div>
 
-        <div
-          className="border-t pt-5"
-          style={{ borderColor: "var(--stayo-border)" }}
-        >
+        <div className="border-t pt-5" style={{ borderColor: "var(--stayo-border)" }}>
           <h2 className="mb-4 text-lg font-semibold">Contrato</h2>
           <div className="grid gap-5 lg:grid-cols-3">
             <Question title="Exclusividade">
               <Chips
                 label="Exclusividade"
                 value={
-                  boolChoice ??
-                  (cond.exclusivity === null && "exclusivity" in cond
-                    ? TBD
-                    : null)
+                  boolChoice ?? (cond.exclusivity === null && "exclusivity" in cond ? TBD : null)
                 }
                 onChange={(value) =>
                   setC({
-                    exclusivity:
-                      value === "sim" ? true : value === "nao" ? false : null,
+                    exclusivity: value === "sim" ? true : value === "nao" ? false : null,
                   })
                 }
                 options={[
@@ -1958,20 +1873,15 @@ function ProposalBlocks({
           </div>
         </div>
 
-        <details
-          className="border-t pt-5"
-          style={{ borderColor: "var(--stayo-border)" }}
-        >
+        <details className="border-t pt-5" style={{ borderColor: "var(--stayo-border)" }}>
           <summary className="cursor-pointer text-sm font-semibold">
             Condições e serviços adicionais
             <span className="ml-2 font-normal" style={muted}>
-              ({proposalOptions.filter((item) => item.included).length} serviços
-              selecionados)
+              ({proposalOptions.filter((item) => item.included).length} serviços selecionados)
             </span>
           </summary>
           <p className="mt-1 text-xs" style={muted}>
-            Itens menos frequentes continuam disponíveis aqui e na edição
-            avançada.
+            Itens menos frequentes continuam disponíveis aqui e na edição avançada.
           </p>
           <div className="mt-5 flex flex-col gap-5">
             <Question title="Enxoval">
@@ -2019,9 +1929,7 @@ function ProposalBlocks({
               {cond.owner_use_limit_mode === "limited" && (
                 <div className="grid gap-3 pt-1 sm:grid-cols-2">
                   <label className="block">
-                    <span className="mb-1.5 block text-sm font-medium">
-                      Quantidade de dias
-                    </span>
+                    <span className="mb-1.5 block text-sm font-medium">Quantidade de dias</span>
                     <div className="flex items-center gap-2">
                       <input
                         key={num(cond.owner_use_limit_days)}
@@ -2030,9 +1938,7 @@ function ProposalBlocks({
                         onBlur={(event) => {
                           const value = Number.parseInt(event.target.value, 10);
                           setC({
-                            owner_use_limit_days: Number.isNaN(value)
-                              ? null
-                              : Math.max(0, value),
+                            owner_use_limit_days: Number.isNaN(value) ? null : Math.max(0, value),
                           });
                         }}
                         className={inputClass}
@@ -2042,16 +1948,13 @@ function ProposalBlocks({
                     </div>
                   </label>
                   <label className="block">
-                    <span className="mb-1.5 block text-sm font-medium">
-                      Período
-                    </span>
+                    <span className="mb-1.5 block text-sm font-medium">Período</span>
                     <input
                       key={num(cond.owner_use_limit_period)}
                       defaultValue={num(cond.owner_use_limit_period)}
                       onBlur={(event) =>
                         setC({
-                          owner_use_limit_period:
-                            event.target.value.trim() || null,
+                          owner_use_limit_period: event.target.value.trim() || null,
                         })
                       }
                       placeholder="Ex.: por ano"
@@ -2098,27 +2001,25 @@ function GuidedServices({
   const [addingOther, setAddingOther] = useState(false);
   const [otherName, setOtherName] = useState("");
   const [otherValue, setOtherValue] = useState("");
-  const byTemplate = new Map(
-    options.map((option) => [option.templateKey, option]),
-  );
+  const byTemplate = new Map(options.map((option) => [option.templateKey, option]));
   const custom = options.filter((option) => !option.templateKey);
   const toggleTemplate = (key: string, checked: boolean) => {
     const existing = byTemplate.get(key);
     if (existing) {
       onChange(
-        options.map((option) =>
-          option === existing ? { ...option, included: checked } : option,
-        ),
+        options.map((option) => (option === existing ? { ...option, included: checked } : option)),
       );
       return;
     }
     const template = PROPOSAL_ITEM_TEMPLATES.find((item) => item.key === key);
-    if (template && checked)
-      onChange([...options, optionFromTemplate(template)]);
+    if (template && checked) onChange([...options, optionFromTemplate(template)]);
   };
   const addOther = () => {
-    const value = Number(otherValue.replace(".", "").replace(",", "."));
-    if (!otherName.trim() || Number.isNaN(value) || value < 0) return;
+    const value = parseBRLInput(otherValue);
+    if (!otherName.trim() || !validMoney(otherValue.trim()) || value <= 0) {
+      toast.error("Informe um serviço e um valor válido maior que zero.");
+      return;
+    }
     onChange([
       ...options,
       {
@@ -2160,15 +2061,13 @@ function GuidedServices({
                 <Checkbox
                   className="size-5"
                   checked={Boolean(option?.included)}
-                  onCheckedChange={(checked) =>
-                    toggleTemplate(template.key, checked === true)
-                  }
+                  onCheckedChange={(checked) => toggleTemplate(template.key, checked === true)}
                 />
                 <span className="min-w-0 flex-1 text-sm font-medium">
-                  {template.description}
+                  {option?.description ?? template.description}
                 </span>
                 <span className="shrink-0 text-sm tabular-nums">
-                  {template.unitValue.toLocaleString("pt-BR", {
+                  {(option?.unitValue ?? template.unitValue).toLocaleString("pt-BR", {
                     style: "currency",
                     currency: "BRL",
                   })}
@@ -2188,16 +2087,12 @@ function GuidedServices({
                 onCheckedChange={(checked) =>
                   onChange(
                     options.map((item) =>
-                      item === option
-                        ? { ...item, included: checked === true }
-                        : item,
+                      item === option ? { ...item, included: checked === true } : item,
                     ),
                   )
                 }
               />
-              <span className="min-w-0 flex-1 text-sm font-medium">
-                {option.description}
-              </span>
+              <span className="min-w-0 flex-1 text-sm font-medium">{option.description}</span>
               <span className="shrink-0 text-sm tabular-nums">
                 {option.unitValue.toLocaleString("pt-BR", {
                   style: "currency",
@@ -2213,11 +2108,7 @@ function GuidedServices({
           className="grid gap-3 rounded-[var(--radius-control)] border p-3 sm:grid-cols-[1fr_10rem_auto] sm:items-end"
           style={inputStyle}
         >
-          <TextField
-            label="Nome do serviço"
-            value={otherName}
-            onChange={setOtherName}
-          />
+          <TextField label="Nome do serviço" value={otherName} onChange={setOtherName} />
           <TextField
             label="Valor (R$)"
             value={otherValue}
@@ -2244,96 +2135,6 @@ function GuidedServices({
         </Button>
       )}
     </Question>
-  );
-}
-
-function PublishedProposalSuccess({
-  result,
-  implementationId,
-  onBack,
-  onLinkGenerated,
-}: {
-  result: { version: CommercialProposalVersion; link: string | null };
-  implementationId: string;
-  onBack: () => void;
-  onLinkGenerated: (link: string) => void;
-}) {
-  const [generating, setGenerating] = useState(false);
-  const generateLink = async () => {
-    setGenerating(true);
-    try {
-      const issued = await presentationInvitesApi.issue({
-        implementationId,
-        proposalId: result.version.id,
-        validDays: 15,
-      });
-      onLinkGenerated(presentationUrl(issued.token));
-      toast.success("Link gerado");
-    } catch (error) {
-      toast.error("Não foi possível gerar o link", {
-        description: error instanceof Error ? error.message : undefined,
-      });
-    } finally {
-      setGenerating(false);
-    }
-  };
-  return (
-    <section className="rounded-[var(--radius-card)] border border-[var(--stayo-success)] bg-[var(--stayo-forest-soft)] p-4 sm:p-5">
-      <div className="flex items-center gap-2 text-[var(--stayo-success)]">
-        <Check className="size-5" />
-        <h3 className="font-semibold">Proposta publicada</h3>
-      </div>
-      <p className="mt-1 text-sm">Versão {result.version.version}</p>
-      {result.link ? (
-        <>
-          <label className="mt-4 block text-xs font-medium" style={muted}>
-            Link do proprietário
-          </label>
-          <input
-            readOnly
-            value={result.link}
-            onFocus={(event) => event.target.select()}
-            className={`${inputClass} mt-1`}
-            style={inputStyle}
-          />
-          <div className="mt-3 grid gap-2 sm:grid-cols-3">
-            <Button
-              type="button"
-              onClick={() =>
-                void navigator.clipboard
-                  .writeText(result.link ?? "")
-                  .then(() => toast.success("Link copiado"))
-              }
-            >
-              <Copy className="size-4" /> Copiar link
-            </Button>
-            <Button asChild type="button" variant="outline">
-              <a href={result.link} target="_blank" rel="noreferrer">
-                <ExternalLink className="size-4" /> Abrir como proprietário
-              </a>
-            </Button>
-            <Button type="button" variant="outline" onClick={onBack}>
-              Voltar para implantação
-            </Button>
-          </div>
-        </>
-      ) : (
-        <div className="mt-4 rounded-[var(--radius-control)] border border-[var(--stayo-warning)] bg-[var(--stayo-gold-soft)] p-3">
-          <p className="text-sm">
-            A proposta foi publicada, mas o link ainda não foi gerado.
-          </p>
-          <Button
-            type="button"
-            className="mt-3"
-            disabled={generating}
-            onClick={() => void generateLink()}
-          >
-            <Link2 className="size-4" />{" "}
-            {generating ? "Gerando…" : "Gerar link"}
-          </Button>
-        </div>
-      )}
-    </section>
   );
 }
 
@@ -2405,6 +2206,7 @@ function JourneyStateText({ implementation }: { implementation: ImplementationPr
     queryKey: ["commercial-proposals", implementation.id],
     queryFn: () => commercialProposalsApi.list(implementation.id),
   });
+  if (draft.isError || proposals.isError) return <>Jornada indisponível</>;
   if (!draft.data || !proposals.data) return <>…</>;
   return (
     <>
