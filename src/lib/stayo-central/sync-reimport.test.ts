@@ -24,7 +24,14 @@ import {
   syncUpcomingReservations,
 } from "./sync.functions";
 import { runUpcomingSync, syncProjectMonth } from "./sync.server";
-import { computeStatement, isStatementExcluded, RECEIVABLE_UNAVAILABLE } from "../payout-statement";
+import {
+  CENTRAL_CANCELLED_OR_BLOCKED,
+  computeStatement,
+  isCentralCancelledOrBlocked,
+  isStatementExcluded,
+  RECEIVABLE_UNAVAILABLE,
+} from "../payout-statement";
+import { assertPayoutPaymentReady } from "../payout-payment-readiness";
 import { hasCurrentFinanceContract } from "../finance-contract-version";
 
 const projectId = "11111111-1111-4111-8111-111111111111";
@@ -415,6 +422,110 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     expect(currentRow()).toMatchObject({ id, gross_cents: 250000, missing_amounts: [] });
   });
 
+  it.each([
+    { state: { status: "cancelled" }, task: "em_andamento", fresh: false },
+    { state: { status: "cancelled" }, task: "concluida", fresh: true },
+    { state: { is_block: true }, task: "em_andamento", fresh: true },
+    { state: { is_block: true }, task: "concluida", fresh: false },
+  ])(
+    "preserva a rotina e bloqueia fechamento e Pix a partir de uma reserva sem pendências %o",
+    async ({ state, task, fresh }) => {
+      await runSync();
+      const saved = structuredClone(currentRow());
+      expect(saved.missing_amounts).toEqual([]);
+      const context = { fee: 20, reservations: rows, expenses: [], transfers: [] };
+      expect(assertPayoutPaymentReady("2026-10", context).balance).toBe(64000);
+      tasks = [{ payout_reservation_id: saved.id, status: task }];
+      remoteItems = [{ ...remote, ...state }];
+      expect(await runSync(fresh)).toMatchObject({ protected: 1, failed: 0, removed: 0 });
+      expect(rows).toMatchObject([{ ...saved, missing_amounts: [CENTRAL_CANCELLED_OR_BLOCKED] }]);
+      expect(computeStatement("2026-10", 20, rows, [], [])).toMatchObject({
+        stayoCount: 0,
+        balance: 0,
+        isFinalBalance: false,
+        pendingRecords: [{ guest: "", reasons: [expect.stringMatching(/cancelada ou bloqueada/)] }],
+      });
+      expect(() => assertPayoutPaymentReady("2026-10", context)).toThrow(/canceladas/);
+      const before = structuredClone(rows);
+      await runSync(fresh);
+      expect(rows).toEqual(before);
+      expect(tasks).toEqual([{ payout_reservation_id: saved.id, status: task }]);
+    },
+  );
+
+  it("não confunde ausência ou outro identificador com cancelamento, nem altera mês pago", async () => {
+    await runSync();
+    tasks = [{ payout_reservation_id: currentRow().id, status: "em_andamento" }];
+    const before = structuredClone(rows);
+    remoteItems = [{ ...remote, id: projectId, status: "cancelled" }];
+    await runSync(true);
+    expect(isCentralCancelledOrBlocked(currentRow())).toBe(false);
+    transfers = [{ competence: "2026-10" }];
+    remoteItems = [{ ...remote, status: "cancelled" }];
+    await runSync(true);
+    expect(rows).toEqual(before);
+  });
+
+  it("sinaliza falha ao registrar um cancelamento protegido", async () => {
+    await runSync();
+    tasks = [{ payout_reservation_id: currentRow().id, status: "em_andamento" }];
+    remoteItems = [{ ...remote, status: "cancelled" }];
+    writeError = true;
+    expect(await runSync()).toMatchObject({
+      failed: 1,
+      removed: 0,
+      issues: [{ kind: "write" }],
+    });
+  });
+
+  it("só reativa com titular e recebível válidos, preservando ajuste e exclusão manual", async () => {
+    await runSync();
+    const saved = currentRow();
+    saved.manual_amounts = ["gross"];
+    saved.gross_cents = 123456;
+    saved.notes += "\n[statement-excluded]";
+    tasks = [{ payout_reservation_id: saved.id, status: "concluida" }];
+    remoteItems = [{ ...remote, is_block: true }];
+    await runSync();
+    expect(currentRow().missing_amounts).toEqual([CENTRAL_CANCELLED_OR_BLOCKED]);
+    const before = structuredClone(rows);
+    remoteItems = [remote];
+    for (const body of [receivable(null), { ...receivable(), property_id: projectId }, {}]) {
+      financeBody = body;
+      expect((await runSync(true)).failed).toBeGreaterThan(0);
+      expect(rows).toEqual(before);
+    }
+    financeBody = receivable(150000);
+    finance404 = true;
+    await runSync();
+    finance404 = false;
+    statementOk = false;
+    await runSync(true);
+    expect(rows).toEqual(before);
+    statementOk = true;
+    expect((await runSync()).updated).toBe(1);
+    expect(currentRow()).toMatchObject({
+      id: saved.id,
+      gross_cents: 123456,
+      manual_amounts: ["gross"],
+      missing_amounts: [],
+    });
+    expect(isStatementExcluded(currentRow())).toBe(true);
+  });
+
+  it("não reativa pagamento direto confirmado com modalidade divergente", async () => {
+    await runSync();
+    currentRow().payout_flow = "platform_auto";
+    currentRow().owner_direct_cents = 70000;
+    remoteItems = [{ ...remote, status: "cancelled" }];
+    await runSync(true);
+    expect(currentRow().missing_amounts).toEqual([CENTRAL_CANCELLED_OR_BLOCKED]);
+    const before = structuredClone(rows);
+    remoteItems = [remote];
+    expect((await runSync(true)).failed).toBe(1);
+    expect(rows).toEqual(before);
+  });
+
   it.each([{ is_block: true }, { status: "cancelled" }])(
     "retira só cancelamento ou bloqueio confirmado %o",
     async (state) => {
@@ -423,7 +534,7 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       const saved = currentRow();
       saved.manual_amounts = ["gross"];
       expect((await runSync(true)).kept).toBe(1);
-      expect(currentRow().missing_amounts).toContain("inconsistent");
+      expect(currentRow().missing_amounts).toContain(CENTRAL_CANCELLED_OR_BLOCKED);
       currentRow().manual_amounts = [];
       tasks = [{ payout_reservation_id: saved.id, status: "concluida" }];
       expect((await runSync(true)).protected).toBe(1);
@@ -438,6 +549,29 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       expect(rows).toEqual([]);
     },
   );
+
+  it("revalida o mês pago mesmo se houver somente um cancelamento", async () => {
+    await runSync();
+    tasks = [{ payout_reservation_id: currentRow().id, status: "em_andamento" }];
+    const before = structuredClone(rows);
+    const supabase = createSupabase();
+    const from = supabase.from.getMockImplementation()!;
+    let reads = 0;
+    supabase.from.mockImplementation((table: string) => {
+      if (table === "payout_transfers" && ++reads === 2) transfers = [{ competence: "2026-10" }];
+      return from(table);
+    });
+    await expect(
+      syncProjectMonth(
+        { supabase },
+        { get: mocks.get },
+        { id: projectId, core_property_id: propertyId },
+        "2026-10",
+        [{ ...remote, status: "cancelled" }],
+      ),
+    ).rejects.toThrow(/repasse/);
+    expect(rows).toEqual(before);
+  });
 
   it("interrompe a gravação se o repasse for registrado durante as consultas externas", async () => {
     await runSync();
@@ -506,7 +640,7 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     },
   );
 
-  it("exige acesso a transferências antes de ler ou sincronizar reservas, sem alterar a permissão de importação de titulares", async () => {
+  it("exige acesso a transferências antes de ler ou sincronizar reservas", async () => {
     const context = {
       supabase: {
         rpc: vi.fn(async (_name: string, { roles }: { roles: string[] }) => ({
@@ -536,11 +670,28 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     }
     expect(context.supabase.from).not.toHaveBeenCalled();
     expect(mocks.get).not.toHaveBeenCalled();
-    const ownerInput = { context, data: undefined };
-    await expect(importCentralOwners(ownerInput)).resolves.toMatchObject({
-      linked: 0,
-    });
   });
+
+  it.each(["operations", "finance", "commercial", "", "admin", "super_admin"])(
+    "confere a permissão de importação do titular antes de consultar a Central, perfil %s",
+    async (role) => {
+      const supabase = {
+        rpc: vi.fn(async (_name: string, { roles }: { roles: string[] }) => ({
+          data: roles.includes(role),
+          error: null,
+        })),
+        from: vi.fn(() => ({ select: () => ({ not: async () => ({ data: [], error: null }) }) })),
+      };
+      const request = importCentralOwners({ context: { supabase }, data: undefined });
+      if (role === "admin" || role === "super_admin") {
+        await expect(request).resolves.toMatchObject({ linked: 0 });
+      } else {
+        await expect(request).rejects.toThrow(/Acesso restrito/);
+        expect(supabase.from).not.toHaveBeenCalled();
+      }
+      expect(mocks.get).not.toHaveBeenCalled();
+    },
+  );
 
   it("importa duas vezes sem duplicar e atualiza a mesma reserva", async () => {
     expect((await runSync()).imported).toBe(1);

@@ -1,9 +1,9 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import {
-  RECEIVABLE_UNAVAILABLE,
   computeStatement,
   competenceOf,
+  isPayoutUnavailable,
   isStatementExcluded,
   reservationAdminPercent,
   reservationSplit,
@@ -115,7 +115,7 @@ export function payoutPdfReadiness(
     .filter((r) => competenceOf(r.checkin_date) === input.competence)
     .every(
       (r) =>
-        !r.missing_amounts?.includes(RECEIVABLE_UNAVAILABLE) &&
+        !isPayoutUnavailable(r) &&
         (isStatementExcluded(r) ||
           (reservationAdminPercent(r, input.adminFeePercent) !== null &&
             (r.missing_amounts?.length ?? 0) === 0 &&

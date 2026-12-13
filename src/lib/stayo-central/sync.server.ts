@@ -13,7 +13,12 @@ import {
   hasCurrentFinanceContract,
   writeFinanceContractMarker,
 } from "../finance-contract-version";
-import { RECEIVABLE_UNAVAILABLE } from "../payout-statement";
+import {
+  CENTRAL_CANCELLED_OR_BLOCKED,
+  isCentralCancelledOrBlocked,
+  isPayoutUnavailable,
+  RECEIVABLE_UNAVAILABLE,
+} from "../payout-statement";
 import { identityPendingMarkers } from "../payout-identity";
 import { readStatementIdentity } from "./statement-identity";
 import { createCentralHttp } from "./http.server";
@@ -55,9 +60,10 @@ export async function gate(
   ctx: { supabase: Pick<SupabaseClient<Database>, "rpc"> },
   resource: "reservations" | "owners" = "reservations",
 ) {
-  // A RLS de payout_transfers (0084) oculta pagamentos para Operações.
-  const roles: Enums<"admin_role">[] = ["super_admin", "admin", "finance"];
-  if (resource === "owners") roles.push("operations");
+  // As reservas exigem leitura de repasses. A importação de proprietários
+  // exige também permissão de escrita em owner_records.
+  const roles: Enums<"admin_role">[] = ["super_admin", "admin"];
+  if (resource === "reservations") roles.push("finance");
   const { data, error } = await ctx.supabase.rpc("has_admin_role", { roles });
   if (error || data !== true) {
     throw new Error(
@@ -197,13 +203,12 @@ export async function syncProjectMonth(
       .filter((t) => t.completed_at || /conclu|cancel|feito|done/i.test(t.status))
       .map((t) => t.payout_reservation_id),
   );
+  const hasDirectReceipt = (row: Tables<"payout_reservations">) =>
+    row.payout_flow === "platform_auto" &&
+    row.owner_direct_cents > 0 &&
+    !row.missing_amounts?.some((key: string) => ["owner_direct", "payout_pending"].includes(key));
   const hasProtectedHistory = (row: Tables<"payout_reservations">) =>
-    doneIds.has(row.id) ||
-    (row.payout_flow === "platform_auto" &&
-      row.owner_direct_cents > 0 &&
-      !row.missing_amounts?.some((key: string) =>
-        ["owner_direct", "payout_pending"].includes(key),
-      ));
+    doneIds.has(row.id) || hasDirectReceipt(row);
   const rowScope = (row: Tables<"payout_reservations">) => ({
     id: row.id,
     implementation_id: proj.id,
@@ -241,12 +246,7 @@ export async function syncProjectMonth(
     if (saved && paidMonths.has(String(saved.checkin_date).slice(0, 7)))
       return { r, protected: true as const, st: null };
     // A conclusão da limpeza não deve congelar uma pendência temporária do recebível.
-    if (
-      saved &&
-      hasProtectedHistory(saved) &&
-      !options.fresh &&
-      !saved.missing_amounts?.includes(RECEIVABLE_UNAVAILABLE)
-    )
+    if (saved && hasProtectedHistory(saved) && !options.fresh && !isPayoutUnavailable(saved))
       return {
         r,
         protected: true as const,
@@ -261,7 +261,14 @@ export async function syncProjectMonth(
   });
   // As chamadas ao APP podem demorar. Revalidar a competência e a origem das
   // reservas movidas antes da primeira escrita. A transação final ainda cabe ao banco.
-  if (readings.some((reading) => reading.st !== null)) {
+  const active = new Set(rows.map((r) => r.id));
+  const inactive = existing.filter(
+    (row) =>
+      row.central_reservation_id &&
+      row.checkin_date.startsWith(month) &&
+      !active.has(row.central_reservation_id),
+  );
+  if (inactive.length || readings.some((reading) => reading.st !== null)) {
     const affectedMonths = new Set([month]);
     for (const { r } of readings) {
       const saved = known.get(r.id);
@@ -377,6 +384,25 @@ export async function syncProjectMonth(
             ? "stayo"
             : null
         : null;
+    // Só reativar o histórico cancelado com reserva, titular e recebível
+    // conciliados. Uma falha ou divergência não pode apagar o aviso nem
+    // desfazer um pagamento direto confirmado, inclusive na carga fresh.
+    if (
+      savedRow &&
+      isCentralCancelledOrBlocked(savedRow) &&
+      (!identity.complete ||
+        !contract ||
+        contract.markers.length > 0 ||
+        detail?.["financial_completeness"] !== "complete" ||
+        (hasDirectReceipt(savedRow) &&
+          (appFlow !== "platform_auto" ||
+            contract.ownerReceivedDirect !== savedRow.owner_direct_cents)))
+    ) {
+      if (st.ok && financeResult.ok) totals.failed++;
+      totals.preserved++;
+      issue("finance", "Reativação pendente de conciliação. Histórico preservado fora do cálculo.");
+      continue;
+    }
     const flow =
       appFlow ??
       existingRow?.payout_flow ??
@@ -540,22 +566,21 @@ export async function syncProjectMonth(
   // Somente cancelamento ou bloqueio explícito no mesmo imóvel autoriza
   // retirar a cópia. Ausência na lista e mudança de mês não são cancelamento.
   const byId = new Map(all.map((r) => [r.id, r]));
-  const active = new Set(rows.map((r) => r.id));
-  for (const row of existing) {
-    const id = row.central_reservation_id;
-    if (!id || !row.checkin_date.startsWith(month) || active.has(id)) continue;
-    if (hasProtectedHistory(row) || startedIds.has(row.id)) {
-      totals.protected++;
-      continue;
-    }
-    const remote = byId.get(id);
+  for (const row of inactive) {
+    const remote = byId.get(row.central_reservation_id!);
+    const cancelled = remote?.is_block || remote?.status === "cancelled";
+    const protectedRow = hasProtectedHistory(row) || startedIds.has(row.id);
     const adjusted = row.manual_amounts?.length > 0;
-    if (adjusted) totals.kept++;
-    if (adjusted || !remote || !(remote.is_block || remote.status === "cancelled")) {
+    if (protectedRow) {
+      totals.protected++;
+      if (!cancelled) continue;
+    } else if (adjusted) totals.kept++;
+    if (protectedRow || adjusted || !cancelled) {
       // Não deixar um aviso transitório como única proteção contra fechamento
       // da competência antiga. Os valores e ajustes permanecem na mesma linha.
+      const marker = cancelled ? CENTRAL_CANCELLED_OR_BLOCKED : "inconsistent";
       const review = await updateChanged(row, {
-        missing_amounts: [...new Set([...(row.missing_amounts ?? []), "inconsistent"])],
+        missing_amounts: [...new Set([...(row.missing_amounts ?? []), marker])],
       });
       if (review === "failed") {
         totals.failed++;
@@ -566,7 +591,7 @@ export async function syncProjectMonth(
         });
         continue;
       }
-      if (adjusted) continue;
+      if (protectedRow || adjusted) continue;
       totals.failed++;
       totals.preserved++;
       totals.issues.push({

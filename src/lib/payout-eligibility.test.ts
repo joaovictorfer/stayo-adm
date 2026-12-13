@@ -6,6 +6,7 @@ import { buildConsolidated } from "./payout-consolidated";
 import { assertPayoutPaymentReady, payoutPaymentStatement } from "./payout-payment-readiness";
 import { payoutDisplayRate, payoutPendingLabel, payoutPresentation } from "./payout-presentation";
 import {
+  CENTRAL_CANCELLED_OR_BLOCKED,
   computeAnnualStatement,
   computeStatement,
   isStatementExcluded,
@@ -40,6 +41,23 @@ const operational = {
   missing_amounts: [RECEIVABLE_UNAVAILABLE],
 };
 const input = { reservations: [row, operational], expenses: [], transfers: [] };
+
+it("isola o histórico cancelado nos relatórios e bloqueia Pix mesmo havendo saldo de outra reserva", () => {
+  const cancelled = { ...operational, missing_amounts: [CENTRAL_CANCELLED_OR_BLOCKED] };
+  const reservations = [row, cancelled];
+  const ctx = { ...input, fee: 20, reservations };
+  const s = payoutPaymentStatement(month, ctx);
+  expect(s).toMatchObject({ balance: 80000, unavailableCount: 1, isFinalBalance: false });
+  expect(s.pendingRecords).toEqual([
+    { code: "OP", guest: "", reasons: [expect.stringMatching(/cancelada ou bloqueada/)] },
+  ]);
+  expect(() => assertPayoutPaymentReady(month, ctx)).toThrow(/canceladas/);
+  expect(payoutPdfReadiness({ reservations, competence: month, adminFeePercent: 20 })).toBe(false);
+  expect(payoutPresentation(reservations, 20).owner).toBe(80000);
+  const owner = ownerMonthProjection(month, 20, reservations, [], []);
+  expect(owner.reservations.map((r) => r.id)).toEqual([row.id]);
+  expect(owner.balance).toBeNull();
+});
 
 describe("reserva operacional sem recebível", () => {
   it("preserva os valores manuais fora do cálculo e bloqueia a liquidação", () => {

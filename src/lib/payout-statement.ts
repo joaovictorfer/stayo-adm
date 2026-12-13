@@ -34,10 +34,15 @@ export const STATEMENT_EXCLUDED_MARKER = "[statement-excluded]";
 export const FEE_NETTED_MARKER = "[fee-netted]";
 /** Pending in the finance feed. Never change a manual exclusion to track availability. */
 export const RECEIVABLE_UNAVAILABLE = "receivable_unavailable";
+/** O Core confirmou cancelamento/bloqueio. A linha permanece para preservar o histórico. */
+export const CENTRAL_CANCELLED_OR_BLOCKED = "central_cancelled_or_blocked";
+export const isCentralCancelledOrBlocked = (row: { missing_amounts?: readonly string[] | null }) =>
+  !!row.missing_amounts?.includes(CENTRAL_CANCELLED_OR_BLOCKED);
 type Eligibility = Pick<StatementReservation, "notes" | "missing_amounts">;
-const unavailable = (r: Eligibility) => !!r.missing_amounts?.includes(RECEIVABLE_UNAVAILABLE);
+export const isPayoutUnavailable = (r: Eligibility) =>
+  isCentralCancelledOrBlocked(r) || !!r.missing_amounts?.includes(RECEIVABLE_UNAVAILABLE);
 export const isStatementExcluded = (r: Eligibility) =>
-  unavailable(r) || !!r.notes?.includes(STATEMENT_EXCLUDED_MARKER);
+  isPayoutUnavailable(r) || !!r.notes?.includes(STATEMENT_EXCLUDED_MARKER);
 
 export function payoutFee(value: unknown): number | null {
   if (typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim())) value = Number(value);
@@ -94,11 +99,15 @@ export function statementPendingRecords(
   const out: PendingRecord[] = [];
   rows.forEach((r, i) => {
     // No financial amounts, holder or overlaps from an operational-only row enter the report.
-    if (unavailable(r)) {
+    if (isPayoutUnavailable(r)) {
       out.push({
         code: r.reservation_code || "Sem código",
         guest: "",
-        reasons: ["recebível indisponível, reserva fora do cálculo até a conciliação"],
+        reasons: [
+          isCentralCancelledOrBlocked(r)
+            ? "reserva cancelada ou bloqueada no Guia, fora do cálculo até a conciliação"
+            : "recebível indisponível, reserva fora do cálculo até a conciliação",
+        ],
       });
       return;
     }
@@ -155,7 +164,7 @@ export function computeStatement(
 ) {
   const period = reservations.filter((r) => competenceOf(r.checkin_date) === competence);
   const inMonth = period.filter((r) => !isStatementExcluded(r));
-  const unavailableCount = period.filter(unavailable).length;
+  const unavailableCount = period.filter(isPayoutUnavailable).length;
   const missingFeeCount = inMonth.filter(
     (r) => reservationAdminPercent(r, adminFeePercent) === null,
   ).length;

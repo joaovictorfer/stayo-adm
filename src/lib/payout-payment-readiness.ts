@@ -36,7 +36,7 @@ export function assertPayoutPaymentReady(competence: string, context: PayoutPaym
     throw new Error("A integração anterior ainda não foi conciliada pela versão financeira v1.2.");
   if (statement.unavailableCount)
     throw new Error(
-      "Fechamento preliminar: confira os recebíveis indisponíveis antes de preparar o Pix.",
+      "Fechamento preliminar: confira os recebíveis indisponíveis e as reservas canceladas ou bloqueadas antes de preparar o Pix.",
     );
   if (statement.missingFeeCount)
     throw new Error(
