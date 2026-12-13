@@ -93,11 +93,19 @@ export function PayoutAmountEditor({
     setReason("");
   };
   const save = async () => {
+    if (busy || step !== 2 || !step1Ok || !step2Ok) return;
+    const amounts: Partial<Record<PayoutAmountField, number>> = {};
+    const confirmation: Partial<Record<PayoutAmountField, number>> = {};
+    for (const field of fields) {
+      const amount = parsed(field);
+      const repeated = confirmParsed(field);
+      if (amount === null || repeated !== amount) return;
+      amounts[field] = amount;
+      confirmation[field] = repeated;
+    }
     setBusy(true);
     try {
-      const a = Object.fromEntries(fields.map((f) => [f, parsed(f)!]));
-      const c = a;
-      const r = await adjustPayoutAmounts(row.id, a, c, reason.trim());
+      const r = await adjustPayoutAmounts(row.id, amounts, confirmation, reason.trim());
       toast.success(
         r.changed
           ? "Valores salvos e registrados na ficha do imóvel."
@@ -138,11 +146,14 @@ export function PayoutAmountEditor({
           if (!busy) setOpen(o);
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Lançar valores · {row.reservation_code || "Reserva"}</DialogTitle>
             <DialogDescription>
-              {row.guest_name}. Informe os valores e o motivo da alteração.
+              {row.guest_name}.{" "}
+              {step === 1
+                ? "Informe os valores e o motivo da alteração."
+                : "Digite novamente os valores para confirmar o ajuste."}
             </DialogDescription>
           </DialogHeader>
           {step === 1 ? (
@@ -227,14 +238,27 @@ export function PayoutAmountEditor({
             </div>
           )}
           <DialogFooter className="gap-2">
-            {step === 2 && (
-              <Button variant="outline" type="button" disabled={busy} onClick={() => setStep(1)}>
-                Voltar
+            {step === 1 ? (
+              <Button
+                type="button"
+                disabled={!step1Ok || busy}
+                onClick={() => {
+                  setConfirm({});
+                  setStep(2);
+                }}
+              >
+                Conferir valores
               </Button>
+            ) : (
+              <>
+                <Button variant="outline" type="button" disabled={busy} onClick={() => setStep(1)}>
+                  Voltar
+                </Button>
+                <Button type="button" disabled={!step1Ok || !step2Ok || busy} onClick={save}>
+                  {busy ? "Salvando…" : "Salvar"}
+                </Button>
+              </>
             )}
-            <Button type="button" disabled={!step1Ok || busy} onClick={save}>
-              {busy ? "Salvando…" : "Salvar"}
-            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

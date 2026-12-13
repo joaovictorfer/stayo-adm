@@ -38,6 +38,21 @@ export async function adjustPayoutAmounts(
   confirm: Partial<Record<PayoutAmountField, number>>,
   reason: string,
 ) {
+  // Não reutilizar o objeto da primeira entrada como sua própria confirmação.
+  const keys = Object.keys(amounts);
+  if (
+    amounts === confirm ||
+    keys.length === 0 ||
+    keys.length !== Object.keys(confirm).length ||
+    keys.some((key) => {
+      const field = amountField.safeParse(key);
+      if (!field.success || !Object.hasOwn(confirm, key)) return true;
+      const value = amounts[field.data];
+      return !Number.isSafeInteger(value) || value !== confirm[field.data];
+    })
+  ) {
+    throw new Error("Digite os mesmos valores nas duas etapas para confirmar o ajuste.");
+  }
   const { data, error } = await client().rpc("admin_adjust_payout_amounts", {
     _reservation_id: reservationId,
     _amounts: amounts,
