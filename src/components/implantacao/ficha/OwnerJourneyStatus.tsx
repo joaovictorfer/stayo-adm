@@ -24,7 +24,7 @@ const PROPOSAL: Record<ProposalStage, string> = {
  * Proposta (link somente leitura), Cadastro (jornada para contrato) e Portal (conta).
  * Só leitura: não gera, envia nem revoga links.
  */
-export function useOwnerJourneyStatus(
+function useOwnerJourneyStatus(
   implementationId: string,
   versions: readonly ProposalMetadata[] | null,
 ) {

@@ -43,7 +43,8 @@ import { toast } from "sonner";
 import { StayoLogo } from "../brand/StayoLogo";
 import { OwnerCoverBanner } from "./OwnerCoverBanner";
 import { PlatformsStep } from "./PlatformsStep";
-import { PreparationStep, usePreparation } from "./PreparationStep";
+import { PreparationStep } from "./PreparationStep";
+import { usePreparation } from "./usePreparation";
 import {
   filterAllowedChannels,
   isValidEmail,

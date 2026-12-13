@@ -53,8 +53,8 @@ import {
   PortalEmptyState,
   PortalShell,
   PortalSkeleton,
-  useOwnerWelcomeState,
 } from "../components/portal/PortalExperience";
+import { useOwnerWelcomeState } from "../components/portal/useOwnerWelcomeState";
 import { getAttachmentSignedUrl, listOwnerAttachments } from "../lib/api/attachments";
 import {
   listActiveReleases,

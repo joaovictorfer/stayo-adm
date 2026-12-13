@@ -11,7 +11,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { StayoLogo, stayoLogoUrl } from "@/components/brand/StayoLogo";
+import { StayoLogo } from "@/components/brand/StayoLogo";
+import { stayoLogoUrl } from "@/components/brand/stayo-logo";
 import { inventoryRooms, inventoryConditionLabel, surveyConditions } from "@/lib/guided-inventory";
 import { generatedInventoryImage } from "@/lib/inventory-generated-media";
 import {

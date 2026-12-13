@@ -3,7 +3,7 @@ import { useState } from "react";
 
 import { Drawer } from "../../patterns/Drawer";
 import { Button } from "../../ui/button";
-import type { GuideItemInput } from "../../../lib/api/guides";
+import type { EditorValue } from "./guide-item-editor";
 import {
   classificationLabel,
   isValidPurchaseUrl,
@@ -18,10 +18,6 @@ const style = {
   borderColor: "var(--stayo-border)",
   color: "var(--stayo-ink)",
 };
-
-export interface EditorValue extends GuideItemInput {
-  enabled: boolean;
-}
 
 export function GuideItemEditor({
   open,
@@ -377,21 +373,6 @@ export function GuideItemEditor({
     </Drawer>
   );
 }
-
-export const emptyItem = (category = "Cozinha"): EditorValue => ({
-  category,
-  name: "",
-  recommended_quantity: 1,
-  quantity_text: null,
-  size_text: null,
-  description: null,
-  tip: null,
-  purchase_url: null,
-  image_path: null,
-  classification: "recomendado",
-  display_order: 0,
-  enabled: true,
-});
 
 async function shrinkImage(file: File): Promise<File> {
   if (!file.type.startsWith("image/") || (file.size < 1_500_000 && /jpeg|png|webp/.test(file.type)))

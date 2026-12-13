@@ -7,24 +7,10 @@ import { Button } from "../ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../ui/sheet";
 import { inventoryRooms } from "../../lib/guided-inventory";
 import { getOwnerInventoryImagesByToken } from "../../lib/owner-guide.functions";
-import {
-  resolvePreparation,
-  savePreparation,
-  type PrepAnswer,
-  type PrepItem,
-} from "../../lib/api/owner-preparation";
+import { savePreparation, type PrepAnswer, type PrepItem } from "../../lib/api/owner-preparation";
 
 const roomOrder = inventoryRooms.map((r) => r.key as string);
 const roomLabel = (k: string) => inventoryRooms.find((r) => r.key === k)?.label ?? k;
-
-export function usePreparation(token: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ["owner-preparation", token],
-    queryFn: () => resolvePreparation(token),
-    enabled,
-    retry: false,
-  });
-}
 
 /** Etapa 5 · Preparação — mesmos itens do inventário da ficha; respostas viram propostas revisadas pela STAYO. */
 export function PreparationStep({

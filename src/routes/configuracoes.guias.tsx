@@ -6,7 +6,8 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "../components/ui/button";
-import { GuideItemEditor, emptyItem } from "../components/implantacao/guide/GuideItemEditor";
+import { GuideItemEditor } from "../components/implantacao/guide/GuideItemEditor";
+import { emptyItem } from "../components/implantacao/guide/guide-item-editor";
 import {
   listCatalog,
   saveCatalogItem,

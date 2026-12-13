@@ -54,7 +54,7 @@ type Values = Record<string, unknown>;
 const opts = (m: Record<string, string>) =>
   Object.entries(m).map(([value, label]) => ({ value, label }));
 
-export const CLAUSES: Record<ClauseKey, { title: string; fields: Field[] }> = {
+const CLAUSES: Record<ClauseKey, { title: string; fields: Field[] }> = {
   owner_use: {
     title: "Uso do imóvel pelo proprietário",
     fields: [

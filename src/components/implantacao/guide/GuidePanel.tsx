@@ -5,7 +5,8 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "../../ui/button";
-import { GuideItemEditor, emptyItem, type EditorValue } from "./GuideItemEditor";
+import { GuideItemEditor } from "./GuideItemEditor";
+import { emptyItem, type EditorValue } from "./guide-item-editor";
 import {
   applyGuide,
   deleteGuideItem,
