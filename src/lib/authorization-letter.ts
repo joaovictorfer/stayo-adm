@@ -1,7 +1,8 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { letterIcons, letterPalette, type LetterIcon } from "./authorization-letter-icons";
 import { z } from "zod";
-import { isValidCivilDate } from "./contract-document";
+import { isValidCivilDate } from "./contract-values";
+import { createServerOnlyFn } from "@tanstack/react-start";
 import { formatBrazilianDocument } from "./owner-form-validation";
 
 /** Format only complete, explicitly labelled documents; never touch masked values or unrelated numbers. */
@@ -26,11 +27,12 @@ export const authorizationLetterSchema = z.object({
 });
 export type AuthorizationLetterFields = z.infer<typeof authorizationLetterSchema>;
 
-export const defaultLetterExtras = {
+// Padrões pessoais da carta só podem ser lidos pelo servidor após autorização da ficha.
+export const defaultLetterExtras = createServerOnlyFn(() => ({
   representatives: ["STAYO – Gestão de Imóveis – CNPJ 67.217.149/0001-06", "João Victor Fernandes Dantas – CPF 094.860.164-70", "Luana Lima de Oliveira – CPF 114.011.974-50"],
   vehicles: ["RXZ-6C47", "IWA-1F83"],
   contact: "(54) 99140-3953 – STAYO Gestão de Imóveis",
-};
+}));
 
 export type Run = { text: string; bold?: boolean };
 export type Para = { runs: Run[]; align?: "center" | "both" | "right" | "left"; after?: number; divider?: boolean; icon?: LetterIcon };

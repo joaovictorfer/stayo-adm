@@ -1,7 +1,7 @@
 import type { PreparedContractFields } from "@/lib/contract-preparation";
 import { buildContractCopy } from '@/lib/contract-copy';
 import { implementationText } from '@/lib/contract-standard-clauses';
-import { reais } from '@/lib/contract-document';
+import { reais } from '@/lib/contract-values';
 
 const money = (value: number) => value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 

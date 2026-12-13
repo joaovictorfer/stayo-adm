@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { isValidCivilDate, type ContractDocumentFields } from "./contract-document";
+import type { ContractDocumentFields } from "./contract-document";
+import { isValidCivilDate } from "./contract-values";
 import { isValidCpf, isValidCnpj, normalizePhone, formatBrazilianDocument } from "./owner-form-validation";
 import type { OwnerOnboardingSubmission } from "@/types/owner-onboarding";
 
@@ -42,6 +43,11 @@ export function initialContractParties(o: OwnerOnboardingSubmission): ContractPa
     email: p.email || (i === 0 ? o.email : ""), phone: p.phone || (i === 0 ? o.phone : ""),
     maritalStatus: p.maritalStatus ?? "", profession: p.profession ?? "", address: i === 0 ? address : "", representative: "" }));
 }
+/** Cada minuta começa sem testemunhas, mesmo quando há exemplos no DOCX original. */
+export function initialContractWitnesses() {
+  return { witness1Name: "", witness1Cpf: "", witness2Name: "", witness2Cpf: "" };
+}
+
 export const contractFieldsSchema = z.object({
   parties: z.array(contractPartySchema).min(1).max(10),
   qualification: text, propertyDescription: text, pixKey: text.max(200), signatureNames: text.max(500),

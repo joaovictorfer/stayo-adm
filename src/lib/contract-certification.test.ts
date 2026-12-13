@@ -17,7 +17,7 @@ const fields = {
   pixKey: "helena@example.com", signatureDate: "2026-11-11", signatureCity: "Gramado/RS",
   administrationFee: 20, durationMonths: 12, maintenanceLimit: 300, noticePeriodDays: 30,
   exclusivity: true, payoutMode: "platform_auto" as const, ownerUseNoticeDays: 3, implementationFee: 600.5,
-  witness1Name: "Luana Lima de Oliveira", witness1Cpf: "114.011.974-50",
+  witness1Name: "Testemunha Fictícia", witness1Cpf: "123.456.789-09",
   witness2Name: "Carlos Teste", witness2Cpf: "390.533.447-05",
 };
 const paragraphs = (xml: string) => [...xml.matchAll(/<w:p(?=[\s>])[^>]*>[\s\S]*?<\/w:p>/g)].map(m => m[0]);

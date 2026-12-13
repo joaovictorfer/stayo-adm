@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { strFromU8, unzipSync } from "fflate";
-import { fillContractXml, generateContractDocx, reais, type ContractDocumentFields } from "./contract-document";
+import { fillContractXml, generateContractDocx, type ContractDocumentFields } from "./contract-document";
+import { reais, isValidCivilDate } from "./contract-values";
 import { createHash } from "node:crypto";
 import templateMap from "./contract-template-map.json";
 import { STANDARD_CLAUSES, implementationText } from "./contract-standard-clauses";
@@ -14,7 +15,7 @@ export const sampleFields: ContractDocumentFields = {
   pixKey: "51996262235", signatureNames: "", signatureDate: "2026-11-12", signatureCity: "Canela/RS",
   parties: [{ fullName: "BRUNA ANDIARA RASCHE HAUPENTHAL" }, { fullName: "JONATHAN HAUPENTHAL" }],
   administrationFee: 20, durationMonths: 12, maintenanceLimit: 300, noticePeriodDays: 30, ownerUseNoticeDays: 0, implementationFee: 500,
-  exclusivity: true, payoutMode: "platform_auto", witness1Name: "Luana Lima de Oliveira", witness1Cpf: "114.011.974-50", witness2Name: "", witness2Cpf: "",
+  exclusivity: true, payoutMode: "platform_auto", witness1Name: "Testemunha Fictícia", witness1Cpf: "123.456.789-09", witness2Name: "", witness2Cpf: "",
 };
 const paragraphs = (b?: Uint8Array) => [...strFromU8(b ?? new Uint8Array()).matchAll(/<w:p(?=[\s>])[^>]*>[\s\S]*?<\/w:p>/g)].map(m => m[0]);
 const plain = (p: string) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)].map(m => m[1]).join("");
@@ -33,7 +34,13 @@ describe("contrato padrão (VENETO_A201-2 de 17/11)", () => {
     expect(new Uint8Array(Buffer.from(standardContractBase64, "base64"))).toEqual(original);
   });
   it("gera um arquivo idêntico ao anexo quando preenchido com os mesmos dados", () => {
-    const result = unzipSync(generateContractDocx(original, sampleFields));
+    const result = unzipSync(
+      generateContractDocx(original, {
+        ...sampleFields,
+        witness1Name: templateMap.paragraphs["175"].slice("Nome: ".length),
+        witness1Cpf: templateMap.paragraphs["177"].slice("CPF: ".length),
+      }),
+    );
     const source = unzipSync(original);
     expect(Object.keys(result).sort()).toEqual(Object.keys(source).sort());
     for (const key of Object.keys(source).filter(k => k !== "word/document.xml")) expect(result[key]).toEqual(source[key]);
@@ -70,6 +77,11 @@ describe("contrato padrão (VENETO_A201-2 de 17/11)", () => {
     for (const s of ["Repasse especial.", "Uso livre.", "Marketing liberado.", "Sem paralisação."]) expect(t).toContain(s);
     expect(t).not.toContain(STANDARD_CLAUSES.marketing);
   });
+  it("substitui a testemunha do modelo apenas pelos campos conferidos", () => {
+    const p = paragraphs(unzipSync(generateContractDocx(original, other))["word/document.xml"]);
+    expect(plain(p[175] ?? "") === "Nome: " + other.witness1Name).toBe(true);
+    expect(plain(p[177] ?? "") === "CPF: " + other.witness1Cpf).toBe(true);
+  });
   it("substitui separadamente as duas assinaturas", () => {
     const f = { ...other, parties: [{ fullName: "Helena Duarte Pires" }, { fullName: "Carlos Alberto Teste" }] };
     const p = paragraphs(unzipSync(generateContractDocx(original, f))["word/document.xml"]);
@@ -100,7 +112,6 @@ describe("contrato padrão (VENETO_A201-2 de 17/11)", () => {
   it("escreve valores por extenso e recusa datas/CPFs inválidos", async () => {
     expect(reais(1500)).toBe("mil e quinhentos reais");
     expect(reais(600.5)).toBe("seiscentos reais e cinquenta centavos");
-    const { isValidCivilDate } = await import("./contract-document");
     expect(isValidCivilDate("2026-02-31")).toBe(false);
     const { isValidCpf } = await import("./owner-form-validation");
     expect(isValidCpf("111.111.111-11")).toBe(false);

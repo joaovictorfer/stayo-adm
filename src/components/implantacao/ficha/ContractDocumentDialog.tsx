@@ -14,7 +14,7 @@ import { MoneyCentsInput } from '@/components/ui/money-input';
 import { ContractReview } from "./ContractReview";
 import { implementationQuery, ownerOnboardingSubmissionQuery } from "@/lib/api/queries";
 import { exportStandardContract } from "@/lib/contract-document.functions";
-import { buildQualification, contractFieldsSchema, initialContractParties, type ContractParty, type PreparedContractFields } from "@/lib/contract-preparation";
+import { buildQualification, contractFieldsSchema, initialContractParties, initialContractWitnesses, type ContractParty, type PreparedContractFields } from "@/lib/contract-preparation";
 import { prepareContractPrint } from '@/lib/contract-print';
 import { formatBrazilianDocument } from '@/lib/owner-form-validation';
 
@@ -61,7 +61,7 @@ export function ContractDocumentDialog({ implementationId, conditions, implement
       ownerUseNoticeDays: Number(conditions?.["owner_use_notice_days"] ?? 3), exclusivity: conditions?.["exclusivity"] !== false, implementationFee: implementationFee ?? Number(conditions?.["implementation_fee"] ?? 500),
       payoutMode: conditions?.["payout_mode"] === "day10_report" ? "day10_report" : "platform_auto",
       summaryTexts: { payout: String(conditions?.["payout_rule"] ?? "").trim() || undefined, ownerUse: String(conditions?.["owner_use_notes"] ?? "").trim() || undefined, marketing: String(conditions?.["marketing_rule"] ?? "").trim() || undefined, periodicShutdown: String(conditions?.["periodic_shutdown_rule"] ?? "").trim() || undefined },
-      witness1Name: "Luana Lima de Oliveira", witness1Cpf: "114.011.974-50", witness2Name: "", witness2Cpf: "",
+      ...initialContractWitnesses(),
     });
     setFile(null);
     setDirty(false);

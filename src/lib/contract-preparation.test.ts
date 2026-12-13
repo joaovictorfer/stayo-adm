@@ -1,10 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { buildQualification, contractFieldsSchema, contractPartySchema, initialContractParties, type ContractParty } from "./contract-preparation";
+import { buildQualification, contractFieldsSchema, contractPartySchema, initialContractParties, initialContractWitnesses, type ContractParty } from "./contract-preparation";
 import type { OwnerOnboardingSubmission } from "@/types/owner-onboarding";
-const sampleFields = { qualification: 'Qualificação', propertyDescription: 'Apartamento nº 106', pixKey: 'helena@example.com', signatureNames: 'HELENA DUARTE PIRES', signatureDate: '2026-11-12', signatureCity: 'Gramado/RS', administrationFee: 20, durationMonths: 12, maintenanceLimit: 300, noticePeriodDays: 30, exclusivity: true, payoutMode: 'platform_auto', ownerUseNoticeDays: 3, implementationFee: 600, witness1Name: 'Luana Lima de Oliveira', witness1Cpf: '114.011.974-50', witness2Name: '', witness2Cpf: '' };
+const sampleFields = { qualification: 'Qualificação', propertyDescription: 'Apartamento nº 106', pixKey: 'helena@example.com', signatureNames: 'HELENA DUARTE PIRES', signatureDate: '2026-11-12', signatureCity: 'Gramado/RS', administrationFee: 20, durationMonths: 12, maintenanceLimit: 300, noticePeriodDays: 30, exclusivity: true, payoutMode: 'platform_auto', ownerUseNoticeDays: 3, implementationFee: 600, witness1Name: 'Testemunha Fictícia', witness1Cpf: '123.456.789-09', witness2Name: '', witness2Cpf: '' };
 
 const party: ContractParty = { personType: "pf", fullName: "Helena Duarte Pires", document: "529.982.247-25", email: "helena@example.com", phone: "54991001234", maritalStatus: "uniao_estavel", profession: "Arquiteta", address: "Rua de Teste, 10, Centro, Gramado/RS, CEP 95670-000", representative: "" };
 describe("conferência estruturada do contrato", () => {
+  it("inicia uma nova conferência sem reutilizar testemunhas e valida a primeira", () => {
+    const edited = initialContractWitnesses();
+    edited.witness1Name = sampleFields.witness1Name;
+    edited.witness1Cpf = sampleFields.witness1Cpf;
+    const blank = initialContractWitnesses();
+    expect(Object.values(blank).every((value) => value === "")).toBe(true);
+    const validate = (witnesses: typeof blank) =>
+      contractFieldsSchema.safeParse({ ...sampleFields, parties: [party], ...witnesses }).success;
+    expect(validate(blank)).toBe(false);
+    expect(validate({ ...blank, witness1Name: edited.witness1Name })).toBe(false);
+    expect(validate({ ...blank, witness1Cpf: edited.witness1Cpf })).toBe(false);
+    expect(validate(edited)).toBe(true);
+  });
   it("formata CPF e CNPJ mesmo quando o cadastro contém apenas dígitos", () => {
     expect(buildQualification([{ ...party, document: '52998224725' }])).toContain('529.982.247-25');
     expect(buildQualification([{ ...party, personType: 'pj', document: '11222333000181' }])).toContain('11.222.333/0001-81');
@@ -50,7 +63,7 @@ describe("conferência estruturada do contrato", () => {
     expect(prepared[1]).toMatchObject({ address: "", email: "", phone: "" });
   });
   it("recompõe qualificação e assinaturas no servidor para impedir divergência", () => {
-    const parsed = contractFieldsSchema.parse({ parties: [party], qualification: "Texto divergente", signatureNames: "Outro nome", propertyDescription: "Apartamento nº 106", pixKey: "helena@example.com", signatureDate: "2026-11-11", signatureCity: "Gramado/RS", administrationFee: 20, durationMonths: 12, maintenanceLimit: 300, noticePeriodDays: 30, exclusivity: true, payoutMode: "platform_auto", ownerUseNoticeDays: 3, implementationFee: 600, witness1Name: "Luana Lima de Oliveira", witness1Cpf: "114.011.974-50", witness2Name: "Carlos Teste", witness2Cpf: "390.533.447-05" });
+    const parsed = contractFieldsSchema.parse({ parties: [party], qualification: "Texto divergente", signatureNames: "Outro nome", propertyDescription: "Apartamento nº 106", pixKey: "helena@example.com", signatureDate: "2026-11-11", signatureCity: "Gramado/RS", administrationFee: 20, durationMonths: 12, maintenanceLimit: 300, noticePeriodDays: 30, exclusivity: true, payoutMode: "platform_auto", ownerUseNoticeDays: 3, implementationFee: 600, witness1Name: "Testemunha Fictícia", witness1Cpf: "123.456.789-09", witness2Name: "Carlos Teste", witness2Cpf: "390.533.447-05" });
     expect(parsed.qualification).toBe(buildQualification([party]));
     expect(parsed.signatureNames).toBe("HELENA DUARTE PIRES");
   });

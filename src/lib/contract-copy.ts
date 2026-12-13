@@ -2,7 +2,7 @@ import { formatBrazilianDocument, formatBrazilianPostalCode, maskDocument, maskP
 import { conditionSections, formatPercent } from "./contract-conditions";
 import { formatBRL } from "./money";
 import { STANDARD_CLAUSES, durationText, implementationText, maintenanceText, noticeText, pixLine } from "./contract-standard-clauses";
-import { reais } from './contract-document';
+import { reais } from './contract-values';
 import type { ProposalSnapshotContractConditions } from "@/types/commercial-proposal";
 
 type Person = { name: string; document: string; maritalStatus?: string | null | undefined; profession?: string | null | undefined; email?: string | undefined; phone?: string | undefined };

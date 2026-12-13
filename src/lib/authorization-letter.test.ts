@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { strFromU8, unzipSync } from "fflate";
-import { authorizationLetterSchema, defaultLetterExtras, formatLetterDocuments, generateAuthorizationLetterDocx, letterParagraphs } from "./authorization-letter";
+import { authorizationLetterSchema, formatLetterDocuments, generateAuthorizationLetterDocx, letterParagraphs } from "./authorization-letter";
 import { formatBrazilianDocument } from "./owner-form-validation";
 
-const base = { owners: [{ name: "Maria Souza", cpf: "016.912.240-90" }], gender: "f" as const, unit: "201", tower: "Verona", condominium: "Residencial Vêneto", address: "Rua Artur Reinheimer, 550 – Bairro Carniel – Gramado/RS", city: "Gramado/RS", date: "2026-10-11", ...defaultLetterExtras };
+const base = { owners: [{ name: "Maria Souza", cpf: "016.912.240-90" }], gender: "f" as const, unit: "201", tower: "Verona", condominium: "Residencial Vêneto", address: "Rua Artur Reinheimer, 550 – Bairro Carniel – Gramado/RS", city: "Gramado/RS", date: "2026-10-11", representatives: ["Testemunha Fictícia – CPF 123.456.789-09"], vehicles: ["ABC-1D23"], contact: "Contato fictício" };
 const text = (f = base) => letterParagraphs(f).map(p => p.runs.map(r => r.text).join("")).join("\n");
 
 describe("carta de autorização à portaria", () => {
@@ -24,8 +24,8 @@ describe("carta de autorização à portaria", () => {
     expect(t).toContain("MARIA SOUZA – CPF nº 016.912.240-90");
     expect(t).toContain("Apartamento nº 201, Torre Verona");
     expect(t).toContain("Gramado/RS, 11 de outubro de 2026.");
-    expect(t).toContain("RXZ-6C47");
-    expect(t).toContain("Luana Lima de Oliveira – CPF 114.011.974-50");
+    expect(t).toContain("ABC-1D23");
+    expect(t).toContain("Testemunha Fictícia – CPF 123.456.789-09");
   });
   it("usa plural com dois proprietários", () => {
     const t = text({ ...base, owners: [...base.owners, { name: "João Souza", cpf: "094.860.164-70" }] });
