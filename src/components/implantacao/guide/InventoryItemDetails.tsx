@@ -14,19 +14,11 @@ interface Props {
   onRemove: () => Promise<void>;
 }
 
-export function InventoryItemDetails({
-  item,
-  onClose,
-  onSave,
-  onDuplicate,
-  onRemove,
-}: Props) {
+export function InventoryItemDetails({ item, onClose, onSave, onDuplicate, onRemove }: Props) {
   const [d, setD] = useState<InventoryDetails | null>(null);
   const [qty, setQty] = useState("");
   const [err, setErr] = useState<string | null>(null);
-  const [save, setSave] = useState<"idle" | "saving" | "saved" | "error">(
-    "idle",
-  );
+  const [save, setSave] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const timer = useRef<number | null>(null);
   const initial = useRef(true);
 
@@ -39,9 +31,7 @@ export function InventoryItemDetails({
       inventory_condition: item.inventory_condition ?? null,
       inventory_internal_notes: item.inventory_internal_notes ?? "",
     });
-    setQty(
-      item.inventory_quantity != null ? String(item.inventory_quantity) : "",
-    );
+    setQty(item.inventory_quantity != null ? String(item.inventory_quantity) : "");
     setErr(null);
     setSave("idle");
     initial.current = true;
@@ -84,59 +74,73 @@ export function InventoryItemDetails({
   const canRemove = item && !item.catalog_item_id;
 
   return item && d ? (
-    <div
-      className="space-y-3"
-      data-testid="inventory-inline-details"
-    >
-      <span className="sr-only" aria-live="polite">{save === "saving" ? "Salvando" : save === "error" ? "Erro ao salvar" : ""}</span>
-      <InventoryDetailFields values={{ name: d.name ?? item.name, quantity: qty, brand: d.inventory_brand ?? "", condition: d.inventory_condition ?? null, notes: d.inventory_internal_notes ?? "" }} onChange={(patch) => {
-        if (patch.quantity !== undefined) setQty(patch.quantity);
-        setD({ ...d, ...(patch.name !== undefined ? { name: patch.name } : {}), ...(patch.brand !== undefined ? { inventory_brand: patch.brand } : {}), ...(patch.condition !== undefined ? { inventory_condition: patch.condition } : {}), ...(patch.notes !== undefined ? { inventory_internal_notes: patch.notes } : {}) });
-      }} actions={<>
-        {err && (
-          <p
-            role="alert"
-            className="text-xs text-destructive"
-          >
-            {err}
-          </p>
-        )}
-        <div className="flex flex-wrap gap-2 pt-1">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setSave("saving");
-              setErr(null);
-              void onDuplicate().catch((e) => {
-                setErr((e as Error).message || "Não foi possível duplicar.");
-                setSave("error");
-              });
-            }}
-          >
-            <Copy className="size-3.5" /> Duplicar item
-          </Button>
-          {canRemove && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                if (confirm(`Remover "${item.name}"?`))
-                  void onRemove()
-                    .then(onClose)
-                    .catch((e) => {
-                      setErr((e as Error).message);
-                      setSave("error");
-                    });
-              }}
-            >
-              <Trash2 className="size-3.5" /> Excluir
-            </Button>
-          )}
-        </div>
-      </>} />
+    <div className="space-y-3" data-testid="inventory-inline-details">
+      <span className="sr-only" aria-live="polite">
+        {save === "saving" ? "Salvando" : save === "error" ? "Erro ao salvar" : ""}
+      </span>
+      <InventoryDetailFields
+        values={{
+          name: d.name ?? item.name,
+          quantity: qty,
+          brand: d.inventory_brand ?? "",
+          condition: d.inventory_condition ?? null,
+          notes: d.inventory_internal_notes ?? "",
+        }}
+        onChange={(patch) => {
+          if (patch.quantity !== undefined) setQty(patch.quantity);
+          setD({
+            ...d,
+            ...(patch.name !== undefined ? { name: patch.name } : {}),
+            ...(patch.brand !== undefined ? { inventory_brand: patch.brand } : {}),
+            ...(patch.condition !== undefined ? { inventory_condition: patch.condition } : {}),
+            ...(patch.notes !== undefined ? { inventory_internal_notes: patch.notes } : {}),
+          });
+        }}
+        actions={
+          <>
+            {err && (
+              <p role="alert" className="text-xs text-destructive">
+                {err}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setSave("saving");
+                  setErr(null);
+                  void onDuplicate().catch((e) => {
+                    setErr((e as Error).message || "Não foi possível duplicar.");
+                    setSave("error");
+                  });
+                }}
+              >
+                <Copy className="size-3.5" /> Duplicar item
+              </Button>
+              {canRemove && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    if (confirm(`Remover "${item.name}"?`))
+                      void onRemove()
+                        .then(onClose)
+                        .catch((e) => {
+                          setErr((e as Error).message);
+                          setSave("error");
+                        });
+                  }}
+                >
+                  <Trash2 className="size-3.5" /> Excluir
+                </Button>
+              )}
+            </div>
+          </>
+        }
+      />
     </div>
   ) : null;
 }

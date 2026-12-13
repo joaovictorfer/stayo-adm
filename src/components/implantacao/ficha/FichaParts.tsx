@@ -1,4 +1,14 @@
-import { Building2, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, FileText, History, LayoutDashboard, UserRound } from "lucide-react";
+import {
+  Building2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCheck,
+  FileText,
+  History,
+  LayoutDashboard,
+  UserRound,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { FICHA_SECTIONS, type FichaSection } from "../../../lib/ficha-next-action";
@@ -35,8 +45,14 @@ export function FichaNav({
   }
   return (
     <div className="flex flex-col gap-5">
-      <nav aria-label="Seções da ficha" className="-mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none] lg:mx-0 lg:overflow-visible lg:px-0">
-        <ul className="flex min-w-max gap-1 rounded-xl border bg-white p-1 lg:min-w-0" style={{ borderColor: "var(--stayo-border)" }}>
+      <nav
+        aria-label="Seções da ficha"
+        className="-mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none] lg:mx-0 lg:overflow-visible lg:px-0"
+      >
+        <ul
+          className="flex min-w-max gap-1 rounded-xl border bg-white p-1 lg:min-w-0"
+          style={{ borderColor: "var(--stayo-border)" }}
+        >
           {FICHA_SECTIONS.map((s) => {
             const active = s.id === current;
             const I = SECTION_ICONS[s.id];
@@ -48,12 +64,23 @@ export function FichaNav({
                   ref={active ? centerTabHorizontally : undefined}
                   onClick={() => onChange(s.id)}
                   className="relative flex min-h-11 w-full items-center justify-center gap-2 rounded-lg px-3 text-sm transition hover:bg-[var(--stayo-bg)]"
-                  style={active ? { backgroundColor: "var(--stayo-navy)", color: "var(--stayo-surface)", fontWeight: 600 } : { color: "var(--stayo-ink-muted)", fontWeight: 500 }}
+                  style={
+                    active
+                      ? {
+                          backgroundColor: "var(--stayo-navy)",
+                          color: "var(--stayo-surface)",
+                          fontWeight: 600,
+                        }
+                      : { color: "var(--stayo-ink-muted)", fontWeight: 500 }
+                  }
                 >
                   <I className="size-4 shrink-0" aria-hidden />
                   <span className="whitespace-nowrap">{s.label}</span>
                   {badges[s.id] && (
-                    <span className="rounded-full px-1.5 text-[11px] font-semibold" style={{ backgroundColor: "var(--stayo-bg)", color: "var(--stayo-navy)" }}>
+                    <span
+                      className="rounded-full px-1.5 text-[11px] font-semibold"
+                      style={{ backgroundColor: "var(--stayo-bg)", color: "var(--stayo-navy)" }}
+                    >
                       {badges[s.id]}
                     </span>
                   )}
@@ -64,12 +91,22 @@ export function FichaNav({
         </ul>
       </nav>
       <div className="flex items-center gap-3">
-        <span className="grid size-12 shrink-0 place-items-center rounded-xl" style={{ backgroundColor: "var(--stayo-bg)", color: "var(--stayo-navy)" }}>
+        <span
+          className="grid size-12 shrink-0 place-items-center rounded-xl"
+          style={{ backgroundColor: "var(--stayo-bg)", color: "var(--stayo-navy)" }}
+        >
           <Icon className="size-6" aria-hidden />
         </span>
         <div className="min-w-0">
-          <p className="text-xs" style={muted}>Etapa {idx + 1} de {FICHA_SECTIONS.length}</p>
-          <p className="truncate font-[Outfit] text-2xl font-semibold" style={{ color: "var(--stayo-navy)" }}>{FICHA_SECTIONS[idx]?.label}</p>
+          <p className="text-xs" style={muted}>
+            Etapa {idx + 1} de {FICHA_SECTIONS.length}
+          </p>
+          <p
+            className="truncate font-[Outfit] text-2xl font-semibold"
+            style={{ color: "var(--stayo-navy)" }}
+          >
+            {FICHA_SECTIONS[idx]?.label}
+          </p>
         </div>
       </div>
     </div>
@@ -120,7 +157,11 @@ export function DomainHub({ rows, intro }: { rows: HubRow[]; intro?: ReactNode }
                   className="block truncate text-sm"
                   style={{
                     color:
-                      r.tone === "danger" ? "var(--stayo-danger)" : r.tone === "ok" ? "var(--stayo-forest)" : "var(--stayo-ink-muted)",
+                      r.tone === "danger"
+                        ? "var(--stayo-danger)"
+                        : r.tone === "ok"
+                          ? "var(--stayo-forest)"
+                          : "var(--stayo-ink-muted)",
                   }}
                 >
                   {r.summary}
@@ -136,11 +177,26 @@ export function DomainHub({ rows, intro }: { rows: HubRow[]; intro?: ReactNode }
 }
 
 /** Bloco recolhível — fechado por padrão. */
-export function Collapsible({ title, summary, children, defaultOpen = false }: { title: string; summary?: ReactNode; children: ReactNode; defaultOpen?: boolean }) {
+export function Collapsible({
+  title,
+  summary,
+  children,
+  defaultOpen = false,
+}: {
+  title: string;
+  summary?: ReactNode;
+  children: ReactNode;
+  defaultOpen?: boolean;
+}) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <section className="overflow-hidden rounded-[var(--radius-card)] border" style={surface}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex min-h-14 w-full items-center gap-3 px-4 text-left">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex min-h-14 w-full items-center gap-3 px-4 text-left"
+      >
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold">{title}</span>
           {summary && (
@@ -149,7 +205,10 @@ export function Collapsible({ title, summary, children, defaultOpen = false }: {
             </span>
           )}
         </span>
-        <ChevronDown className={`size-4 shrink-0 transition ${open ? "rotate-180" : ""}`} style={muted} />
+        <ChevronDown
+          className={`size-4 shrink-0 transition ${open ? "rotate-180" : ""}`}
+          style={muted}
+        />
       </button>
       {open && (
         <div className="border-t p-4" style={{ borderColor: "var(--stayo-border)" }}>
@@ -161,14 +220,34 @@ export function Collapsible({ title, summary, children, defaultOpen = false }: {
 }
 
 /** Bloco compacto clicável da Visão geral. */
-export function OverviewCard({ title, lines, onOpen }: { title: string; lines: Array<string | null | undefined>; onOpen: () => void }) {
+export function OverviewCard({
+  title,
+  lines,
+  onOpen,
+}: {
+  title: string;
+  lines: Array<string | null | undefined>;
+  onOpen: () => void;
+}) {
   return (
-    <button type="button" onClick={onOpen} className="flex flex-col gap-1 rounded-[var(--radius-card)] border p-4 text-left transition hover:border-[var(--stayo-forest)]" style={surface}>
-      <span className="flex items-center justify-between text-xs font-semibold uppercase tracking-[0.12em]" style={muted}>
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex flex-col gap-1 rounded-[var(--radius-card)] border p-4 text-left transition hover:border-[var(--stayo-forest)]"
+      style={surface}
+    >
+      <span
+        className="flex items-center justify-between text-xs font-semibold uppercase tracking-[0.12em]"
+        style={muted}
+      >
         {title} <ChevronRight className="size-4" />
       </span>
       {lines.filter(Boolean).map((l, i) => (
-        <span key={i} className={i === 0 ? "font-semibold" : "text-sm"} style={i === 0 ? undefined : muted}>
+        <span
+          key={i}
+          className={i === 0 ? "font-semibold" : "text-sm"}
+          style={i === 0 ? undefined : muted}
+        >
           {l}
         </span>
       ))}

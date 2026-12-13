@@ -3,11 +3,27 @@ import type { PendingEntry } from "./FichaSummary";
 import type { FichaSection } from "../../../lib/ficha-next-action";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Banknote, ChevronDown, ChevronRight, ExternalLink, FileText, History, Pencil, Settings2 } from "lucide-react";
+import {
+  Banknote,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  FileText,
+  History,
+  Pencil,
+  Settings2,
+} from "lucide-react";
 import { useImperativeHandle, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -40,7 +56,16 @@ import {
 import { formatBRL } from "../../../lib/money";
 import { ImplementationDecisionsPanel } from "../ImplementationDecisionsPanel";
 import { ProposalTab } from "../ProposalTab";
-import { STANDARD_KEYS, STANDARD_LABELS, conditionsComplete, formatStandardValue, initialStandardPatch, resetToStandardPatch, standardExceptions, type StandardKey } from "../../../lib/commercial-standard";
+import {
+  STANDARD_KEYS,
+  STANDARD_LABELS,
+  conditionsComplete,
+  formatStandardValue,
+  initialStandardPatch,
+  resetToStandardPatch,
+  standardExceptions,
+  type StandardKey,
+} from "../../../lib/commercial-standard";
 import { INITIAL_CLEANING_CHOICES } from "../../../lib/contract-conditions";
 import { ContractDocumentDialog } from "./ContractDocumentDialog";
 import { AuthorizationLetterDialog } from "./AuthorizationLetterDialog";
@@ -48,7 +73,11 @@ import { AuthorizationLetterDialog } from "./AuthorizationLetterDialog";
 const muted = { color: "var(--stayo-ink-muted)" };
 const navy = { color: "var(--stayo-navy)" };
 const border = { borderColor: "var(--stayo-border)" };
-const display = { fontFamily: "Outfit, var(--stayo-font-ui), sans-serif", letterSpacing: "-0.01em", color: "var(--stayo-navy)" };
+const display = {
+  fontFamily: "Outfit, var(--stayo-font-ui), sans-serif",
+  letterSpacing: "-0.01em",
+  color: "var(--stayo-navy)",
+};
 const TBD = "A definir";
 
 type Row = {
@@ -72,9 +101,18 @@ const POP_TITLE: Record<Pop, [string, string]> = {
 
 function Block({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
-    <section className="overflow-hidden rounded-2xl border bg-white shadow-[0_1px_2px_rgba(11,49,80,0.04),0_8px_24px_-16px_rgba(11,49,80,0.18)]" style={border}>
-      <h3 className="flex items-center gap-3 border-b px-4 py-3 text-base font-semibold sm:px-5" style={{ ...border, ...display, backgroundColor: "var(--ficha-subtle)" }}>
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg" style={{ backgroundColor: "var(--ficha-icon-bg)", color: "var(--ficha-icon-fg)" }}>
+    <section
+      className="overflow-hidden rounded-2xl border bg-white shadow-[0_1px_2px_rgba(11,49,80,0.04),0_8px_24px_-16px_rgba(11,49,80,0.18)]"
+      style={border}
+    >
+      <h3
+        className="flex items-center gap-3 border-b px-4 py-3 text-base font-semibold sm:px-5"
+        style={{ ...border, ...display, backgroundColor: "var(--ficha-subtle)" }}
+      >
+        <span
+          className="grid size-8 shrink-0 place-items-center rounded-lg"
+          style={{ backgroundColor: "var(--ficha-icon-bg)", color: "var(--ficha-icon-fg)" }}
+        >
           {icon}
         </span>
         {title}
@@ -98,7 +136,12 @@ function ValueLine({
     <li className="border-b last:border-b-0" style={border}>
       {row.exception && row.exception.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 px-2 pt-2 text-[11px]">
-          <span className="rounded-full px-2 py-0.5 font-medium" style={{ backgroundColor: "var(--ficha-pending-bg)", color: "var(--ficha-pending-fg)" }}>Exceção deste imóvel</span>
+          <span
+            className="rounded-full px-2 py-0.5 font-medium"
+            style={{ backgroundColor: "var(--ficha-pending-bg)", color: "var(--ficha-pending-fg)" }}
+          >
+            Exceção deste imóvel
+          </span>
           <button
             type="button"
             className="min-h-8 underline underline-offset-2"
@@ -115,17 +158,43 @@ function ValueLine({
         aria-label={`Editar ${row.label}`}
         className="group grid min-h-14 w-full grid-cols-[1fr_auto] items-center gap-x-3 gap-y-0.5 rounded-lg px-2 py-2.5 text-left text-sm transition-colors hover:bg-[var(--ficha-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--stayo-navy)]/30 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]"
       >
-        <span className="text-xs font-medium uppercase tracking-wide sm:text-sm sm:normal-case sm:tracking-normal" style={muted}>{row.label}</span>
+        <span
+          className="text-xs font-medium uppercase tracking-wide sm:text-sm sm:normal-case sm:tracking-normal"
+          style={muted}
+        >
+          {row.label}
+        </span>
         <span className="col-start-1 row-start-2 flex min-w-0 flex-col sm:col-start-2 sm:row-start-1">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-[0.95rem] font-semibold tabular-nums" style={row.value ? navy : { color: "var(--ficha-pending-fg)" }}>{value}</span>
+            <span
+              className="truncate text-[0.95rem] font-semibold tabular-nums"
+              style={row.value ? navy : { color: "var(--ficha-pending-fg)" }}
+            >
+              {value}
+            </span>
             {row.paid && (
-              <span className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ backgroundColor: "var(--stayo-forest-soft)", color: "var(--stayo-forest)" }}>Pago</span>
+              <span
+                className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                style={{
+                  backgroundColor: "var(--stayo-forest-soft)",
+                  color: "var(--stayo-forest)",
+                }}
+              >
+                Pago
+              </span>
             )}
           </span>
-          {row.detail && row.detail !== row.value && <span className="truncate text-xs" style={muted}>{row.detail}</span>}
+          {row.detail && row.detail !== row.value && (
+            <span className="truncate text-xs" style={muted}>
+              {row.detail}
+            </span>
+          )}
         </span>
-        <span className="row-span-2 grid size-9 place-items-center rounded-full opacity-60 transition group-hover:bg-white group-hover:opacity-100 sm:row-span-1" style={navy} aria-hidden>
+        <span
+          className="row-span-2 grid size-9 place-items-center rounded-full opacity-60 transition group-hover:bg-white group-hover:opacity-100 sm:row-span-1"
+          style={navy}
+          aria-hidden
+        >
           <Pencil className="size-4" />
         </span>
       </button>
@@ -133,11 +202,18 @@ function ValueLine({
   );
 }
 
-
-type QuickKey = "administration_fee" | "turnover_cleaning_fee" | "initial_cleaning_fee" | "duration_months" | "implementation";
+type QuickKey =
+  | "administration_fee"
+  | "turnover_cleaning_fee"
+  | "initial_cleaning_fee"
+  | "duration_months"
+  | "implementation";
 type PaidMap = Record<string, { paid: boolean; paid_at?: string | null }>;
 
-const QUICK: Record<QuickKey, { title: string; kind: "percent" | "money" | "months" | "none"; payable: boolean }> = {
+const QUICK: Record<
+  QuickKey,
+  { title: string; kind: "percent" | "money" | "months" | "none"; payable: boolean }
+> = {
   administration_fee: { title: "Taxa de administração", kind: "percent", payable: false },
   turnover_cleaning_fee: { title: "Taxa de limpeza", kind: "money", payable: true },
   initial_cleaning_fee: { title: "Preparação inicial", kind: "money", payable: true },
@@ -229,7 +305,9 @@ function QuickEditDialog({
         </DialogHeader>
         <fieldset disabled={saving || blocked} className="flex flex-col gap-4">
           {field === "turnover_cleaning_fee" && (
-            <div className="flex flex-col gap-1.5"><Label>Quem paga</Label><div className="grid grid-cols-2 gap-2">
+            <div className="flex flex-col gap-1.5">
+              <Label>Quem paga</Label>
+              <div className="grid grid-cols-2 gap-2">
                 {(
                   [
                     ["guest", "Hóspede"],
@@ -246,10 +324,13 @@ function QuickEditDialog({
                     {l}
                   </Button>
                 ))}
-            </div></div>
+              </div>
+            </div>
           )}
           {field === "initial_cleaning_fee" && (
-            <div className="flex flex-col gap-1.5"><Label>Tipo de preparação</Label><div className="grid gap-2">
+            <div className="flex flex-col gap-1.5">
+              <Label>Tipo de preparação</Label>
+              <div className="grid gap-2">
                 {INITIAL_CLEANING_CHOICES.filter(
                   (o) => o.value !== "tbd" && o.value !== "other",
                 ).map((o) => (
@@ -263,7 +344,8 @@ function QuickEditDialog({
                     {o.label}
                   </Button>
                 ))}
-            </div></div>
+              </div>
+            </div>
           )}
           {cfg.kind === "money" && (
             <div className="flex flex-col gap-1.5">
@@ -273,7 +355,9 @@ function QuickEditDialog({
           )}
           {(cfg.kind === "percent" || cfg.kind === "months") && (
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="qe-value">{cfg.kind === "percent" ? "Percentual (%)" : "Meses"}</Label>
+              <Label htmlFor="qe-value">
+                {cfg.kind === "percent" ? "Percentual (%)" : "Meses"}
+              </Label>
               <Input
                 id="qe-value"
                 inputMode="decimal"
@@ -297,7 +381,10 @@ function QuickEditDialog({
           )}
           {cfg.payable && (
             <div className="flex flex-col gap-3 rounded-lg border p-3" style={border}>
-              <label className="flex items-center justify-between gap-3 text-sm font-medium" style={navy}>
+              <label
+                className="flex items-center justify-between gap-3 text-sm font-medium"
+                style={navy}
+              >
                 Já foi pago pelo proprietário
                 <Switch checked={paid} onCheckedChange={setPaid} />
               </label>
@@ -535,9 +622,14 @@ function CommercialWorkspace({
   const implTotal = preview.fee;
   const beforeReview = review?.published?.snapshot?.contractConditions;
   const priorConditions = beforeReview ? snapshotConditionsToRow(beforeReview) : null;
-  const cleaningFee = c?.turnover_cleaning_fee != null ? formatBRL(Number(c.turnover_cleaning_fee)) : null;
+  const cleaningFee =
+    c?.turnover_cleaning_fee != null ? formatBRL(Number(c.turnover_cleaning_fee)) : null;
   const initialOpt = c?.initial_cleaning_option as InitialCleaningOption | null | undefined;
-  const initial = initialOpt ? (initialOpt === "other" ? c?.initial_cleaning_other || "Outra condição" : INITIAL_CLEANING_LABELS[initialOpt]) : null;
+  const initial = initialOpt
+    ? initialOpt === "other"
+      ? c?.initial_cleaning_other || "Outra condição"
+      : INITIAL_CLEANING_LABELS[initialOpt]
+    : null;
 
   const payer = c?.turnover_cleaning_payer as TurnoverPayer | null | undefined;
   const linen = LINEN_CHOICES.find((o) => o.value === c?.linen_mode)?.label ?? null;
@@ -548,10 +640,35 @@ function CommercialWorkspace({
     c?.initial_cleaning_fee != null ? formatBRL(Number(c.initial_cleaning_fee)) : null;
   const items = preview.source?.items ?? [];
   const values: Row[] = [
-    { label: "Taxa de administração", value: formatPercent(c?.administration_fee), quick: "administration_fee", exception: exc.filter((k) => k === "administration_fee") },
-    { label: "Vigência", value: c?.duration_months ? `${Number(c.duration_months) * 30} dias` : null, quick: "duration_months", exception: exc.filter((k) => k === "duration_months") },
-    { label: "Limpeza das hospedagens", value: cleaningFee, detail: payer ? (payer === "guest" ? "Paga pelo hóspede" : "Paga pelo proprietário") : null, quick: "turnover_cleaning_fee", paid: paidMap["turnover_cleaning_fee"]?.paid, exception: exc.filter((k) => k === "turnover_cleaning_fee" || k === "turnover_cleaning_payer") },
-    { label: "Preparação inicial", value: [initial, initialFee].filter(Boolean).join(" · ") || null, quick: "initial_cleaning_fee", paid: paidMap["initial_cleaning_fee"]?.paid, exception: exc.filter((k) => k === "initial_cleaning_option") },
+    {
+      label: "Taxa de administração",
+      value: formatPercent(c?.administration_fee),
+      quick: "administration_fee",
+      exception: exc.filter((k) => k === "administration_fee"),
+    },
+    {
+      label: "Vigência",
+      value: c?.duration_months ? `${Number(c.duration_months) * 30} dias` : null,
+      quick: "duration_months",
+      exception: exc.filter((k) => k === "duration_months"),
+    },
+    {
+      label: "Limpeza das hospedagens",
+      value: cleaningFee,
+      detail: payer ? (payer === "guest" ? "Paga pelo hóspede" : "Paga pelo proprietário") : null,
+      quick: "turnover_cleaning_fee",
+      paid: paidMap["turnover_cleaning_fee"]?.paid,
+      exception: exc.filter(
+        (k) => k === "turnover_cleaning_fee" || k === "turnover_cleaning_payer",
+      ),
+    },
+    {
+      label: "Preparação inicial",
+      value: [initial, initialFee].filter(Boolean).join(" · ") || null,
+      quick: "initial_cleaning_fee",
+      paid: paidMap["initial_cleaning_fee"]?.paid,
+      exception: exc.filter((k) => k === "initial_cleaning_option"),
+    },
     {
       label: "Valor de implantação",
       value: implTotal != null ? formatBRL(Number(implTotal)) : null,
@@ -573,7 +690,16 @@ function CommercialWorkspace({
   ];
   const services: Row[] = [
     { label: "Enxoval", value: linen, detail: c?.linen_notes, open: "decisions" },
-    { label: "Escopo da assessoria", value: c?.advisory_mode === "implementation_only" ? "Apenas implantação" : c?.advisory_mode === "full" ? "Assessoria completa" : null, open: "decisions" },
+    {
+      label: "Escopo da assessoria",
+      value:
+        c?.advisory_mode === "implementation_only"
+          ? "Apenas implantação"
+          : c?.advisory_mode === "full"
+            ? "Assessoria completa"
+            : null,
+      open: "decisions",
+    },
     {
       label: "Objeto e responsabilidades",
       value: preview.partnershipObject ? "Definido" : null,
@@ -582,13 +708,18 @@ function CommercialWorkspace({
     },
   ];
 
-  const stepIcon = { owner: UserRound, doc: FileText, home: House, list: ListChecks } as Record<string, typeof FileText>;
+  const stepIcon = { owner: UserRound, doc: FileText, home: House, list: ListChecks } as Record<
+    string,
+    typeof FileText
+  >;
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-4">
       <div className="flex min-w-0 flex-col gap-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
           <div className="min-w-0">
-            <h2 className="text-xl font-semibold sm:text-[1.75rem]" style={display}>Condições comerciais</h2>
+            <h2 className="text-xl font-semibold sm:text-[1.75rem]" style={display}>
+              Condições comerciais
+            </h2>
             <p className="text-sm sm:text-base" style={muted}>
               Rascunho interno.{" "}
               {snap ? `Versão publicada v${snap.version}.` : "Nenhuma versão publicada."}
@@ -599,7 +730,12 @@ function CommercialWorkspace({
               <ContractDocumentDialog implementationId={implementationId} conditions={q.data} />
             )}
             <AuthorizationLetterDialog implementationId={implementationId} />
-            <button type="button" onClick={onHistory} className="flex h-10 flex-1 items-center justify-between gap-2 rounded-lg border bg-white px-3 text-sm sm:flex-none" style={{ ...border, ...navy }}>
+            <button
+              type="button"
+              onClick={onHistory}
+              className="flex h-10 flex-1 items-center justify-between gap-2 rounded-lg border bg-white px-3 text-sm sm:flex-none"
+              style={{ ...border, ...navy }}
+            >
               Histórico <ChevronDown className="ml-3 size-4" />
             </button>
           </div>
@@ -868,37 +1004,75 @@ function CommercialWorkspace({
             >
               <ListChecks className="size-4" />
             </span>
-            <h3 className="text-lg font-semibold" style={display}>Próximos passos</h3>
+            <h3 className="text-lg font-semibold" style={display}>
+              Próximos passos
+            </h3>
           </div>
           {nextSteps.length === 0 ? (
-            <p className="border-b py-4 text-sm" style={{ ...border, ...muted }}>Nenhuma pendência no momento.</p>
+            <p className="border-b py-4 text-sm" style={{ ...border, ...muted }}>
+              Nenhuma pendência no momento.
+            </p>
           ) : (
             nextSteps.map((p) => {
               const Icon = stepIcon[p.icon] ?? FileText;
               return (
-                <button key={p.id} type="button" onClick={() => onGoSection(p.section)} className="flex min-h-[4.5rem] w-full items-center gap-3 border-b py-3 text-left" style={border}>
-                  <span className="grid size-9 shrink-0 place-items-center rounded-full" style={{ backgroundColor: "var(--ficha-subtle)", ...navy }}>
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => onGoSection(p.section)}
+                  className="flex min-h-[4.5rem] w-full items-center gap-3 border-b py-3 text-left"
+                  style={border}
+                >
+                  <span
+                    className="grid size-9 shrink-0 place-items-center rounded-full"
+                    style={{ backgroundColor: "var(--ficha-subtle)", ...navy }}
+                  >
                     <Icon className="size-4" />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-semibold" style={navy}>{p.title}</span>
+                      <span className="text-sm font-semibold" style={navy}>
+                        {p.title}
+                      </span>
                       {p.chip ? (
-                        <span className="rounded-full px-2.5 py-0.5 text-xs" style={{ backgroundColor: "var(--ficha-pending-bg)", color: "var(--ficha-pending-fg)" }}>{p.chip}</span>
+                        <span
+                          className="rounded-full px-2.5 py-0.5 text-xs"
+                          style={{
+                            backgroundColor: "var(--ficha-pending-bg)",
+                            color: "var(--ficha-pending-fg)",
+                          }}
+                        >
+                          {p.chip}
+                        </span>
                       ) : null}
                     </span>
-                    <span className="mt-0.5 block text-xs" style={muted}>{p.detail}</span>
+                    <span className="mt-0.5 block text-xs" style={muted}>
+                      {p.detail}
+                    </span>
                   </span>
                   <ChevronRight className="size-4 shrink-0" style={navy} />
                 </button>
               );
             })
           )}
-          <button type="button" onClick={onHistory} className="flex min-h-12 w-full items-center gap-3 text-left text-sm" style={navy}>
-            <History className="size-4" /> <span className="underline underline-offset-2">Ver histórico de alterações</span>
+          <button
+            type="button"
+            onClick={onHistory}
+            className="flex min-h-12 w-full items-center gap-3 text-left text-sm"
+            style={navy}
+          >
+            <History className="size-4" />{" "}
+            <span className="underline underline-offset-2">Ver histórico de alterações</span>
           </button>
-          <Link to="/portal/previa/$id" params={{ id: implementationId }} target="_blank" className="flex min-h-10 items-center gap-3 text-sm" style={muted}>
-            <ExternalLink className="size-4" /> <span className="underline underline-offset-2">Ver como proprietário</span>
+          <Link
+            to="/portal/previa/$id"
+            params={{ id: implementationId }}
+            target="_blank"
+            className="flex min-h-10 items-center gap-3 text-sm"
+            style={muted}
+          >
+            <ExternalLink className="size-4" />{" "}
+            <span className="underline underline-offset-2">Ver como proprietário</span>
           </Link>
         </section>
       </aside>
