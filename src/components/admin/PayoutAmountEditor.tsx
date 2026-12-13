@@ -3,85 +3,255 @@ import { Pencil, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { MoneyInput, MoneyCentsInput, parseMoneyText, formatMoneyText } from "@/components/ui/money-input";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { adjustPayoutAmounts, PAYOUT_FIELD_LABEL, type PayoutAmountField } from "@/lib/api/core-client";
+import {
+  MoneyInput,
+  MoneyCentsInput,
+  parseMoneyText,
+  formatMoneyText,
+} from "@/components/ui/money-input";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import {
+  adjustPayoutAmounts,
+  PAYOUT_FIELD_LABEL,
+  type PayoutAmountField,
+} from "@/lib/api/core-client";
 
 const toCents = parseMoneyText;
 
-type Row = { id: string; reservation_code?: string | null; guest_name: string; payout_flow: string; missing_amounts?: string[] | null; manual_amounts?: string[] | null;
-  gross_cents: number; cleaning_cents: number; platform_fee_cents: number; owner_direct_cents: number };
+type Row = {
+  id: string;
+  reservation_code?: string | null;
+  guest_name: string;
+  payout_flow: string;
+  missing_amounts?: string[] | null;
+  manual_amounts?: string[] | null;
+  gross_cents: number;
+  cleaning_cents: number;
+  platform_fee_cents: number;
+  owner_direct_cents: number;
+};
 
-export function PayoutAmountEditor({ row, onSaved, feePercent }: { row: Row; onSaved: () => void; feePercent: number | null }) {
+export function PayoutAmountEditor({
+  row,
+  onSaved,
+  feePercent,
+}: {
+  row: Row;
+  onSaved: () => void;
+  feePercent: number | null;
+}) {
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
   const missing = new Set(row.missing_amounts ?? []);
   // Só os campos que vieram sem valor (ou já lançados manualmente) são editáveis aqui.
   const editable = new Set([...(row.missing_amounts ?? []), ...(row.manual_amounts ?? [])]);
   // Total, limpeza e taxa do canal sempre aparecem para compor o líquido; recebimento direto só quando pendente/manual.
-  const fields = (["gross", "cleaning", "platform_fee", ...(row.payout_flow === "platform_auto" ? ["owner_direct"] : [])] as PayoutAmountField[]).filter(f => f !== "owner_direct" || editable.has(f));
-  const initial = () => Object.fromEntries(fields.map(f => [f, missing.has(f) ? (f === "platform_fee" && row.payout_flow !== "platform_auto" ? "0,00" : "") : formatMoneyText((row as any)[`${f}_cents`])])) as Record<PayoutAmountField, string>;
+  const fields = (
+    [
+      "gross",
+      "cleaning",
+      "platform_fee",
+      ...(row.payout_flow === "platform_auto" ? ["owner_direct"] : []),
+    ] as PayoutAmountField[]
+  ).filter((f) => f !== "owner_direct" || editable.has(f));
+  const initial = () =>
+    Object.fromEntries(
+      fields.map((f) => [
+        f,
+        missing.has(f)
+          ? f === "platform_fee" && row.payout_flow !== "platform_auto"
+            ? "0,00"
+            : ""
+          : formatMoneyText((row as any)[`${f}_cents`]),
+      ]),
+    ) as Record<PayoutAmountField, string>;
   const [vals, setVals] = useState(initial);
   const [confirm, setConfirm] = useState<Record<PayoutAmountField, string>>({} as any);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const parsed = Object.fromEntries(fields.map(f => [f, toCents(vals[f] ?? "")])) as Record<PayoutAmountField, number | null>;
-  const cur = (f: PayoutAmountField) => fields.includes(f) ? parsed[f] : ((row as any)[`${f}_cents`] as number);
-  const pg = cur("gross"), pc = cur("cleaning"), pf = cur("platform_fee");
+  const parsed = Object.fromEntries(fields.map((f) => [f, toCents(vals[f] ?? "")])) as Record<
+    PayoutAmountField,
+    number | null
+  >;
+  const cur = (f: PayoutAmountField) =>
+    fields.includes(f) ? parsed[f] : ((row as any)[`${f}_cents`] as number);
+  const pg = cur("gross"),
+    pc = cur("cleaning"),
+    pf = cur("platform_fee");
   const net = pg === null || pc === null || pf === null ? null : Math.max(0, pg - pc - pf);
   const stayoPart =
     net === null || feePercent === null ? null : Math.round((net * feePercent) / 100);
-  const brl = (c: number | null) => c === null ? "—" : (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-  const step1Ok = fields.every(f => parsed[f] !== null) && reason.trim().length >= 5;
-  const confirmParsed = Object.fromEntries(fields.map(f => [f, toCents(confirm[f] ?? "")])) as Record<PayoutAmountField, number | null>;
-  const mismatch = fields.filter(f => (confirm[f] ?? "") !== "" && confirmParsed[f] !== parsed[f]);
-  const step2Ok = fields.every(f => confirmParsed[f] !== null && confirmParsed[f] === parsed[f]);
+  const brl = (c: number | null) =>
+    c === null ? "—" : (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  const step1Ok = fields.every((f) => parsed[f] !== null) && reason.trim().length >= 5;
+  const confirmParsed = Object.fromEntries(
+    fields.map((f) => [f, toCents(confirm[f] ?? "")]),
+  ) as Record<PayoutAmountField, number | null>;
+  const mismatch = fields.filter(
+    (f) => (confirm[f] ?? "") !== "" && confirmParsed[f] !== parsed[f],
+  );
+  const step2Ok = fields.every((f) => confirmParsed[f] !== null && confirmParsed[f] === parsed[f]);
 
-  const reset = () => { setStep(1); setVals(initial()); setConfirm({} as any); setReason(""); };
+  const reset = () => {
+    setStep(1);
+    setVals(initial());
+    setConfirm({} as any);
+    setReason("");
+  };
   const save = async () => {
     setBusy(true);
     try {
-      const a = Object.fromEntries(fields.map(f => [f, parsed[f]!]));
+      const a = Object.fromEntries(fields.map((f) => [f, parsed[f]!]));
       const c = a;
       const r = await adjustPayoutAmounts(row.id, a, c, reason.trim());
-      toast.success(r.changed ? "Valores salvos e registrados na ficha do imóvel." : "Nenhum valor foi alterado.");
-      setOpen(false); reset(); onSaved();
-    } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+      toast.success(
+        r.changed
+          ? "Valores salvos e registrados na ficha do imóvel."
+          : "Nenhum valor foi alterado.",
+      );
+      setOpen(false);
+      reset();
+      onSaved();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const isManual = (row.manual_amounts ?? []).length > 0;
-  return <>
-    <Button variant="ghost" size="icon" type="button" aria-label="Lançar valores manualmente" title={isManual ? "Valores lançados manualmente — editar" : "Lançar valores manualmente"}
-      onClick={() => { reset(); setOpen(true); }} className={missing.size ? "text-destructive hover:text-destructive" : "text-muted-foreground"}><Pencil size={16} /></Button>
-    <Dialog open={open} onOpenChange={o => { if (!busy) setOpen(o); }}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>Lançar valores · {row.reservation_code || "Reserva"}</DialogTitle>
-          <DialogDescription>{row.guest_name}. Informe os valores e o motivo da alteração.</DialogDescription>
-        </DialogHeader>
-        {step === 1 ? <div className="space-y-3">
-          {fields.map(f => <label key={f} className="block text-sm"><span className="mb-1 flex justify-between font-medium">{PAYOUT_FIELD_LABEL[f]}{missing.has(f) && <span className="text-xs text-destructive">Não informado</span>}</span>
-            <MoneyInput value={vals[f] ?? ""} onValueChange={t => setVals(v => ({ ...v, [f]: t }))} aria-invalid={vals[f] !== "" && parsed[f] === null} /></label>)}
-          <div className="grid grid-cols-3 gap-2 rounded-md bg-muted p-3 text-xs" aria-live="polite">
-            <div><span className="block text-muted-foreground">Valor líquido</span><strong className="text-sm tabular-nums">{brl(net)}</strong></div>
-            <div><span className="block text-muted-foreground">STAYO · {feePercent === null ? "a confirmar" : `${feePercent}%`}</span><strong className="text-sm tabular-nums">{brl(stayoPart)}</strong></div>
-            <div><span className="block text-muted-foreground">Proprietário · {feePercent === null ? "a confirmar" : `${100 - feePercent}%`}</span><strong className="text-sm tabular-nums">{brl(net === null || stayoPart === null ? null : net - stayoPart)}</strong></div>
-            <p className="col-span-3 text-muted-foreground">A taxa de limpeza e a taxa do canal ficam só aqui; a tela e o relatório mostram apenas o valor líquido dividido.</p>
-          </div>
-          <label className="block text-sm"><span className="mb-1 block font-medium">Motivo da alteração</span>
-            <Input maxLength={500} placeholder="Ex.: conforme extrato do Airbnb de 16/10" value={reason} onChange={e => setReason(e.target.value)} /></label>
-        </div> : <div className="space-y-3">
-          {fields.map(f => <label key={f} className="block text-sm"><span className="mb-1 block font-medium">Confirme: {PAYOUT_FIELD_LABEL[f]}</span>
-            <Input inputMode="decimal" placeholder="Digite novamente" autoComplete="off" onPaste={e => e.preventDefault()} value={confirm[f] ?? ""} onChange={e => setConfirm(v => ({ ...v, [f]: e.target.value }))} aria-invalid={mismatch.includes(f)} />
-            {mismatch.includes(f) && <span className="mt-1 block text-xs text-destructive">Não confere com o valor digitado no passo 1.</span>}</label>)}
-          <p className="flex gap-2 rounded-md bg-muted p-3 text-xs text-muted-foreground"><ShieldCheck size={16} className="shrink-0" />O ajuste fica salvo no banco, aparece no histórico da ficha do imóvel e não é apagado pela sincronização com o Guia STAYO.</p>
-        </div>}
-        <DialogFooter className="gap-2">
-          {step === 2 && <Button variant="outline" type="button" disabled={busy} onClick={() => setStep(1)}>Voltar</Button>}
-          <Button type="button" disabled={!step1Ok || busy} onClick={save}>{busy ? "Salvando…" : "Salvar"}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  </>;
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon"
+        type="button"
+        aria-label="Lançar valores manualmente"
+        title={isManual ? "Valores lançados manualmente — editar" : "Lançar valores manualmente"}
+        onClick={() => {
+          reset();
+          setOpen(true);
+        }}
+        className={
+          missing.size ? "text-destructive hover:text-destructive" : "text-muted-foreground"
+        }
+      >
+        <Pencil size={16} />
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={(o) => {
+          if (!busy) setOpen(o);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Lançar valores · {row.reservation_code || "Reserva"}</DialogTitle>
+            <DialogDescription>
+              {row.guest_name}. Informe os valores e o motivo da alteração.
+            </DialogDescription>
+          </DialogHeader>
+          {step === 1 ? (
+            <div className="space-y-3">
+              {fields.map((f) => (
+                <label key={f} className="block text-sm">
+                  <span className="mb-1 flex justify-between font-medium">
+                    {PAYOUT_FIELD_LABEL[f]}
+                    {missing.has(f) && (
+                      <span className="text-xs text-destructive">Não informado</span>
+                    )}
+                  </span>
+                  <MoneyInput
+                    value={vals[f] ?? ""}
+                    onValueChange={(t) => setVals((v) => ({ ...v, [f]: t }))}
+                    aria-invalid={vals[f] !== "" && parsed[f] === null}
+                  />
+                </label>
+              ))}
+              <div
+                className="grid grid-cols-3 gap-2 rounded-md bg-muted p-3 text-xs"
+                aria-live="polite"
+              >
+                <div>
+                  <span className="block text-muted-foreground">Valor líquido</span>
+                  <strong className="text-sm tabular-nums">{brl(net)}</strong>
+                </div>
+                <div>
+                  <span className="block text-muted-foreground">
+                    STAYO · {feePercent === null ? "a confirmar" : `${feePercent}%`}
+                  </span>
+                  <strong className="text-sm tabular-nums">{brl(stayoPart)}</strong>
+                </div>
+                <div>
+                  <span className="block text-muted-foreground">
+                    Proprietário · {feePercent === null ? "a confirmar" : `${100 - feePercent}%`}
+                  </span>
+                  <strong className="text-sm tabular-nums">
+                    {brl(net === null || stayoPart === null ? null : net - stayoPart)}
+                  </strong>
+                </div>
+                <p className="col-span-3 text-muted-foreground">
+                  A taxa de limpeza e a taxa do canal ficam só aqui; a tela e o relatório mostram
+                  apenas o valor líquido dividido.
+                </p>
+              </div>
+              <label className="block text-sm">
+                <span className="mb-1 block font-medium">Motivo da alteração</span>
+                <Input
+                  maxLength={500}
+                  placeholder="Ex.: conforme extrato do Airbnb de 16/10"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {fields.map((f) => (
+                <label key={f} className="block text-sm">
+                  <span className="mb-1 block font-medium">Confirme: {PAYOUT_FIELD_LABEL[f]}</span>
+                  <Input
+                    inputMode="decimal"
+                    placeholder="Digite novamente"
+                    autoComplete="off"
+                    onPaste={(e) => e.preventDefault()}
+                    value={confirm[f] ?? ""}
+                    onChange={(e) => setConfirm((v) => ({ ...v, [f]: e.target.value }))}
+                    aria-invalid={mismatch.includes(f)}
+                  />
+                  {mismatch.includes(f) && (
+                    <span className="mt-1 block text-xs text-destructive">
+                      Não confere com o valor digitado no passo 1.
+                    </span>
+                  )}
+                </label>
+              ))}
+              <p className="flex gap-2 rounded-md bg-muted p-3 text-xs text-muted-foreground">
+                <ShieldCheck size={16} className="shrink-0" />O ajuste fica salvo no banco, aparece
+                no histórico da ficha do imóvel e não é apagado pela sincronização com o Guia STAYO.
+              </p>
+            </div>
+          )}
+          <DialogFooter className="gap-2">
+            {step === 2 && (
+              <Button variant="outline" type="button" disabled={busy} onClick={() => setStep(1)}>
+                Voltar
+              </Button>
+            )}
+            <Button type="button" disabled={!step1Ok || busy} onClick={save}>
+              {busy ? "Salvando…" : "Salvar"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
 }
