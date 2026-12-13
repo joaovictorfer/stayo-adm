@@ -55,15 +55,7 @@ export function PayoutAmountEditor({
   const initial = (): Entry =>
     Object.fromEntries(
       fields.map(
-        (f) =>
-          [
-            f,
-            missing.has(f)
-              ? f === "platform_fee" && row.payout_flow !== "platform_auto"
-                ? "0,00"
-                : ""
-              : formatMoneyText(row[`${f}_cents` as const]),
-          ] as const,
+        (f) => [f, missing.has(f) ? "" : formatMoneyText(row[`${f}_cents` as const])] as const,
       ),
     );
   const [vals, setVals] = useState(initial);
@@ -169,9 +161,15 @@ export function PayoutAmountEditor({
                   </span>
                   <MoneyInput
                     value={vals[f] ?? ""}
+                    placeholder="Informe o valor"
                     onValueChange={(t) => setVals((v) => ({ ...v, [f]: t }))}
                     aria-invalid={vals[f] !== "" && parsed(f) === null}
                   />
+                  {f === "platform_fee" && missing.has(f) && (
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      Digite 0 apenas se confirmou que não houve taxa.
+                    </span>
+                  )}
                 </label>
               ))}
               <div

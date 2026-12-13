@@ -6,7 +6,7 @@ export type PayoutAmountField = z.infer<typeof amountField>;
 export const PAYOUT_FIELD_LABEL: Record<PayoutAmountField, string> = {
   gross: "Valor bruto da reserva",
   cleaning: "Taxa de limpeza",
-  platform_fee: "Taxa do canal (opcional)",
+  platform_fee: "Taxa do canal",
   owner_direct: "Recebido direto pelo proprietário",
 };
 
