@@ -1,3 +1,4 @@
+import { CoreReader } from "@/components/admin/CoreReader";
 import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { Mail, Phone, UserRound, Users } from "lucide-react";
@@ -18,7 +19,11 @@ export const Route = createFileRoute("/hospedes/")({
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  component: GuestsPage,
+  component: () => (
+    <CoreReader source="guests">
+      <GuestsPage />
+    </CoreReader>
+  ),
 });
 
 type Tab = "todos" | "contato" | "sem-contato";
