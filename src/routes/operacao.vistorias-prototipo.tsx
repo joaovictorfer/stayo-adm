@@ -293,7 +293,7 @@ function InspectionsPrototype() {
 
   const hasData = demo === "normal" || demo === "parcial";
   // Parcial: fonte de evidências/resultados de revisão indisponível.
-  const source = hasData ? DATA : [];
+  const source = useMemo(() => (hasData ? DATA : []), [hasData]);
   const list = useMemo(
     () =>
       source

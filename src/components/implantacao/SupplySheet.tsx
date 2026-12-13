@@ -144,8 +144,8 @@ export function SupplySheet({ implementationId }: SupplySheetProps) {
     },
   });
 
-  const items = itemsQuery.data ?? [];
-  const catalog = catalogQuery.data ?? [];
+  const items = useMemo(() => itemsQuery.data ?? [], [itemsQuery.data]);
+  const catalog = useMemo(() => catalogQuery.data ?? [], [catalogQuery.data]);
   const docCounts = docCountsQuery.data ?? {};
 
   const rooms = useMemo(() => {

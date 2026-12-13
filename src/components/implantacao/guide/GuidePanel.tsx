@@ -117,10 +117,10 @@ export function GuidePanel({
     onError: (e) => toast.error(e instanceof Error ? e.message : "Não foi possível marcar."),
   });
 
-  const items = q.data ?? [];
+  const items = useMemo(() => q.data ?? [], [q.data]);
   const categories = useMemo(
     () => sortCategories([...new Set(items.map((i) => i.category))], defaults),
-    [items],
+    [items, defaults],
   );
   const activeCategory = category ?? categories[0] ?? null;
   const summary = summarizeGuide(items.filter((i) => i.enabled).map(toRow));

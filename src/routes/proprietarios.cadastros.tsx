@@ -36,7 +36,7 @@ function OwnerSubmissionsPage() {
   const [filter, setFilter] = useState<Filter>("todos");
   const [q, setQ] = useState("");
   const implementations = useQuery(implementationsListQuery());
-  const items = implementations.data?.data ?? [];
+  const items = useMemo(() => implementations.data?.data ?? [], [implementations.data?.data]);
   const submissions = useQueries({
     queries: items.map((item) => ownerOnboardingSubmissionQuery(item.id)),
   });

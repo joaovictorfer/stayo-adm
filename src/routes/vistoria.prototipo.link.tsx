@@ -236,7 +236,6 @@ function FieldInspectionPrototype() {
     setQa(q.get("controles") === "1");
     const e = q.get("estado") as LinkState | null;
     if (e && STATES.some((x) => x.v === e)) applyState(e);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const applyState = (s: LinkState) => {

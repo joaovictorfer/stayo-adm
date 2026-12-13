@@ -348,7 +348,7 @@ function LinksPrototype() {
 
   const hasData = demo === "normal" || demo === "parcial";
   const partial = demo === "parcial";
-  const source = hasData ? DATA : [];
+  const source = useMemo(() => (hasData ? DATA : []), [hasData]);
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
     return source

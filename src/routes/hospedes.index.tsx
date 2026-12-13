@@ -50,7 +50,7 @@ function GuestsPage() {
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<Tab>("todos");
   const query = useQuery(guestsListQuery());
-  const data = query.data?.data ?? [];
+  const data = useMemo(() => query.data?.data ?? [], [query.data?.data]);
   const withContact = data.filter((g) => g.phone || g.email).length;
 
   const rows = useMemo(() => {

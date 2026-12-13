@@ -289,10 +289,10 @@ function TasksPrototype() {
   });
   const [selected, setSelected] = useState<Task | null>(null);
 
-  const hasData = demo === "normal" || demo === "parcial";
-  const source = hasData
-    ? TASKS.filter((t) => !(demo === "parcial" && t.kind === "manutencao"))
-    : [];
+  const source = useMemo(() => {
+    if (demo === "parcial") return TASKS.filter((t) => t.kind !== "manutencao");
+    return demo === "normal" ? TASKS : [];
+  }, [demo]);
 
   const list = useMemo(() => {
     const term = q.trim().toLowerCase();

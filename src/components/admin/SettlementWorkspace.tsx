@@ -28,13 +28,13 @@ export function SettlementWorkspace() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [selected, setSelected] = useState<Settlement | null>(null);
-  const data = query.data?.data ?? [];
+  const data = useMemo(() => query.data?.data ?? [], [query.data?.data]);
   const providers = useMemo(
     () =>
       Array.from(
         new Map(data.map((s) => [s.providerId, s.providerName ?? "Prestador não informado"])),
       ).sort((a, b) => a[1].localeCompare(b[1], "pt-BR")),
-    [query.data],
+    [data],
   );
   const rows = data.filter(
     (s) =>
