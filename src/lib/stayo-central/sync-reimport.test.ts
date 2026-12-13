@@ -682,7 +682,8 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
         })),
         from: vi.fn(() => ({ select: () => ({ not: async () => ({ data: [], error: null }) }) })),
       };
-      const request = importCentralOwners({ context: { supabase }, data: undefined });
+      const ownerInput = { context: { supabase }, data: undefined };
+      const request = importCentralOwners(ownerInput);
       if (role === "admin" || role === "super_admin") {
         await expect(request).resolves.toMatchObject({ linked: 0 });
       } else {
