@@ -4,7 +4,11 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { FileSignature } from "lucide-react";
-import { PortalEmptyState, PortalShell, PortalSkeleton } from "../components/portal/PortalExperience";
+import {
+  PortalEmptyState,
+  PortalShell,
+  PortalSkeleton,
+} from "../components/portal/PortalExperience";
 import { Button } from "../components/ui/button";
 import { proposalsStore } from "../lib/api/local-store";
 import {
@@ -33,7 +37,11 @@ const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <PortalShell width="medium" context="Proposta comercial" footer="Leia no seu tempo. Se surgir qualquer dúvida, conte com a equipe Stayo.">
+    <PortalShell
+      width="medium"
+      context="Proposta comercial"
+      footer="Leia no seu tempo. Se surgir qualquer dúvida, conte com a equipe Stayo."
+    >
       <div className="p-5 sm:p-8">{children}</div>
     </PortalShell>
   );
@@ -107,8 +115,14 @@ function ProposalView({
       a.click();
       URL.revokeObjectURL(url);
     },
-    onSuccess: () => toast.success("Proposta salva", { description: "O PDF está nos downloads do seu dispositivo." }),
-    onError: () => toast.error("Não foi possível gerar o PDF", { description: "Tente novamente em alguns instantes." }),
+    onSuccess: () =>
+      toast.success("Proposta salva", {
+        description: "O PDF está nos downloads do seu dispositivo.",
+      }),
+    onError: () =>
+      toast.error("Não foi possível gerar o PDF", {
+        description: "Tente novamente em alguns instantes.",
+      }),
   });
 
   const accept = useMutation({
@@ -141,9 +155,14 @@ function ProposalView({
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["proposals"] });
       await queryClient.invalidateQueries({ queryKey: ["initial-charges", implementationId] });
-      toast.success("Proposta aceita", { description: "Obrigado! Sua confirmação já foi registrada." });
+      toast.success("Proposta aceita", {
+        description: "Obrigado! Sua confirmação já foi registrada.",
+      });
     },
-    onError: () => toast.error("Não foi possível registrar o aceite", { description: "Nada foi alterado. Confira sua conexão e tente novamente." }),
+    onError: () =>
+      toast.error("Não foi possível registrar o aceite", {
+        description: "Nada foi alterado. Confira sua conexão e tente novamente.",
+      }),
   });
 
   if (proposalQ.isPending || implementationQ.isPending) {
@@ -157,7 +176,12 @@ function ProposalView({
   if (!proposal) {
     return (
       <Shell>
-        <PortalEmptyState icon={<FileSignature />} title="Sua proposta ainda não está disponível" description="A equipe Stayo está preparando os detalhes comerciais para apresentar tudo com clareza." nextStep="Quando a proposta for liberada, você poderá ler, baixar e registrar seu aceite por este acesso." />
+        <PortalEmptyState
+          icon={<FileSignature />}
+          title="Sua proposta ainda não está disponível"
+          description="A equipe Stayo está preparando os detalhes comerciais para apresentar tudo com clareza."
+          nextStep="Quando a proposta for liberada, você poderá ler, baixar e registrar seu aceite por este acesso."
+        />
       </Shell>
     );
   }
@@ -212,7 +236,8 @@ function ProposalView({
         {proposal.acceptedAt ? (
           <div className="portal-success-reveal flex flex-col gap-3">
             <p className="text-sm" style={{ color: "var(--stayo-success)" }}>
-              Tudo certo: proposta aceita{proposal.acceptedName ? ` por ${proposal.acceptedName}` : ""} em{" "}
+              Tudo certo: proposta aceita
+              {proposal.acceptedName ? ` por ${proposal.acceptedName}` : ""} em{" "}
               {new Date(proposal.acceptedAt).toLocaleString("pt-BR")}.
             </p>
             {charge ? (
@@ -272,7 +297,8 @@ function ProposalView({
               {accept.isPending ? "Registrando seu aceite..." : "Confirmar aceite"}
             </Button>
             <p className="text-[11px]" style={{ color: "var(--stayo-ink-muted)" }}>
-              Esta confirmação registra seu aceite comercial. O contrato será tratado separadamente pela equipe Stayo.
+              Esta confirmação registra seu aceite comercial. O contrato será tratado separadamente
+              pela equipe Stayo.
             </p>
           </div>
         )}
