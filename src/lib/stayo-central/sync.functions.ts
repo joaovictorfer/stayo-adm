@@ -48,7 +48,7 @@ export const syncCentralReservationsYear = createServerFn({ method: "POST" }).mi
 /** Importa apenas proprietários dos imóveis já vinculados; nunca sobrescreve dados do Admin. */
 export const importCentralOwners = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
   setResponseHeader("Cache-Control", "private, no-store");
-  const http = await gate(context);
+  const http = await gate(context, "owners");
   const { data: projects, error: projectsError } = await context.supabase.from("implementation_projects").select("id, owner_id, core_property_id, core_owner_id").not("core_property_id", "is", null);
   if (projectsError) throw new Error("Não foi possível ler os vínculos; importação interrompida.");
   if (!projects?.length) return { linkedProperties: 0, created: 0, linked: 0 };
