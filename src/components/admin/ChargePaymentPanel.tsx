@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { Check, Copy, CreditCard, ExternalLink, Loader2, QrCode } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,15 +12,17 @@ import {
 import { chargeTotals, type DemoCharge } from "@/lib/charge-prototype";
 import { formatBRL } from "@/lib/money";
 
-export function ChargePaymentPanel({
-  token,
-  charge,
-  onPaid,
-}: {
+type PanelProps = {
   token: string;
   charge: DemoCharge;
   onPaid: () => void;
-}) {
+};
+
+export function ChargePaymentPanel(props: PanelProps) {
+  return <PaymentSession key={props.token} {...props} />;
+}
+
+function PaymentSession({ token, charge, onPaid }: PanelProps) {
   const start = useServerFn(startChargePayment);
   const check = useServerFn(checkChargePayment);
   const totals = chargeTotals(charge.items);
@@ -37,29 +39,46 @@ export function ChargePaymentPanel({
   const [copied, setCopied] = useState(false);
   const money = (c: number) => formatBRL(c / 100);
 
+  // A página pode recriar os callbacks. Só a troca do token deve refazer a leitura inicial.
+  const handlers = useRef({ check, onPaid });
   useEffect(() => {
-    check({ data: { token } })
+    handlers.current = { check, onPaid };
+  }, [check, onPaid]);
+
+  useEffect(() => {
+    let active = true;
+    handlers.current
+      .check({ data: { token } })
       .then((r) => {
-        if (r.paid) onPaid();
+        if (!active) return;
+        if (r.paid) handlers.current.onPaid();
         else if (r.payment) {
           setPayment(r.payment);
           setMethod(r.payment.method);
         }
       })
       .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [token]);
   useEffect(() => {
     if (!payment) return;
+    let active = true;
     const id = setInterval(
       () =>
-        check({ data: { token } })
+        handlers.current
+          .check({ data: { token } })
           .then((r) => {
-            if (r.paid) onPaid();
+            if (active && r.paid) handlers.current.onPaid();
           })
           .catch(() => {}),
       6000,
     );
-    return () => clearInterval(id);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
   }, [payment, token]);
 
   async function submit() {
