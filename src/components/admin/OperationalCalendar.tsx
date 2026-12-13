@@ -28,12 +28,7 @@ import { operationalCalendarQuery } from "@/lib/api/op-calendar-api";
 import { scheduleCleaning } from "@/lib/api/core-client";
 import { cleaningBoardQuery } from "@/lib/api/op-cleaning-api";
 import { addDaysISO, localISODate } from "@/lib/local-date";
-import {
-  cleaningWindow,
-  suggestedCleaningDate,
-  validCleaningDate,
-  type CalendarStay,
-} from "@/lib/op-calendar";
+import { cleaningWindow, suggestedCleaningDate, validCleaningDate } from "@/lib/op-calendar";
 
 const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 const dateValue = (iso: string) => new Date(`${iso}T12:00:00`);
@@ -44,7 +39,7 @@ export function OperationalCalendar() {
   const today = localISODate();
   const [start, setStart] = useState(addDaysISO(today, -1));
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<CalendarStay | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [cleaningDate, setCleaningDate] = useState(today);
   const [picker, setPicker] = useState(false);
   const [periodPicker, setPeriodPicker] = useState(false);
@@ -61,6 +56,7 @@ export function OperationalCalendar() {
       .toLocaleLowerCase("pt-BR")
       .includes(search.toLocaleLowerCase("pt-BR")),
   );
+  const selected = stays.find((s) => s.id === selectedId);
   const window = selected ? cleaningWindow(selected, stays) : null;
   const task = selected ? tasks.find((t) => t.reservationId === selected.id) : null;
   useEffect(() => {
@@ -247,7 +243,7 @@ export function OperationalCalendar() {
                               variant="ghost"
                               title={`${s.guest} · ${channelName} · ${dm(s.checkin)} a ${dm(s.checkout)} · Preparação ${preparation.isSuccess ? `${ready.count}/5` : "indisponível"}`}
                               aria-label={`Reserva ${s.guest}, ${p.property}, ${dm(s.checkin)} a ${dm(s.checkout)}`}
-                              onClick={() => setSelected(s)}
+                              onClick={() => setSelectedId(s.id)}
                             >
                               <span className="op-calendar-stay-content">
                                 <span
@@ -310,7 +306,7 @@ export function OperationalCalendar() {
                                     size="icon"
                                     aria-label={`${label}, ${p.property}, ${dm(t.date)}`}
                                     onClick={() => {
-                                      if (stay) setSelected(stay);
+                                      if (stay) setSelectedId(stay.id);
                                     }}
                                     disabled={!stay}
                                   >
@@ -353,7 +349,7 @@ export function OperationalCalendar() {
         open={!!selected}
         onOpenChange={(v) => {
           if (!v) {
-            setSelected(null);
+            setSelectedId(null);
             setPicker(false);
           }
         }}

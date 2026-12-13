@@ -3,6 +3,7 @@ import {
   inPeriod,
   linkedProperties,
   operationalStay,
+  operationalStayQuery,
   operationalStaysQuery,
   PortfolioAccessError,
   stayCalendarLabel,
@@ -14,6 +15,9 @@ const db = vi.hoisted(() => ({
   from: vi.fn(),
   select: vi.fn(),
   order: vi.fn(),
+  not: vi.fn(),
+  or: vi.fn(),
+  maybeSingle: vi.fn(),
   range: vi.fn(),
 }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: db }));
@@ -134,6 +138,8 @@ describe("Reserva na agenda do Admin", () => {
     db.from.mockReturnValue(db);
     db.select.mockReturnValue(db);
     db.order.mockReturnValue(db);
+    db.not.mockReturnValue(db);
+    db.or.mockReturnValue(db);
   });
   it.each([null, false, "true"])("recusa autorização sem confirmação %#", async (data) => {
     db.rpc.mockResolvedValue({ data, error: null });
@@ -149,8 +155,16 @@ describe("Reserva na agenda do Admin", () => {
       operationalStay(stay),
     ]);
     expect(db.from).toHaveBeenCalledWith("payout_reservations");
+    expect(db.not).toHaveBeenCalledWith("missing_amounts", "cs", "{central_cancelled_or_blocked}");
     expect(db.select.mock.calls[0]?.[0]).not.toMatch(
       /guest|cpf|notes|amount|cents|document|phone|email|\*/i,
     );
+  });
+  it("aplica a mesma exclusão no detalhe por UUID local ou do APP", async () => {
+    db.rpc.mockResolvedValue({ data: true, error: null });
+    db.maybeSingle.mockResolvedValue({ data: null, error: null });
+    await expect(operationalStayQuery(id).queryFn?.({} as never)).resolves.toBeNull();
+    expect(db.not).toHaveBeenCalledWith("missing_amounts", "cs", "{central_cancelled_or_blocked}");
+    expect(db.or).toHaveBeenCalledWith(`id.eq.${id},central_reservation_id.eq.${id}`);
   });
 });

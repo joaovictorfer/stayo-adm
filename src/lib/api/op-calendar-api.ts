@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { supabase } from "../../integrations/supabase/client";
 import { readPortfolioPages } from "./portfolio-pages";
+import { inactiveStayFilter, inactiveStayJoin, keepRoutine } from "./op-reservation-filter";
 import type { CalendarStay } from "../op-calendar";
 
 export const operationalCalendarQuery = () =>
@@ -24,6 +25,7 @@ export const operationalCalendarQuery = () =>
             .select("id,implementation_id,guest_name,checkin_date,checkout_date,channel", {
               count: "exact",
             })
+            .not("missing_amounts", "cs", inactiveStayFilter)
             .order("checkin_date")
             .order("id")
             .range(from, to),
@@ -32,9 +34,10 @@ export const operationalCalendarQuery = () =>
           supabase
             .from("op_tasks")
             .select(
-              "id,implementation_id,payout_reservation_id,due_date,status,op_task_team(op_staff(name))",
+              `id,implementation_id,payout_reservation_id,due_date,status,op_task_team(op_staff(name)),${inactiveStayJoin}`,
               { count: "exact" },
             )
+            .filter("inactive.missing_amounts", "cs", inactiveStayFilter)
             .eq("kind", "limpeza")
             .order("id")
             .range(from, to),
@@ -55,7 +58,7 @@ export const operationalCalendarQuery = () =>
               ]
             : [],
         ),
-        tasks: tasks.map((t) => ({
+        tasks: tasks.filter(keepRoutine).map((t) => ({
           id: t.id,
           propertyId: t.implementation_id,
           reservationId: t.payout_reservation_id,

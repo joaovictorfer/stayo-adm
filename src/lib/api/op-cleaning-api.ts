@@ -6,10 +6,12 @@ import { cleaningStatus, isOpenCleaning, type CleaningStatus } from "../op-clean
 import { validateTeam } from "../op-execution-rules";
 import { teamDraftKey, type TeamDraftMember } from "../op-save-state";
 import { readPortfolioPages } from "./portfolio-pages";
+import { inactiveStayFilter, inactiveStayJoin, keepRoutine } from "./op-reservation-filter";
 import { propertyLabel } from "../property-label";
 
 const projection =
   "id, implementation_id, due_date, status, amount, updated_at, responsible_name, payout_reservation_id, op_task_team(staff_id, share, is_lead, op_staff(name))";
+const routineProjection = `${projection}, ${inactiveStayJoin}` as const;
 
 type RoutineRecord = {
   id: string;
@@ -76,6 +78,7 @@ export const cleaningBoardQuery = (today: string) =>
           supabase
             .from("payout_reservations")
             .select("id, implementation_id, checkin_date, checkout_date", { count: "exact" })
+            .not("missing_amounts", "cs", inactiveStayFilter)
             .gte("checkout_date", addDaysISO(today, -180))
             .order("id")
             .range(from, to),
@@ -83,7 +86,8 @@ export const cleaningBoardQuery = (today: string) =>
         readPortfolioPages((from, to) =>
           supabase
             .from("op_tasks")
-            .select(projection, { count: "exact" })
+            .select(routineProjection, { count: "exact" })
+            .filter("inactive.missing_amounts", "cs", inactiveStayFilter)
             .eq("kind", "limpeza")
             .gte("due_date", addDaysISO(today, -180))
             .order("due_date")
@@ -93,7 +97,7 @@ export const cleaningBoardQuery = (today: string) =>
         ),
       ]);
       const names = new Map(props.map((p) => [p.id, propertyLabel(p)]));
-      const routines = tasks.filter((t) => t.implementation_id).map(toRoutine);
+      const routines = tasks.filter((t) => t.implementation_id && keepRoutine(t)).map(toRoutine);
       const rows: CleaningRow[] = props.map((p) => {
         const mine = routines.filter((r) => r.implementationId === p.id);
         const reservations = res
@@ -132,7 +136,8 @@ async function checkRoutine(task: CleaningRoutine) {
   if (!isOpenCleaning(task)) throw new Error(conflict);
   const { data, error } = await supabase
     .from("op_tasks")
-    .select(projection)
+    .select(routineProjection)
+    .filter("inactive.missing_amounts", "cs", inactiveStayFilter)
     .eq("id", task.id)
     .eq("implementation_id", task.implementationId)
     .eq("kind", "limpeza")
@@ -141,7 +146,7 @@ async function checkRoutine(task: CleaningRoutine) {
     .eq("due_date", task.dueDate)
     .maybeSingle();
   fail(error);
-  if (!data) throw new Error(conflict);
+  if (!data || !keepRoutine(data)) throw new Error(conflict);
   const current = toRoutine(data);
   if (teamDraftKey(task.team) !== teamDraftKey(current.team)) throw new Error(conflict);
   return current;

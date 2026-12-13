@@ -5,6 +5,7 @@ import { operationalCalendarQuery } from "./op-calendar-api";
 import { cleaningBoardQuery } from "./op-cleaning-api";
 import { opMovementsQuery } from "./op-movements-api";
 import { opTasksQuery } from "./op-tasks";
+import { keepRoutine } from "./op-reservation-filter";
 import { taskOpen, taskCancelled, taskDone, taskLate, matchesTaskFilter } from "../op-task-state";
 import { webStatus } from "../op-reservation-status";
 
@@ -101,6 +102,68 @@ describe("Agenda, tarefas e limpeza do Admin", () => {
     });
     expect(rows[0]?.assignments?.map((m) => m.amount)).toEqual([60, 40]);
     expect(request.mock.calls.every(([, opts]) => opts?.method === "GET")).toBe(true);
+  });
+
+  it("retira a virada cancelada, preservando estadias sem recebível e rotinas já iniciadas", async () => {
+    const marker = "central_cancelled_or_blocked";
+    const arrivals = [
+      { ...stays[0]!, missing_amounts: ["receivable_unavailable"] },
+      { ...stays[1]!, missing_amounts: ["inconsistent", marker] },
+      { ...stays[2]!, missing_amounts: ["inconsistent"] },
+    ];
+    const pending = { ...task, payout_reservation_id: "s2" };
+    const routines = [
+      pending,
+      { ...pending, id: "manual", payout_reservation_id: null },
+      { ...pending, id: "started", payout_reservation_id: "s4", status: "em_andamento" },
+      { ...pending, id: "done", payout_reservation_id: "s5", status: "concluida" },
+      { ...pending, id: "other", payout_reservation_id: "s1" },
+    ];
+    request.mockImplementation(async (url) => {
+      const { pathname, searchParams } = new URL(String(url));
+      if (pathname.endsWith("implementation_projects")) return page([project]);
+      if (pathname.endsWith("payout_reservations")) {
+        expect(searchParams.get("missing_amounts")).toBe(`not.cs.{${marker}}`);
+        expect(searchParams.get("select")).not.toMatch(/cpf|phone|amount|payment/);
+        return page(arrivals.filter((s) => !s.missing_amounts.includes(marker)));
+      }
+      expect(pathname).toMatch(/op_tasks$/);
+      expect(searchParams.get("select")).toContain("inactive:payout_reservations(id)");
+      expect(searchParams.get("inactive.missing_amounts")).toBe(`cs.{${marker}}`);
+      return page(
+        routines.map((r) => ({
+          ...r,
+          inactive:
+            r.payout_reservation_id && r.payout_reservation_id !== "s1"
+              ? { id: r.payout_reservation_id }
+              : null,
+        })),
+      );
+    });
+    const client = new QueryClient();
+    const movements = await client.fetchQuery({ ...opMovementsQuery(today, today), retry: false });
+    expect(movements.map((m) => m.id)).toEqual(["s1:out", "s3:in"]);
+    expect(movements[0]?.turnover).toBeNull();
+    const calendar = await client.fetchQuery({ ...operationalCalendarQuery(), retry: false });
+    const board = await client.fetchQuery({ ...cleaningBoardQuery(today), retry: false });
+    const rows = await client.fetchQuery({ ...opTasksQuery(), retry: false });
+    expect(calendar.stays.map((s) => s.id)).toEqual(["s1", "s3"]);
+    expect(calendar.tasks.map((t) => t.id)).toEqual(["manual", "started", "done", "other"]);
+    expect(rows.map((t) => t.id)).toEqual(["manual", "started", "done", "other"]);
+    expect(board.open.map((t) => t.id)).toEqual(["manual", "started", "other"]);
+    expect(board.rows[0]?.status).toMatchObject({
+      occupied: false,
+      nextCheckin: null,
+      lastCleaning: today,
+      lastCheckout: today,
+    });
+    expect(request.mock.calls.every(([, opts]) => opts?.method === "GET")).toBe(true);
+  });
+
+  it("não deduz cancelamento por vínculo ausente e não retira outras atividades", () => {
+    expect(keepRoutine({ ...task, inactive: null })).toBe(true);
+    expect(keepRoutine({ ...task, inactive: { id: "outro" } })).toBe(true);
+    expect(keepRoutine({ ...task, kind: "manutencao", inactive: { id: "s1" } })).toBe(true);
   });
 
   it("não inclui uma tarefa cancelada nos serviços realizados ou atrasados", () => {

@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { supabase } from "../../integrations/supabase/client";
 import { readPortfolioPages } from "./portfolio-pages";
+import { inactiveStayFilter, inactiveStayJoin, keepRoutine } from "./op-reservation-filter";
 import { splitAmount } from "../op-costs";
 import { propertyLabel } from "../property-label";
 import { parseCalendarDate } from "../local-date";
@@ -66,15 +67,16 @@ async function listOpTasks(): Promise<BoardTask[]> {
     supabase
       .from("op_tasks")
       .select(
-        "id, title, kind, implementation_id, payout_reservation_id, due_date, scheduled_time, responsible_name, status, priority, amount, guidance, completed_at, created_at, updated_at, implementation_projects(code, nickname, condominium_name, unit), op_task_team(staff_id,share,is_lead,op_staff(name))",
+        `id, title, kind, implementation_id, payout_reservation_id, due_date, scheduled_time, responsible_name, status, priority, amount, guidance, completed_at, created_at, updated_at, implementation_projects(code, nickname, condominium_name, unit), op_task_team(staff_id,share,is_lead,op_staff(name)), ${inactiveStayJoin}`,
         { count: "exact" },
       )
+      .filter("inactive.missing_amounts", "cs", inactiveStayFilter)
       .order("due_date")
       .order("scheduled_time")
       .order("id")
       .range(from, to),
   );
-  return data.map((r) => {
+  return data.filter(keepRoutine).map((r) => {
     if (!parseCalendarDate(r.due_date) || !(taskOpen(r) || taskDone(r) || taskCancelled(r))) {
       throw new Error("Não foi possível conferir as datas ou a situação das tarefas.");
     }

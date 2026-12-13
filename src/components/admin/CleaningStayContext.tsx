@@ -56,7 +56,11 @@ export function CleaningStayContext({ task: initialTask }: { task: BoardTask }) 
           </p>
         </section>
       ) : (
-        <p className="text-sm text-muted-foreground">Rotina avulsa · sem hospedagem vinculada.</p>
+        <p className="text-sm text-muted-foreground">
+          {task.reservationId
+            ? "A hospedagem vinculada está indisponível na agenda. Confira a rotina antes de prosseguir."
+            : "Rotina avulsa · sem hospedagem vinculada."}
+        </p>
       )}
       {window && (
         <section className="space-y-2 border-l-2 border-primary bg-muted/40 p-3">

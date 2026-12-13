@@ -102,6 +102,15 @@ describe("Marcar limpo", () => {
     expect(costs.people.map((p) => p.services)).toEqual([96, 64]);
   });
 
+  it("não conclui a pendência se a estadia foi cancelada após abrir a tela", async () => {
+    reply([{ ...record(), inactive: { id: "stay-1" } }]);
+    await expect(markClean(task, 160)).rejects.toThrow(/rotina ou a equipe mudou/);
+    expect(calls().map((c) => c.method)).toEqual(["GET"]);
+    expect(calls()[0]?.params["inactive.missing_amounts"]).toBe(
+      "cs.{central_cancelled_or_blocked}",
+    );
+  });
+
   it("preserva o bloqueio de checklist sem tentar alterar a equipe", async () => {
     reply([record()]);
     reply({ code: "P0001", message: "checklist_incompleto" }, 400);

@@ -4,6 +4,7 @@ import { supabase } from "../../integrations/supabase/client";
 import { buildMovements } from "../op-movements";
 import { addDaysISO, parseCalendarDate } from "../local-date";
 import { readPortfolioPages } from "./portfolio-pages";
+import { inactiveStayFilter } from "./op-reservation-filter";
 import { propertyLabel } from "../property-label";
 
 /** Entradas/saídas de hóspedes a partir das reservas já importadas no Admin (somente leitura; sem CPF). */
@@ -20,6 +21,7 @@ export const opMovementsQuery = (from: string, to: string) =>
             "id, implementation_id, guest_name, checkin_date, checkout_date, channel, implementation_projects(code, nickname, condominium_name, unit)",
             { count: "exact" },
           )
+          .not("missing_amounts", "cs", inactiveStayFilter)
           .lte("checkin_date", addDaysISO(to, 1))
           .gte("checkout_date", from)
           .order("id")

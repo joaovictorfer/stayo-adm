@@ -3,6 +3,7 @@ import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { CENTRAL_BASE_URL } from "./contracts";
+import { isCentralCancelledOrBlocked } from "../payout-statement";
 
 export const readOperationalReservation = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -15,10 +16,11 @@ export const readOperationalReservation = createServerFn({ method: "POST" })
     if (role.error || role.data !== true) throw new Error("Acesso restrito à equipe autorizada.");
     const local = await context.supabase
       .from("payout_reservations")
-      .select("central_reservation_id,implementation_id")
+      .select("central_reservation_id,implementation_id,missing_amounts")
       .eq("id", data.id)
       .single();
-    if (local.error || !local.data) throw new Error("Reserva indisponível.");
+    if (local.error || !local.data || isCentralCancelledOrBlocked(local.data))
+      throw new Error("Reserva indisponível.");
     if (!local.data.central_reservation_id) return null;
     const project = await context.supabase
       .from("implementation_projects")

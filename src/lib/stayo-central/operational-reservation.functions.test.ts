@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("./http.server", () => ({ createCentralHttp: () => ({ get: mocks.get }) }));
 import { readOperationalReservation } from "./operational-reservation.functions";
 const invoke = readOperationalReservation as unknown as (input: unknown) => Promise<unknown>;
-function context(allowed: boolean) {
+function context(allowed: boolean, missingAmountKeys: string[] = []) {
   return {
     supabase: {
       rpc: async () => ({ data: allowed }),
@@ -24,6 +24,7 @@ function context(allowed: boolean) {
                   ? {
                       central_reservation_id: "reservation-id",
                       implementation_id: "local-property",
+                      missing_amounts: missingAmountKeys,
                     }
                   : { core_property_id: "property-id" },
             }),
@@ -39,6 +40,16 @@ describe("operational reservation read", () => {
     await expect(invoke({ context: context(false), data: { id: "local" } })).rejects.toThrow(
       "Acesso restrito",
     );
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+  it("does not request operational details for a cancelled or blocked stay", async () => {
+    mocks.get.mockClear();
+    await expect(
+      invoke({
+        context: context(true, ["inconsistent", "central_cancelled_or_blocked"]),
+        data: { id: "local" },
+      }),
+    ).rejects.toThrow("Reserva indisponível");
     expect(mocks.get).not.toHaveBeenCalled();
   });
   it("rejects an unrelated provider property", async () => {

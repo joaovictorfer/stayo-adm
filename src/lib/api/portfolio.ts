@@ -6,6 +6,7 @@ import { addDaysISO, parseCalendarDate } from "../local-date";
 import { propertyLabel } from "../property-label";
 import type { PropertyOperationalStatus } from "../property-operation";
 import { readPortfolioPages } from "./portfolio-pages";
+import { inactiveStayFilter } from "./op-reservation-filter";
 import { isSupabaseConfigured } from "./supabase-client";
 
 type Project = Pick<
@@ -139,7 +140,10 @@ export const operationalStaysQuery = (implementationId?: string) =>
     queryFn: async () => {
       await requireReader("stays");
       const stays = await readPortfolioPages((from, to) => {
-        let query = supabase.from("payout_reservations").select(stayFields, { count: "exact" });
+        let query = supabase
+          .from("payout_reservations")
+          .select(stayFields, { count: "exact" })
+          .not("missing_amounts", "cs", inactiveStayFilter);
         if (implementationId) query = query.eq("implementation_id", implementationId);
         return query.order("checkin_date").order("id").range(from, to);
       });
@@ -158,6 +162,7 @@ export const operationalStayQuery = (id: string) =>
       const { data, error } = await supabase
         .from("payout_reservations")
         .select(stayFields)
+        .not("missing_amounts", "cs", inactiveStayFilter)
         .or(`id.eq.${id},central_reservation_id.eq.${id}`)
         .maybeSingle();
       if (error) throw error;
