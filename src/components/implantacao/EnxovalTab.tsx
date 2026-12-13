@@ -152,8 +152,12 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
       queryClient.invalidateQueries({ queryKey: ["supply_items", implementationId] });
       handleCloseDialog();
     },
-    onError: (err: any) => {
-      toast.error(`Erro ao salvar item: ${err.message || err}`);
+    onError: (err: unknown) => {
+      toast.error(
+        err instanceof Error
+          ? `Erro ao salvar item: ${err.message}`
+          : "Não foi possível salvar o item.",
+      );
     },
   });
 
@@ -167,8 +171,12 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
       toast.success("Item removido.");
       queryClient.invalidateQueries({ queryKey: ["supply_items", implementationId] });
     },
-    onError: (err: any) => {
-      toast.error(`Erro ao remover: ${err.message || err}`);
+    onError: (err: unknown) => {
+      toast.error(
+        err instanceof Error
+          ? `Erro ao remover: ${err.message}`
+          : "Não foi possível remover o item.",
+      );
     },
   });
 

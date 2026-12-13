@@ -3,12 +3,7 @@ import { Pencil, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  MoneyInput,
-  MoneyCentsInput,
-  parseMoneyText,
-  formatMoneyText,
-} from "@/components/ui/money-input";
+import { MoneyInput, parseMoneyText, formatMoneyText } from "@/components/ui/money-input";
 import {
   Dialog,
   DialogContent,
@@ -24,6 +19,7 @@ import {
 } from "@/lib/api/core-client";
 
 const toCents = parseMoneyText;
+type Entry = Partial<Record<PayoutAmountField, string>>;
 
 type Row = {
   id: string;
@@ -50,66 +46,56 @@ export function PayoutAmountEditor({
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
   const missing = new Set(row.missing_amounts ?? []);
-  // Só os campos que vieram sem valor (ou já lançados manualmente) são editáveis aqui.
   const editable = new Set([...(row.missing_amounts ?? []), ...(row.manual_amounts ?? [])]);
   // Total, limpeza e taxa do canal sempre aparecem para compor o líquido; recebimento direto só quando pendente/manual.
-  const fields = (
-    [
-      "gross",
-      "cleaning",
-      "platform_fee",
-      ...(row.payout_flow === "platform_auto" ? ["owner_direct"] : []),
-    ] as PayoutAmountField[]
-  ).filter((f) => f !== "owner_direct" || editable.has(f));
-  const initial = () =>
+  const fields: PayoutAmountField[] = ["gross", "cleaning", "platform_fee"];
+  if (row.payout_flow === "platform_auto" && editable.has("owner_direct"))
+    fields.push("owner_direct");
+  const initial = (): Entry =>
     Object.fromEntries(
-      fields.map((f) => [
-        f,
-        missing.has(f)
-          ? f === "platform_fee" && row.payout_flow !== "platform_auto"
-            ? "0,00"
-            : ""
-          : formatMoneyText((row as any)[`${f}_cents`]),
-      ]),
-    ) as Record<PayoutAmountField, string>;
+      fields.map(
+        (f) =>
+          [
+            f,
+            missing.has(f)
+              ? f === "platform_fee" && row.payout_flow !== "platform_auto"
+                ? "0,00"
+                : ""
+              : formatMoneyText(row[`${f}_cents` as const]),
+          ] as const,
+      ),
+    );
   const [vals, setVals] = useState(initial);
-  const [confirm, setConfirm] = useState<Record<PayoutAmountField, string>>({} as any);
+  const [confirm, setConfirm] = useState<Entry>({});
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const parsed = Object.fromEntries(fields.map((f) => [f, toCents(vals[f] ?? "")])) as Record<
-    PayoutAmountField,
-    number | null
-  >;
-  const cur = (f: PayoutAmountField) =>
-    fields.includes(f) ? parsed[f] : ((row as any)[`${f}_cents`] as number);
-  const pg = cur("gross"),
-    pc = cur("cleaning"),
-    pf = cur("platform_fee");
+  const parsed = (f: PayoutAmountField) => toCents(vals[f] ?? "");
+  const confirmParsed = (f: PayoutAmountField) => toCents(confirm[f] ?? "");
+  const pg = parsed("gross"),
+    pc = parsed("cleaning"),
+    pf = parsed("platform_fee");
   const net = pg === null || pc === null || pf === null ? null : Math.max(0, pg - pc - pf);
   const stayoPart =
     net === null || feePercent === null ? null : Math.round((net * feePercent) / 100);
   const brl = (c: number | null) =>
     c === null ? "—" : (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-  const step1Ok = fields.every((f) => parsed[f] !== null) && reason.trim().length >= 5;
-  const confirmParsed = Object.fromEntries(
-    fields.map((f) => [f, toCents(confirm[f] ?? "")]),
-  ) as Record<PayoutAmountField, number | null>;
+  const step1Ok = fields.every((f) => parsed(f) !== null) && reason.trim().length >= 5;
   const mismatch = fields.filter(
-    (f) => (confirm[f] ?? "") !== "" && confirmParsed[f] !== parsed[f],
+    (f) => (confirm[f] ?? "") !== "" && confirmParsed(f) !== parsed(f),
   );
-  const step2Ok = fields.every((f) => confirmParsed[f] !== null && confirmParsed[f] === parsed[f]);
+  const step2Ok = fields.every((f) => confirmParsed(f) !== null && confirmParsed(f) === parsed(f));
 
   const reset = () => {
     setStep(1);
     setVals(initial());
-    setConfirm({} as any);
+    setConfirm({});
     setReason("");
   };
   const save = async () => {
     setBusy(true);
     try {
-      const a = Object.fromEntries(fields.map((f) => [f, parsed[f]!]));
+      const a = Object.fromEntries(fields.map((f) => [f, parsed(f)!]));
       const c = a;
       const r = await adjustPayoutAmounts(row.id, a, c, reason.trim());
       toast.success(
@@ -121,7 +107,7 @@ export function PayoutAmountEditor({
       reset();
       onSaved();
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error(e instanceof Error ? e.message : "Não foi possível salvar o ajuste.");
     } finally {
       setBusy(false);
     }
@@ -172,7 +158,7 @@ export function PayoutAmountEditor({
                   <MoneyInput
                     value={vals[f] ?? ""}
                     onValueChange={(t) => setVals((v) => ({ ...v, [f]: t }))}
-                    aria-invalid={vals[f] !== "" && parsed[f] === null}
+                    aria-invalid={vals[f] !== "" && parsed(f) === null}
                   />
                 </label>
               ))}

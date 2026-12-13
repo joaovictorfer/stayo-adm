@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader, getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
+import type { Tables } from "@/integrations/supabase/types";
 import { hashToken } from "./api/token-hash";
 import { amountFor, buildOrder, payerSchema } from "./charge-payments";
 
@@ -52,6 +53,37 @@ async function pagarmeKey(db: Awaited<ReturnType<typeof loadContext>>["db"]) {
   const { decryptCredential } = await import("./pagarme-settings/vault.server");
   return decryptCredential(data.encrypted_key, secret);
 }
+// As respostas da Pagar.me também contêm dados do pagador. Retenha só a projeção usada aqui.
+const providerOrder = z.object({
+  id: z.string().min(1),
+  status: z.string().min(1),
+  amount: z.number().int().nullish(),
+  metadata: z.object({ stayo_charge_id: z.string().nullish() }).nullish(),
+  charges: z
+    .array(
+      z.object({
+        paid_amount: z.number().int().nullish(),
+        last_transaction: z
+          .object({
+            status: z.string().nullish(),
+            qr_code: z.string().nullish(),
+            qr_code_url: z.string().nullish(),
+            expires_at: z.string().nullish(),
+          })
+          .nullish(),
+      }),
+    )
+    .nullish(),
+  checkouts: z
+    .array(
+      z.object({
+        payment_url: z.string().nullish(),
+        expires_at: z.string().nullish(),
+      }),
+    )
+    .nullish(),
+});
+
 async function pagarme(key: string, path: string, body?: unknown) {
   let r: Response;
   try {
@@ -65,34 +97,32 @@ async function pagarme(key: string, path: string, body?: unknown) {
       body: body ? JSON.stringify(body) : null,
       signal: AbortSignal.timeout(20000),
     });
-  } catch (e) {
-    console.error("pagarme fetch", path.split("/")[1], e instanceof Error ? e.message : String(e));
+  } catch {
+    console.error("pagarme fetch", path.split("/")[1]);
     throw new Error("Não foi possível falar com a Pagar.me. Tente novamente em instantes.");
   }
-  const json = (await r.json().catch(() => null)) as any;
-  if (!r.ok || !json) {
-    console.error(
-      "pagarme",
-      path.split("/")[1],
-      r.status,
-      JSON.stringify(json?.errors ?? json?.message ?? "").slice(0, 400),
-    );
+  const order = providerOrder.safeParse(await r.json().catch(() => null));
+  if (!r.ok || !order.success) {
+    console.error("pagarme", path.split("/")[1], r.status);
     throw new Error("A Pagar.me não aceitou o pedido. Confira os dados e tente novamente.");
   }
-  return json;
+  return order.data;
 }
-const view = (p: any): PaymentView =>
-  p
-    ? {
-        method: p.method,
-        amountCents: p.amount_cents,
-        status: p.status,
-        qrCode: p.qr_code,
-        qrCodeUrl: p.qr_code_url,
-        checkoutUrl: p.checkout_url,
-        expiresAt: p.expires_at,
-      }
-    : null;
+function view(p: Tables<"stayo_charge_payments"> | undefined): PaymentView {
+  if (!p) return null;
+  if (p.method !== "pix" && p.method !== "card") {
+    throw new Error("Forma de pagamento indisponível.");
+  }
+  return {
+    method: p.method,
+    amountCents: p.amount_cents,
+    status: p.status,
+    qrCode: p.qr_code,
+    qrCodeUrl: p.qr_code_url,
+    checkoutUrl: p.checkout_url,
+    expiresAt: p.expires_at,
+  };
+}
 
 export const startChargePayment = createServerFn({ method: "POST" })
   .inputValidator((input) =>
@@ -139,7 +169,7 @@ export const startChargePayment = createServerFn({ method: "POST" })
       charge_id: charge.id,
       method: data.method,
       amount_cents: amount,
-      provider_order_id: String(order.id),
+      provider_order_id: order.id,
       status: order.status === "failed" || tx?.status === "failed" ? "failed" : "pending",
       qr_code: tx?.qr_code ?? null,
       qr_code_url: tx?.qr_code_url ?? null,
