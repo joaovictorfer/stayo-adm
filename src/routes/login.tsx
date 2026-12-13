@@ -1,11 +1,12 @@
 import { StayoLogo } from "@/components/brand/StayoLogo";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { adminApi } from "../lib/api/queries";
 import { isSupabaseConfigured } from "../lib/api/supabase-client";
-import { signInWithPassword, signUp } from "../lib/auth/session";
+import { canBootstrapAdmin, signInWithPassword, signUp, useAuthSession } from "../lib/auth/session";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
@@ -62,9 +63,10 @@ function Field({
       </span>
       <input
         type={type}
+        required
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-[var(--radius-control)] border px-3 py-2 text-sm outline-none"
+        className="w-full rounded-[var(--radius-control)] border px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--stayo-forest)]"
         style={{ ...surface, color: "var(--stayo-ink)" }}
       />
     </label>
@@ -73,7 +75,18 @@ function Field({
 
 function LoginPage() {
   const navigate = useNavigate();
-  const [mode, setMode] = useState<"login" | "signup">("login");
+  const auth = useAuthSession();
+  const bootstrap = useQuery({
+    queryKey: ["admin-bootstrap"],
+    queryFn: canBootstrapAdmin,
+    enabled: auth.status === "unauthenticated",
+    retry: false,
+    gcTime: 0,
+  });
+  const canCreate =
+    auth.status === "unauthenticated" && bootstrap.isSuccess && bootstrap.data === true;
+  const [creating, setCreating] = useState(false);
+  const mode = canCreate && creating ? "signup" : "login";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
@@ -82,27 +95,39 @@ function LoginPage() {
   const login = useMutation({
     mutationFn: () => signInWithPassword(email, password),
     onSuccess: async (session) => {
-      await adminApi.audit.log({
-        actorId: session.user.id,
-        event: "auth.login",
-        entityType: "admin_profile",
-        entityId: session.user.id,
-        metadata: {},
-      });
-      void navigate({ to: "/" });
+      try {
+        await adminApi.audit.log({
+          actorId: session.user.id,
+          event: "auth.login",
+          entityType: "admin_profile",
+          entityId: session.user.id,
+          metadata: {},
+        });
+      } catch {
+        toast.warning("Não foi possível confirmar o registro de entrada.");
+      }
+      void navigate({ to: "/", replace: true });
     },
   });
 
   const signup = useMutation({
     mutationFn: () => signUp(email, password, fullName),
     onSuccess: ({ session, bootstrapped }) => {
+      setCreating(false);
+      setPassword("");
       if (bootstrapped && session) {
-        void navigate({ to: "/" });
+        // A notificação de entrada pode ter chegado antes da criação do perfil inicial.
+        window.location.replace("/");
         return;
       }
       setBootstrapMessage(
-        "Sua conta foi criada, mas precisa ser liberada por um administrador existente antes de acessar o Admin.",
+        session
+          ? "Sua conta precisa ser liberada antes de acessar o painel."
+          : "Confira seu e-mail para confirmar o cadastro. O acesso depende da liberação do perfil.",
       );
+    },
+    onError: () => {
+      void bootstrap.refetch();
     },
   });
 
@@ -113,8 +138,7 @@ function LoginPage() {
           Autenticação não configurada
         </h1>
         <p className="mt-2 text-sm" style={{ color: "var(--stayo-ink-muted)" }}>
-          Sem um projeto Supabase configurado (VITE_SUPABASE_URL/VITE_SUPABASE_PUBLISHABLE_KEY), o
-          Admin roda sem login, sobre o adapter local — esta tela não deveria ter sido acessada.
+          O serviço de acesso está desconectado. Fale com a equipe responsável pelo painel.
         </p>
       </Shell>
     );
@@ -135,6 +159,7 @@ function LoginPage() {
         className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
+          if (login.isPending || signup.isPending) return;
           if (mode === "login") login.mutate();
           else signup.mutate();
         }}
@@ -147,9 +172,9 @@ function LoginPage() {
 
         {(login.isError || signup.isError) && (
           <p className="text-sm" style={{ color: "var(--stayo-danger)" }} role="alert">
-            {mode === "login"
-              ? "E-mail ou senha incorretos."
-              : "Não foi possível criar a conta. Tente novamente."}
+            {login.isError
+              ? "Não foi possível entrar. Confira o e-mail e a senha e tente novamente."
+              : "Não foi possível criar a conta. Confira se o primeiro acesso continua disponível."}
           </p>
         )}
         {bootstrapMessage && (
@@ -174,17 +199,24 @@ function LoginPage() {
         </button>
       </form>
 
-      <button
-        type="button"
-        onClick={() => {
-          setMode(mode === "login" ? "signup" : "login");
-          setBootstrapMessage(null);
-        }}
-        className="mt-4 text-xs underline"
-        style={{ color: "var(--stayo-ink-muted)" }}
-      >
-        {mode === "login" ? "Primeiro acesso? Criar o administrador inicial" : "Já tenho uma conta"}
-      </button>
+      {canCreate && (
+        <button
+          type="button"
+          disabled={login.isPending || signup.isPending}
+          onClick={() => {
+            login.reset();
+            signup.reset();
+            setCreating(!creating);
+            setBootstrapMessage(null);
+          }}
+          className="mt-4 text-xs underline"
+          style={{ color: "var(--stayo-ink-muted)" }}
+        >
+          {mode === "login"
+            ? "Primeiro acesso? Criar o administrador inicial"
+            : "Já tenho uma conta"}
+        </button>
+      )}
     </Shell>
   );
 }
