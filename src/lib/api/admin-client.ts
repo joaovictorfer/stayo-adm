@@ -1078,7 +1078,8 @@ function ownerOnboardingFromDraft(
     propertyCondominiumLinked: value["propertyCondominiumLinked"] === true,
     propertyUnit: text("propertyUnit"),
     propertyParkingBox: text("propertyParkingBox"),
-    propertyLavatories: typeof value["propertyLavatories"] === "number" ? value["propertyLavatories"] : null,
+    propertyLavatories:
+      typeof value["propertyLavatories"] === "number" ? value["propertyLavatories"] : null,
     propertyBedrooms:
       typeof value["propertyBedrooms"] === "number" ? value["propertyBedrooms"] : null,
     propertySuites: typeof value["propertySuites"] === "number" ? value["propertySuites"] : null,
@@ -1672,7 +1673,9 @@ export function createSupabaseAdminApiClient(): AdminApiClient {
               .maybeSingle(),
             client()
               .from("owner_onboarding_people")
-              .select("position,role,person_type,full_name,document,email,phone,marital_status,profession")
+              .select(
+                "position,role,person_type,full_name,document,email,phone,marital_status,profession",
+              )
               .eq("implementation_id", implementationId)
               .order("position", { ascending: true }),
           ]);
@@ -1713,7 +1716,19 @@ export function createSupabaseAdminApiClient(): AdminApiClient {
               const max = rows.reduce((m, r) => Math.max(m, r.position ?? 0), -1);
               return Array.from({ length: max + 1 }, (_, i) => {
                 const r = rows.find((x) => x.position === i);
-                return r ?? { position: i, role: i === 0 ? "proprietario" : "coproprietario", person_type: "pf", full_name: "", document: "", email: "", phone: "", marital_status: null, profession: null };
+                return (
+                  r ?? {
+                    position: i,
+                    role: i === 0 ? "proprietario" : "coproprietario",
+                    person_type: "pf",
+                    full_name: "",
+                    document: "",
+                    email: "",
+                    phone: "",
+                    marital_status: null,
+                    profession: null,
+                  }
+                );
               });
             })().map((person) => ({
               role: person.role,

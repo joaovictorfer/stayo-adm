@@ -38,7 +38,10 @@ export interface CatalogItem extends GuideItemInput {
 
 const BUCKET = "guide-images";
 
-export async function listGuide(implementationId: string, guideType: GuideType = "utensilios"): Promise<ImplementationGuideItem[]> {
+export async function listGuide(
+  implementationId: string,
+  guideType: GuideType = "utensilios",
+): Promise<ImplementationGuideItem[]> {
   const [items, responses] = await Promise.all([
     supabase
       .from("implementation_guide_items")
@@ -73,7 +76,10 @@ export async function listGuide(implementationId: string, guideType: GuideType =
   });
 }
 
-export async function applyGuide(implementationId: string, guideType: GuideType = "utensilios"): Promise<number> {
+export async function applyGuide(
+  implementationId: string,
+  guideType: GuideType = "utensilios",
+): Promise<number> {
   const { data, error } = await supabase.rpc("admin_apply_guide", {
     p_implementation_id: implementationId,
     p_guide_type: guideType,
@@ -104,9 +110,12 @@ export async function saveGuideItem(
       if (error) throw error;
       catalogId = data.id;
     }
-    const { error } = await supabase
-      .from("implementation_guide_items")
-      .insert({ ...input, implementation_id: implementationId, guide_type: guideType, catalog_item_id: catalogId });
+    const { error } = await supabase.from("implementation_guide_items").insert({
+      ...input,
+      implementation_id: implementationId,
+      guide_type: guideType,
+      catalog_item_id: catalogId,
+    });
     if (error) throw error;
   }
   await supabase.from("audit_logs").insert({
@@ -123,7 +132,10 @@ export async function deleteGuideItem(id: string) {
 }
 
 export async function quickMarkGuideItem(itemId: string, have: boolean) {
-  const { error } = await supabase.rpc("admin_quick_mark_guide_item", { p_item_id: itemId, p_have: have });
+  const { error } = await supabase.rpc("admin_quick_mark_guide_item", {
+    p_item_id: itemId,
+    p_have: have,
+  });
   if (error) throw error;
 }
 
@@ -137,7 +149,10 @@ export async function reviewResponse(input: {
   if (error) throw error;
 }
 
-export async function isGuideReleased(implementationId: string, guideType: GuideType = "utensilios"): Promise<boolean> {
+export async function isGuideReleased(
+  implementationId: string,
+  guideType: GuideType = "utensilios",
+): Promise<boolean> {
   const { data, error } = await supabase
     .from("portal_visibility_releases")
     .select("id")
@@ -149,7 +164,11 @@ export async function isGuideReleased(implementationId: string, guideType: Guide
   return (data ?? []).length > 0;
 }
 
-export async function setGuideReleased(implementationId: string, released: boolean, guideType: GuideType = "utensilios") {
+export async function setGuideReleased(
+  implementationId: string,
+  released: boolean,
+  guideType: GuideType = "utensilios",
+) {
   const { error } = released
     ? await supabase.rpc("admin_release_portal_block", {
         p_data: { implementationId, block: guideBlock[guideType], content: {} } as never,
@@ -161,10 +180,16 @@ export async function setGuideReleased(implementationId: string, released: boole
   if (error) throw error;
 }
 
-export async function uploadGuideImage(scope: "catalog" | "implementations", ownerId: string, file: File): Promise<string> {
+export async function uploadGuideImage(
+  scope: "catalog" | "implementations",
+  ownerId: string,
+  file: File,
+): Promise<string> {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "jpg";
   const path = `${scope}/${ownerId}/${crypto.randomUUID()}.${ext}`;
-  const { error } = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type, upsert: false });
+  const { error } = await supabase.storage
+    .from(BUCKET)
+    .upload(path, file, { contentType: file.type, upsert: false });
   if (error) throw error;
   return path;
 }
@@ -195,7 +220,11 @@ export async function listCatalog(guideType: GuideType = "utensilios"): Promise<
   return (data ?? []) as unknown as CatalogItem[];
 }
 
-export async function saveCatalogItem(id: string | null, input: GuideItemInput & { active: boolean }, guideType: GuideType = "utensilios") {
+export async function saveCatalogItem(
+  id: string | null,
+  input: GuideItemInput & { active: boolean },
+  guideType: GuideType = "utensilios",
+) {
   const { error } = id
     ? await supabase.from("guide_catalog_items").update(input).eq("id", id)
     : await supabase.from("guide_catalog_items").insert({ ...input, guide_type: guideType });

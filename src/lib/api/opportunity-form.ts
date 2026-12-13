@@ -71,9 +71,9 @@ export async function loadOpportunityForm(id: string): Promise<{
   return {
     values: rowToValues(data),
     draftStep: (data["draft_step"] as string | null) ?? null,
-    sources: ((src.data ?? []) as Array<{ field: string; source: "admin" | "owner"; updated_at: string }>).map(
-      (s) => ({ field: s.field, source: s.source, updatedAt: s.updated_at }),
-    ),
+    sources: (
+      (src.data ?? []) as Array<{ field: string; source: "admin" | "owner"; updated_at: string }>
+    ).map((s) => ({ field: s.field, source: s.source, updatedAt: s.updated_at })),
   };
 }
 
@@ -88,9 +88,16 @@ export async function autosaveOpportunity(
     p_base: base,
   });
   if (error) throw new Error(error.message || "Não foi possível salvar.");
-  const d = data as { row: Record<string, unknown>; conflicts: Array<{ field: FormField; current: unknown; mine: unknown }> };
+  const d = data as {
+    row: Record<string, unknown>;
+    conflicts: Array<{ field: FormField; current: unknown; mine: unknown }>;
+  };
   return {
     values: rowToValues(d.row ?? {}),
-    conflicts: (d.conflicts ?? []).map((c) => ({ field: c.field, current: str(c.current), mine: str(c.mine) })),
+    conflicts: (d.conflicts ?? []).map((c) => ({
+      field: c.field,
+      current: str(c.current),
+      mine: str(c.mine),
+    })),
   };
 }

@@ -22,7 +22,10 @@ function client() {
 }
 
 export async function resolvePreparation(token: string): Promise<PrepItem[]> {
-  const { data, error } = await client().rpc("owner_inventory_resolve_by_token" as never, { p_token: token } as never);
+  const { data, error } = await client().rpc(
+    "owner_inventory_resolve_by_token" as never,
+    { p_token: token } as never,
+  );
   if (error) throw error;
   const d = (data ?? {}) as {
     items?: Array<Omit<PrepItem, "note" | "answer"> & { answer: PrepAnswer | null }>;
@@ -35,11 +38,19 @@ export async function resolvePreparation(token: string): Promise<PrepItem[]> {
   });
 }
 
-export async function savePreparation(token: string, itemId: string, answer: PrepAnswer | null, note: string | null) {
-  const { error } = await client().rpc("owner_inventory_submit_by_token" as never, {
-    p_token: token,
-    p_item_id: itemId,
-    p_data: { answer, note },
-  } as never);
+export async function savePreparation(
+  token: string,
+  itemId: string,
+  answer: PrepAnswer | null,
+  note: string | null,
+) {
+  const { error } = await client().rpc(
+    "owner_inventory_submit_by_token" as never,
+    {
+      p_token: token,
+      p_item_id: itemId,
+      p_data: { answer, note },
+    } as never,
+  );
   if (error) throw error;
 }

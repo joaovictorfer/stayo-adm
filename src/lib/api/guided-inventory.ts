@@ -28,9 +28,7 @@ export async function listGuidedInventory(
 }
 
 /** Aplica o catálogo como snapshot (idempotente). Devolve quantos itens novos entraram. */
-export async function ensureGuidedInventorySnapshot(
-  implementationId: string,
-): Promise<number> {
+export async function ensureGuidedInventorySnapshot(implementationId: string): Promise<number> {
   const { data, error } = await supabase.rpc("admin_apply_guide", {
     p_implementation_id: implementationId,
     p_guide_type: INVENTORY_GUIDE_TYPE,
@@ -72,13 +70,8 @@ async function reconcileInventoryMissingItem(
 
   if (!supplyItemId) return;
   const status =
-    answer === "tenho"
-      ? "instalado"
-      : answer === "nao_tenho"
-        ? "pendente"
-        : "nao_aplicavel";
-  const existingQty =
-    answer === "tenho" ? Math.max(1, item.inventory_quantity ?? 1) : 0;
+    answer === "tenho" ? "instalado" : answer === "nao_tenho" ? "pendente" : "nao_aplicavel";
+  const existingQty = answer === "tenho" ? Math.max(1, item.inventory_quantity ?? 1) : 0;
   const { error } = await supabase
     .from("implementation_supply_items")
     .update({
@@ -219,10 +212,7 @@ export async function updateInventoryDetails(
   if (!data?.length) throw new Error("sem permissão para gravar");
 }
 
-export async function duplicateInventoryItem(
-  src: InventorySnapshotItem,
-  order: number,
-) {
+export async function duplicateInventoryItem(src: InventorySnapshotItem, order: number) {
   const { data, error } = await supabase
     .from("implementation_guide_items")
     .insert(buildDuplicate(src, `${src.name} (cópia)`, order))
@@ -233,10 +223,7 @@ export async function duplicateInventoryItem(
 }
 
 /** Só cópias e itens novos podem ser removidos; itens do catálogo voltariam no próximo snapshot. */
-export async function removeInventoryItem(
-  itemId: string,
-  implementationId: string,
-) {
+export async function removeInventoryItem(itemId: string, implementationId: string) {
   const { data, error } = await supabase
     .from("implementation_guide_items")
     .delete()
@@ -289,11 +276,9 @@ export async function syncAmenitiesToInventory(
     .filter((r) => r.amenity_key && !live.has(r.amenity_key))
     .map((r) => r.id);
   if (payload.length) {
-    const { error } = await supabase
-      .from("implementation_guide_items")
-      .upsert(payload as never, {
-        onConflict: "implementation_id,amenity_key",
-      });
+    const { error } = await supabase.from("implementation_guide_items").upsert(payload as never, {
+      onConflict: "implementation_id,amenity_key",
+    });
     if (error) throw error;
   }
   if (gone.length) {
@@ -313,7 +298,9 @@ export async function replicateBedroomItems(implementationId: string, bedrooms: 
   if (bedrooms < 2) return 0;
   const { data, error } = await supabase
     .from("implementation_guide_items")
-    .select("room, category, name, tip, description, quantity_text, image_path, purchase_url, recommended_quantity, classification, display_order, catalog_item_id, base_catalog_item_id, enabled")
+    .select(
+      "room, category, name, tip, description, quantity_text, image_path, purchase_url, recommended_quantity, classification, display_order, catalog_item_id, base_catalog_item_id, enabled",
+    )
     .eq("implementation_id", implementationId)
     .eq("guide_type", INVENTORY_GUIDE_TYPE)
     .eq("room", "quartos");
@@ -323,7 +310,9 @@ export async function replicateBedroomItems(implementationId: string, bedrooms: 
   const base = rows.filter((r) => r.enabled && num(r.category) === 1);
   const inserts = [];
   for (let k = 2; k <= bedrooms; k++) {
-    const have = new Set(rows.filter((r) => num(r.category) === k).map((r) => r.name.trim().toLowerCase()));
+    const have = new Set(
+      rows.filter((r) => num(r.category) === k).map((r) => r.name.trim().toLowerCase()),
+    );
     for (const r of base) {
       if (have.has(r.name.trim().toLowerCase())) continue;
       inserts.push({
@@ -357,7 +346,9 @@ export async function replicateBathroomItems(implementationId: string, bedrooms:
   if (bedrooms < 2) return 0;
   const { data, error } = await supabase
     .from("implementation_guide_items")
-    .select("room, category, name, tip, description, quantity_text, image_path, purchase_url, recommended_quantity, classification, display_order, catalog_item_id, base_catalog_item_id, enabled")
+    .select(
+      "room, category, name, tip, description, quantity_text, image_path, purchase_url, recommended_quantity, classification, display_order, catalog_item_id, base_catalog_item_id, enabled",
+    )
     .eq("implementation_id", implementationId)
     .eq("guide_type", INVENTORY_GUIDE_TYPE)
     .eq("room", "banheiros");
@@ -365,10 +356,16 @@ export async function replicateBathroomItems(implementationId: string, bedrooms:
   const rows = data ?? [];
   const num = (c: string | null) => Number(/^Banheiro (\d+)$/.exec(c ?? "")?.[1] ?? 1);
   const isLavabo = (c: string | null) => /^Lavabo \d+$/.test(c ?? "");
-  const base = rows.filter((r) => !isLavabo(r.category)).filter((r) => r.enabled && num(r.category) === 1);
+  const base = rows
+    .filter((r) => !isLavabo(r.category))
+    .filter((r) => r.enabled && num(r.category) === 1);
   const inserts = [];
   for (let k = 2; k <= bedrooms; k++) {
-    const have = new Set(rows.filter((r) => !isLavabo(r.category) && num(r.category) === k).map((r) => r.name.trim().toLowerCase()));
+    const have = new Set(
+      rows
+        .filter((r) => !isLavabo(r.category) && num(r.category) === k)
+        .map((r) => r.name.trim().toLowerCase()),
+    );
     for (const r of base) {
       if (have.has(r.name.trim().toLowerCase())) continue;
       inserts.push({
