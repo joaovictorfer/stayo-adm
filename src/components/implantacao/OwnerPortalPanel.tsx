@@ -4,14 +4,31 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Copy, ExternalLink, Send } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "../ui/button";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "../ui/alert-dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "../ui/alert-dialog";
 import { Field } from "../data/ListStates";
-import { adminApi, ownerOnboardingLinkQuery, ownerOnboardingSubmissionQuery } from "../../lib/api/queries";
+import {
+  adminApi,
+  ownerOnboardingLinkQuery,
+  ownerOnboardingSubmissionQuery,
+} from "../../lib/api/queries";
 import { commercialProposalsApi } from "../../lib/api/commercial-proposals";
 import { currentPublishedProposal } from "../../lib/journey-states";
 import { countsInDefinedTotal } from "../../lib/proposal-pricing";
 import { maskDocument, maskPixKey } from "../../lib/owner-form-validation";
-import { ownerOnboardingLinkStatus, type OwnerOnboardingLinkStatus } from "../../types/owner-onboarding";
+import {
+  ownerOnboardingLinkStatus,
+  type OwnerOnboardingLinkStatus,
+} from "../../types/owner-onboarding";
 import type { CommercialProposalVersion } from "../../types/commercial-proposal";
 import type { EntityId } from "../../types/core";
 
@@ -29,7 +46,12 @@ function ProposalGate({
   hasDraftChanges: boolean;
 }) {
   const navigate = useNavigate();
-  const goToConditions = () => void navigate({ to: "/implantacao/$id", params: { id: implementationId }, search: { secao: "proposta" } });
+  const goToConditions = () =>
+    void navigate({
+      to: "/implantacao/$id",
+      params: { id: implementationId },
+      search: { secao: "proposta" },
+    });
   void implementationId;
   const box = "rounded-[var(--radius-control)] border p-3 text-sm";
   if (pending)
@@ -144,7 +166,7 @@ export function OwnerPortalPanel({
   const status = link ? ownerOnboardingLinkStatus(link) : null;
   const tokenQuery = useQuery({
     queryKey: ["owner-onboarding", "link-token", link?.id],
-    queryFn: () => link ? adminApi.ownerOnboarding.getLinkToken(link.id) : Promise.resolve(null),
+    queryFn: () => (link ? adminApi.ownerOnboarding.getLinkToken(link.id) : Promise.resolve(null)),
     enabled: Boolean(link && status === "ativo"),
     staleTime: 60_000,
   });
@@ -226,7 +248,13 @@ export function OwnerPortalPanel({
 
   const submission = submissionQuery.data;
   const fmt = (iso: string | null | undefined) =>
-    iso ? new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" }) : null;
+    iso
+      ? new Date(iso).toLocaleString("pt-BR", {
+          dateStyle: "short",
+          timeStyle: "short",
+          timeZone: "America/Sao_Paulo",
+        })
+      : null;
 
   const steps: { label: string; done: boolean; detail: string }[] = [
     {
@@ -268,7 +296,11 @@ export function OwnerPortalPanel({
   return (
     <section
       aria-labelledby="owner-link-title"
-      className={compact ? "min-w-0 text-[var(--stayo-navy)]" : "rounded-[var(--radius-card)] border-2 bg-white p-4 shadow-sm sm:p-5"}
+      className={
+        compact
+          ? "min-w-0 text-[var(--stayo-navy)]"
+          : "rounded-[var(--radius-card)] border-2 bg-white p-4 shadow-sm sm:p-5"
+      }
       style={compact ? undefined : { borderColor: "var(--stayo-forest)" }}
     >
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
@@ -276,9 +308,12 @@ export function OwnerPortalPanel({
           <h2
             id="owner-link-title"
             className="text-base font-semibold"
-            style={{ fontFamily: compact ? "Outfit, sans-serif" : "var(--stayo-font-display)", color: "var(--stayo-navy)" }}
+            style={{
+              fontFamily: compact ? "Outfit, sans-serif" : "var(--stayo-font-display)",
+              color: "var(--stayo-navy)",
+            }}
           >
-             {status === "usado" ? "Portal do proprietário" : "Link de acesso do proprietário"}
+            {status === "usado" ? "Portal do proprietário" : "Link de acesso do proprietário"}
           </h2>
           <p className="mt-0.5 text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
             {linkQuery.isPending ? "Verificando link…" : statusDetail}
@@ -431,40 +466,46 @@ export function OwnerPortalPanel({
         ) : null}
       </div>
 
-      {!compact && <ol
-        className="mt-4 grid grid-cols-2 gap-2 border-t pt-4 sm:grid-cols-4"
-        style={{ borderColor: "var(--stayo-border)" }}
-      >
-        {steps.map((step) => (
-          <li key={step.label} className="flex min-w-0 items-start gap-2">
-            {step.done ? (
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[var(--stayo-success)]" />
-            ) : (
-              <span
-                className="mt-0.5 size-4 shrink-0 rounded-full border"
-                style={{ borderColor: "var(--stayo-border-strong)" }}
-              />
-            )}
-            <span className="min-w-0">
-              <span className="block text-xs font-medium" style={{ color: "var(--stayo-ink)" }}>
-                {step.label}
+      {!compact && (
+        <ol
+          className="mt-4 grid grid-cols-2 gap-2 border-t pt-4 sm:grid-cols-4"
+          style={{ borderColor: "var(--stayo-border)" }}
+        >
+          {steps.map((step) => (
+            <li key={step.label} className="flex min-w-0 items-start gap-2">
+              {step.done ? (
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[var(--stayo-success)]" />
+              ) : (
+                <span
+                  className="mt-0.5 size-4 shrink-0 rounded-full border"
+                  style={{ borderColor: "var(--stayo-border-strong)" }}
+                />
+              )}
+              <span className="min-w-0">
+                <span className="block text-xs font-medium" style={{ color: "var(--stayo-ink)" }}>
+                  {step.label}
+                </span>
+                <span
+                  className="block truncate text-[11px]"
+                  style={{ color: "var(--stayo-ink-muted)" }}
+                >
+                  {step.detail}
+                </span>
               </span>
-              <span
-                className="block truncate text-[11px]"
-                style={{ color: "var(--stayo-ink-muted)" }}
-              >
-                {step.detail}
-              </span>
-            </span>
-          </li>
-        ))}
-      </ol>}
+            </li>
+          ))}
+        </ol>
+      )}
 
       <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
         {status === "ativo" && link && (
           <AlertDialog>
             <AlertDialogTrigger asChild>
-              <Button variant="link" size="sm" disabled={revokeLink.isPending} className="px-0 text-destructive"
+              <Button
+                variant="link"
+                size="sm"
+                disabled={revokeLink.isPending}
+                className="px-0 text-destructive"
               >
                 Revogar link
               </Button>
@@ -487,8 +528,31 @@ export function OwnerPortalPanel({
         )}
         {status === "ativo" && !needsNewLink && (
           <AlertDialog>
-            <AlertDialogTrigger asChild><Button variant="link" size="sm" className="px-0" disabled={createLink.isPending || !canSend}>Gerar novo link</Button></AlertDialogTrigger>
-            <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Substituir o link atual?</AlertDialogTitle><AlertDialogDescription>O link anterior deixará de funcionar. Copie e compartilhe o novo link com o proprietário.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancelar</AlertDialogCancel><AlertDialogAction onClick={() => createLink.mutate()}>Gerar novo link</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+            <AlertDialogTrigger asChild>
+              <Button
+                variant="link"
+                size="sm"
+                className="px-0"
+                disabled={createLink.isPending || !canSend}
+              >
+                Gerar novo link
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Substituir o link atual?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  O link anterior deixará de funcionar. Copie e compartilhe o novo link com o
+                  proprietário.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                <AlertDialogAction onClick={() => createLink.mutate()}>
+                  Gerar novo link
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
           </AlertDialog>
         )}
         <Link

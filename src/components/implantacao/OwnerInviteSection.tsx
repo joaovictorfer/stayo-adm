@@ -1,5 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, ExternalLink, Eye, Link2, Lock, MessageCircle, ShieldOff } from "lucide-react";
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Eye,
+  Link2,
+  Lock,
+  MessageCircle,
+  ShieldOff,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -274,14 +283,19 @@ export function OwnerInviteSection({
                   )}
                   {copied === "msg" ? "Mensagem copiada" : "Copiar mensagem"}
                 </Button>
-                <Button asChild variant="outline"><a href={link} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-4" />Abrir proposta</a></Button>
+                <Button asChild variant="outline">
+                  <a href={link} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink className="size-4" />
+                    Abrir proposta
+                  </a>
+                </Button>
               </div>
             </div>
           )}
 
           <p className="mt-4 text-xs text-[var(--stayo-ink-muted)]">
-            Este link não permite preencher cadastro nem confirmar a proposta. Para seguir com
-            os dados do contrato, use o “Link de acesso do proprietário”.
+            Este link não permite preencher cadastro nem confirmar a proposta. Para seguir com os
+            dados do contrato, use o “Link de acesso do proprietário”.
           </p>
         </>
       )}

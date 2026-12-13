@@ -376,7 +376,11 @@ export function ContractConditionsPanel({
                 <div className="space-y-5">
                   <Section n={1} title="Administração e manutenção">
                     <div className="grid gap-4 sm:grid-cols-2">
-                      <Field id="administration_fee" label="Taxa de administração" error={errors.administration_fee}>
+                      <Field
+                        id="administration_fee"
+                        label="Taxa de administração"
+                        error={errors.administration_fee}
+                      >
                         <div className="relative">
                           <Input
                             id="administration_fee"
@@ -443,17 +447,26 @@ export function ContractConditionsPanel({
                         />
                       ))}
                       <p className="text-[11px] text-muted-foreground">
-                        Valor usado: {form.turnover_cleaning_fee != null ? formatBRL(form.turnover_cleaning_fee) : "limpeza comercial a definir"}.
+                        Valor usado:{" "}
+                        {form.turnover_cleaning_fee != null
+                          ? formatBRL(form.turnover_cleaning_fee)
+                          : "limpeza comercial a definir"}
+                        .
                       </p>
                     </div>
                   </Section>
 
                   <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
-                    A limpeza de implantação, o enxoval e a assessoria ficam em “Decisões da implantação”, acima.
+                    A limpeza de implantação, o enxoval e a assessoria ficam em “Decisões da
+                    implantação”, acima.
                   </p>
 
                   <Section n={5} title="Uso pelo proprietário">
-                    <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Limite de uso próprio">
+                    <div
+                      className="grid gap-2 sm:grid-cols-3"
+                      role="radiogroup"
+                      aria-label="Limite de uso próprio"
+                    >
                       {(Object.keys(OWNER_USE_LIMIT_LABELS) as OwnerUseLimitMode[]).map((m) => (
                         <Choice
                           key={m}
@@ -466,10 +479,23 @@ export function ContractConditionsPanel({
                     </div>
                     {form.owner_use_limit_mode === "limited" && (
                       <div className="grid gap-4 sm:grid-cols-2">
-                        <Field id="owner_use_limit_days" label="Quantidade de dias" error={errors.owner_use_limit_days}>
-                          <Suffixed id="owner_use_limit_days" suffix="dias" value={form.owner_use_limit_days} onChange={(v) => set("owner_use_limit_days", v)} />
+                        <Field
+                          id="owner_use_limit_days"
+                          label="Quantidade de dias"
+                          error={errors.owner_use_limit_days}
+                        >
+                          <Suffixed
+                            id="owner_use_limit_days"
+                            suffix="dias"
+                            value={form.owner_use_limit_days}
+                            onChange={(v) => set("owner_use_limit_days", v)}
+                          />
                         </Field>
-                        <Field id="owner_use_limit_period" label="Período" hint="Ex.: por ano, por temporada, por mês.">
+                        <Field
+                          id="owner_use_limit_period"
+                          label="Período"
+                          hint="Ex.: por ano, por temporada, por mês."
+                        >
                           <Input
                             id="owner_use_limit_period"
                             maxLength={60}
@@ -485,10 +511,19 @@ export function ContractConditionsPanel({
                       hint="Vazio = a decidir."
                       error={errors.owner_use_notice_days}
                     >
-                      <Suffixed id="owner_use_notice_days" suffix="dias" value={form.owner_use_notice_days} onChange={(v) => set("owner_use_notice_days", v)} />
+                      <Suffixed
+                        id="owner_use_notice_days"
+                        suffix="dias"
+                        value={form.owner_use_notice_days}
+                        onChange={(v) => set("owner_use_notice_days", v)}
+                      />
                     </Field>
                     <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
-                      Limpeza após o uso: {form.turnover_cleaning_fee != null ? formatBRL(form.turnover_cleaning_fee) : "valor a definir"} (limpeza comercial), cobrada a cada uso.
+                      Limpeza após o uso:{" "}
+                      {form.turnover_cleaning_fee != null
+                        ? formatBRL(form.turnover_cleaning_fee)
+                        : "valor a definir"}{" "}
+                      (limpeza comercial), cobrada a cada uso.
                     </p>
                     <Field id="owner_use_notes" label="Observações desta proposta">
                       <Textarea
@@ -503,9 +538,14 @@ export function ContractConditionsPanel({
 
                   <Section n={6} title="Cessão de uso a terceiros">
                     <p className="text-[11px] text-muted-foreground">
-                      Familiar ou outra pessoa autorizada pelo proprietário. Não é hospedagem comercial nem uso próprio.
+                      Familiar ou outra pessoa autorizada pelo proprietário. Não é hospedagem
+                      comercial nem uso próprio.
                     </p>
-                    <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Cessão de uso">
+                    <div
+                      className="grid gap-2 sm:grid-cols-3"
+                      role="radiogroup"
+                      aria-label="Cessão de uso"
+                    >
                       {(Object.keys(ASSIGNMENT_LABELS) as AssignmentMode[]).map((m) => (
                         <Choice
                           key={m}
@@ -519,25 +559,55 @@ export function ContractConditionsPanel({
                     {form.assignment_mode === "allowed" && (
                       <>
                         <Field id="assignment_who" label="A quem pode ser concedida">
-                          <Textarea id="assignment_who" rows={2} maxLength={400} value={form.assignment_who} onChange={(e) => set("assignment_who", e.target.value)} />
+                          <Textarea
+                            id="assignment_who"
+                            rows={2}
+                            maxLength={400}
+                            value={form.assignment_who}
+                            onChange={(e) => set("assignment_who", e.target.value)}
+                          />
                         </Field>
                         <div className="grid gap-4 sm:grid-cols-2">
-                          <Field id="assignment_notice_days" label="Antecedência mínima" hint="Vazio = a decidir." error={errors.assignment_notice_days}>
-                            <Suffixed id="assignment_notice_days" suffix="dias" value={form.assignment_notice_days} onChange={(v) => set("assignment_notice_days", v)} />
+                          <Field
+                            id="assignment_notice_days"
+                            label="Antecedência mínima"
+                            hint="Vazio = a decidir."
+                            error={errors.assignment_notice_days}
+                          >
+                            <Suffixed
+                              id="assignment_notice_days"
+                              suffix="dias"
+                              value={form.assignment_notice_days}
+                              onChange={(v) => set("assignment_notice_days", v)}
+                            />
                           </Field>
                           <Field id="assignment_procedure" label="Como solicitar">
-                            <Textarea id="assignment_procedure" rows={2} maxLength={400} value={form.assignment_procedure} onChange={(e) => set("assignment_procedure", e.target.value)} />
+                            <Textarea
+                              id="assignment_procedure"
+                              rows={2}
+                              maxLength={400}
+                              value={form.assignment_procedure}
+                              onChange={(e) => set("assignment_procedure", e.target.value)}
+                            />
                           </Field>
                         </div>
                         <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
-                          Limpeza após a cessão: {form.turnover_cleaning_fee != null ? formatBRL(form.turnover_cleaning_fee) : "valor a definir"} (limpeza comercial).
+                          Limpeza após a cessão:{" "}
+                          {form.turnover_cleaning_fee != null
+                            ? formatBRL(form.turnover_cleaning_fee)
+                            : "valor a definir"}{" "}
+                          (limpeza comercial).
                         </p>
                       </>
                     )}
                   </Section>
 
                   <Section n={7} title="Repasses">
-                    <Field id="payout_rule" label="Regra de repasse" hint="Ajuste por implantação, se necessário.">
+                    <Field
+                      id="payout_rule"
+                      label="Regra de repasse"
+                      hint="Ajuste por implantação, se necessário."
+                    >
                       <Textarea
                         id="payout_rule"
                         rows={3}
@@ -547,7 +617,12 @@ export function ContractConditionsPanel({
                       />
                     </Field>
                     {form.payout_rule.trim() !== DEFAULT_PAYOUT_RULE && (
-                      <Button type="button" size="sm" variant="ghost" onClick={() => set("payout_rule", DEFAULT_PAYOUT_RULE)}>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => set("payout_rule", DEFAULT_PAYOUT_RULE)}
+                      >
                         Usar texto padrão
                       </Button>
                     )}
@@ -556,7 +631,9 @@ export function ContractConditionsPanel({
                   <Section n={8} title="Exclusividade e prazo">
                     <div className="flex items-start justify-between gap-4 rounded-md border px-3 py-3">
                       <div>
-                        <Label htmlFor="exclusivity">Exclusividade da gestão de locações por temporada</Label>
+                        <Label htmlFor="exclusivity">
+                          Exclusividade da gestão de locações por temporada
+                        </Label>
                         <p className="mt-1 text-[11px] text-muted-foreground">
                           Durante o contrato, só a STAYO anuncia e administra o imóvel para aluguel
                           por temporada (Airbnb, Booking, reservas diretas).
@@ -570,10 +647,24 @@ export function ContractConditionsPanel({
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2">
                       <Field id="duration_months" label="Vigência" error={errors.duration_months}>
-                        <Suffixed id="duration_months" suffix="meses" value={form.duration_months} onChange={(v) => set("duration_months", v)} />
+                        <Suffixed
+                          id="duration_months"
+                          suffix="meses"
+                          value={form.duration_months}
+                          onChange={(v) => set("duration_months", v)}
+                        />
                       </Field>
-                      <Field id="notice_period_days" label="Aviso prévio" error={errors.notice_period_days}>
-                        <Suffixed id="notice_period_days" suffix="dias" value={form.notice_period_days} onChange={(v) => set("notice_period_days", v)} />
+                      <Field
+                        id="notice_period_days"
+                        label="Aviso prévio"
+                        error={errors.notice_period_days}
+                      >
+                        <Suffixed
+                          id="notice_period_days"
+                          suffix="dias"
+                          value={form.notice_period_days}
+                          onChange={(v) => set("notice_period_days", v)}
+                        />
                       </Field>
                     </div>
                   </Section>
@@ -647,7 +738,11 @@ export function ContractConditionsPanel({
 
 function Section({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
   return (
-    <section id={`cc-section-${n}`} className="space-y-3 rounded-md border p-4" style={{ borderColor: "var(--stayo-border)" }}>
+    <section
+      id={`cc-section-${n}`}
+      className="space-y-3 rounded-md border p-4"
+      style={{ borderColor: "var(--stayo-border)" }}
+    >
       <h3 className="text-sm font-semibold">
         <span className="mr-2 text-muted-foreground">{n}.</span>
         {title}
@@ -700,7 +795,13 @@ function Choice({
         checked ? "border-primary bg-primary/5" : "hover:bg-muted/50"
       }`}
     >
-      <input type="radio" name={name} checked={checked} onChange={onChange} className="accent-primary" />
+      <input
+        type="radio"
+        name={name}
+        checked={checked}
+        onChange={onChange}
+        className="accent-primary"
+      />
       {label}
     </label>
   );
@@ -733,31 +834,62 @@ function Suffixed({
   );
 }
 
-function ConditionSummary({ sections, compact = false }: { sections: ConditionSection[]; compact?: boolean }) {
+function ConditionSummary({
+  sections,
+  compact = false,
+}: {
+  sections: ConditionSection[];
+  compact?: boolean;
+}) {
   return (
     <div className={compact ? "space-y-3" : "grid gap-3 md:grid-cols-2"}>
       {sections.map((sec) => (
-        <section key={sec.key} className="rounded-md border p-3" style={{ borderColor: "var(--stayo-border)" }}>
-          <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wide" style={{ color: "var(--stayo-ink-muted)" }}>
+        <section
+          key={sec.key}
+          className="rounded-md border p-3"
+          style={{ borderColor: "var(--stayo-border)" }}
+        >
+          <h4
+            className="mb-2 text-[11px] font-semibold uppercase tracking-wide"
+            style={{ color: "var(--stayo-ink-muted)" }}
+          >
             {sec.title}
           </h4>
           <dl className="space-y-2.5">
             {sec.items.map((it, i) => (
               <div key={`${it.label}${i}`}>
-                <dt className="text-[11px]" style={{ color: "var(--stayo-ink-muted)" }}>{it.label}</dt>
-                <dd className={`text-sm font-semibold ${it.tbd ? "text-amber-700" : ""}`}>{it.value}</dd>
-                {it.help && !compact && <dd className="text-[11px] text-muted-foreground">{it.help}</dd>}
+                <dt className="text-[11px]" style={{ color: "var(--stayo-ink-muted)" }}>
+                  {it.label}
+                </dt>
+                <dd className={`text-sm font-semibold ${it.tbd ? "text-amber-700" : ""}`}>
+                  {it.value}
+                </dd>
+                {it.help && !compact && (
+                  <dd className="text-[11px] text-muted-foreground">{it.help}</dd>
+                )}
               </div>
             ))}
           </dl>
-          {sec.note && <p className="mt-2 rounded bg-muted px-2 py-1.5 text-[11px] text-muted-foreground">{sec.note}</p>}
+          {sec.note && (
+            <p className="mt-2 rounded bg-muted px-2 py-1.5 text-[11px] text-muted-foreground">
+              {sec.note}
+            </p>
+          )}
         </section>
       ))}
     </div>
   );
 }
 
-function NullableMoney({ id, value, onChange }: { id: string; value: number | null; onChange: (v: number | null) => void }) {
+function NullableMoney({
+  id,
+  value,
+  onChange,
+}: {
+  id: string;
+  value: number | null;
+  onChange: (v: number | null) => void;
+}) {
   return (
     <Input
       id={id}

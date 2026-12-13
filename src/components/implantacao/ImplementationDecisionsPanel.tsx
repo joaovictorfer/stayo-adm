@@ -37,12 +37,27 @@ const DEFAULT_FULL_DESC =
   "Tudo da assessoria de implantação, com acompanhamento das etapas definidas nesta proposta.";
 
 const empty: Decisions = {
-  initial_cleaning_option: null, initial_cleaning_fee: null, initial_cleaning_cost_bearer: null,
-  initial_cleaning_notes: null, linen_mode: null, linen_notes: null, advisory_mode: null,
-  advisory_implementation_desc: null, advisory_full_desc: null, advisory_services: [],
+  initial_cleaning_option: null,
+  initial_cleaning_fee: null,
+  initial_cleaning_cost_bearer: null,
+  initial_cleaning_notes: null,
+  linen_mode: null,
+  linen_notes: null,
+  advisory_mode: null,
+  advisory_implementation_desc: null,
+  advisory_full_desc: null,
+  advisory_services: [],
 };
 
-function MoneyField({ value, onChange, label }: { value: number | null; onChange: (v: number | null) => void; label: string }) {
+function MoneyField({
+  value,
+  onChange,
+  label,
+}: {
+  value: number | null;
+  onChange: (v: number | null) => void;
+  label: string;
+}) {
   const [text, setText] = useState(value == null ? "" : formatMoneyText(Math.round(value * 100)));
   return (
     <label className="block text-xs font-medium">
@@ -65,7 +80,11 @@ function MoneyField({ value, onChange, label }: { value: number | null; onChange
 }
 
 function Options<T extends string>({
-  name, question, options, value, onChange,
+  name,
+  question,
+  options,
+  value,
+  onChange,
 }: {
   name: string;
   question: string;
@@ -170,7 +189,9 @@ function DecisionsEditor({ implementationId, closeGuard }: Props) {
     },
     onSuccess: () => {
       setNewItem({ name: "", qty: "1" });
-      void queryClient.invalidateQueries({ queryKey: ["implementation-decisions", "linen", implementationId] });
+      void queryClient.invalidateQueries({
+        queryKey: ["implementation-decisions", "linen", implementationId],
+      });
       void refreshSupplyViews(queryClient, implementationId);
     },
   });
@@ -181,7 +202,9 @@ function DecisionsEditor({ implementationId, closeGuard }: Props) {
     closeGuard,
     addItem.isPending,
   );
-  const cleaningPaid = d.initial_cleaning_option === "stayo_initial" || d.initial_cleaning_option === "stayo_post_construction";
+  const cleaningPaid =
+    d.initial_cleaning_option === "stayo_initial" ||
+    d.initial_cleaning_option === "stayo_post_construction";
   const linenBuy = d.linen_mode === "partial" || d.linen_mode === "stayo_supplier";
   const missing = linenQ.data ?? [];
 
@@ -206,7 +229,10 @@ function DecisionsEditor({ implementationId, closeGuard }: Props) {
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <p className="text-[11px] font-medium uppercase tracking-[0.14em]" style={{ color: "var(--stayo-ink-muted)" }}>
+          <p
+            className="text-[11px] font-medium uppercase tracking-[0.14em]"
+            style={{ color: "var(--stayo-ink-muted)" }}
+          >
             Decisões da implantação
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -225,18 +251,33 @@ function DecisionsEditor({ implementationId, closeGuard }: Props) {
         />
         {cleaningPaid && (
           <div className="flex flex-wrap items-end gap-4">
-            <MoneyField label="Valor da limpeza de implantação" value={d.initial_cleaning_fee} onChange={(v) => set("initial_cleaning_fee", v)} />
+            <MoneyField
+              label="Valor da limpeza de implantação"
+              value={d.initial_cleaning_fee}
+              onChange={(v) => set("initial_cleaning_fee", v)}
+            />
             <div className="text-xs font-medium">
               <span id="dec-cleaning-payer-label">Quem paga a limpeza de implantação</span>
-              <div role="radiogroup" aria-labelledby="dec-cleaning-payer-label" className="mt-1 flex gap-2">
+              <div
+                role="radiogroup"
+                aria-labelledby="dec-cleaning-payer-label"
+                className="mt-1 flex gap-2"
+              >
                 {(Object.keys(COST_BEARER_LABELS) as CostBearer[]).map((b) => {
                   const on = d.initial_cleaning_cost_bearer === b;
                   return (
-                    <Button key={b} id={`dec-cleaning-payer-${b}`} data-testid={`dec-cleaning-payer-${b}`}
-                      type="button" size="sm" role="radio" aria-checked={on}
+                    <Button
+                      key={b}
+                      id={`dec-cleaning-payer-${b}`}
+                      data-testid={`dec-cleaning-payer-${b}`}
+                      type="button"
+                      size="sm"
+                      role="radio"
+                      aria-checked={on}
                       aria-label={`Limpeza de implantação paga por: ${COST_BEARER_LABELS[b]}`}
                       variant={on ? "default" : "outline"}
-                      onClick={() => set("initial_cleaning_cost_bearer", on ? null : b)}>
+                      onClick={() => set("initial_cleaning_cost_bearer", on ? null : b)}
+                    >
                       {COST_BEARER_LABELS[b]}
                     </Button>
                   );
@@ -253,7 +294,9 @@ function DecisionsEditor({ implementationId, closeGuard }: Props) {
           value={d.initial_cleaning_notes ?? ""}
           onChange={(e) => set("initial_cleaning_notes", e.target.value || null)}
         />
-        <p className="text-[11px] text-muted-foreground">Não é a limpeza entre hospedagens, que tem valor e cobrança próprios.</p>
+        <p className="text-[11px] text-muted-foreground">
+          Não é a limpeza entre hospedagens, que tem valor e cobrança próprios.
+        </p>
       </div>
 
       <div className="space-y-3">
@@ -289,9 +332,13 @@ function DecisionsEditor({ implementationId, closeGuard }: Props) {
             <ul className="space-y-1 text-sm">
               {missing.map((i) => (
                 <li key={i.id} className="flex justify-between gap-2">
-                  <span>{i.required_qty - i.existing_qty}× {i.name}</span>
+                  <span>
+                    {i.required_qty - i.existing_qty}× {i.name}
+                  </span>
                   <span className="text-xs text-muted-foreground">
-                    {i.unit_cost != null ? formatBRL(i.unit_cost * (i.required_qty - i.existing_qty)) : "Valor a definir"}
+                    {i.unit_cost != null
+                      ? formatBRL(i.unit_cost * (i.required_qty - i.existing_qty))
+                      : "Valor a definir"}
                   </span>
                 </li>
               ))}
@@ -303,10 +350,20 @@ function DecisionsEditor({ implementationId, closeGuard }: Props) {
                 if (newItem.name.trim() && linenQ.isSuccess && !addItem.isPending) addItem.mutate();
               }}
             >
-              <Input aria-label="Novo item de enxoval" placeholder="Ex.: Toalha de banho" value={newItem.name}
-                onChange={(e) => setNewItem((c) => ({ ...c, name: e.target.value }))} className="min-w-[160px] flex-1" />
-              <Input aria-label="Quantidade" inputMode="numeric" value={newItem.qty}
-                onChange={(e) => setNewItem((c) => ({ ...c, qty: e.target.value }))} className="w-16" />
+              <Input
+                aria-label="Novo item de enxoval"
+                placeholder="Ex.: Toalha de banho"
+                value={newItem.name}
+                onChange={(e) => setNewItem((c) => ({ ...c, name: e.target.value }))}
+                className="min-w-[160px] flex-1"
+              />
+              <Input
+                aria-label="Quantidade"
+                inputMode="numeric"
+                value={newItem.qty}
+                onChange={(e) => setNewItem((c) => ({ ...c, qty: e.target.value }))}
+                className="w-16"
+              />
               <Button
                 type="submit"
                 size="sm"
@@ -316,11 +373,19 @@ function DecisionsEditor({ implementationId, closeGuard }: Props) {
                 <Plus className="h-3.5 w-3.5" /> Adicionar
               </Button>
             </form>
-            <p className="text-[11px] text-muted-foreground">A mesma lista da aba Enxoval. Sem preço, aparece como “Valor a definir”.</p>
+            <p className="text-[11px] text-muted-foreground">
+              A mesma lista da aba Enxoval. Sem preço, aparece como “Valor a definir”.
+            </p>
           </div>
         )}
-        <Textarea aria-label="Observação do enxoval" placeholder="Observação (opcional)" rows={2} maxLength={500}
-          value={d.linen_notes ?? ""} onChange={(e) => set("linen_notes", e.target.value || null)} />
+        <Textarea
+          aria-label="Observação do enxoval"
+          placeholder="Observação (opcional)"
+          rows={2}
+          maxLength={500}
+          value={d.linen_notes ?? ""}
+          onChange={(e) => set("linen_notes", e.target.value || null)}
+        />
       </div>
 
       <div className="space-y-3">
@@ -338,34 +403,81 @@ function DecisionsEditor({ implementationId, closeGuard }: Props) {
           }}
         />
         {d.advisory_mode === "implementation_only" && (
-          <Textarea aria-label="O que está contemplado na assessoria de implantação" rows={3} maxLength={1000}
-            value={d.advisory_implementation_desc ?? ""} onChange={(e) => set("advisory_implementation_desc", e.target.value || null)} />
+          <Textarea
+            aria-label="O que está contemplado na assessoria de implantação"
+            rows={3}
+            maxLength={1000}
+            value={d.advisory_implementation_desc ?? ""}
+            onChange={(e) => set("advisory_implementation_desc", e.target.value || null)}
+          />
         )}
         {d.advisory_mode === "full" && (
-          <Textarea aria-label="O que está contemplado na assessoria completa" rows={3} maxLength={1000}
-            value={d.advisory_full_desc ?? ""} onChange={(e) => set("advisory_full_desc", e.target.value || null)} />
+          <Textarea
+            aria-label="O que está contemplado na assessoria completa"
+            rows={3}
+            maxLength={1000}
+            value={d.advisory_full_desc ?? ""}
+            onChange={(e) => set("advisory_full_desc", e.target.value || null)}
+          />
         )}
         {d.advisory_mode && d.advisory_mode !== "tbd" && (
           <div className="space-y-2">
             <p className="text-xs font-medium">Serviços desta modalidade</p>
             {d.advisory_services.map((s, i) => (
               <div key={i} className="flex flex-wrap items-end gap-2">
-                <Input aria-label={`Serviço ${i + 1}`} placeholder="Serviço" value={s.label} className="min-w-[160px] flex-1"
-                  onChange={(e) => set("advisory_services", d.advisory_services.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
-                <MoneyField label="Valor" value={s.value}
-                  onChange={(v) => set("advisory_services", d.advisory_services.map((x, j) => (j === i ? { ...x, value: v } : x)))} />
-                <Button type="button" size="icon" variant="ghost" aria-label="Remover serviço"
-                  onClick={() => set("advisory_services", d.advisory_services.filter((_, j) => j !== i))}>
+                <Input
+                  aria-label={`Serviço ${i + 1}`}
+                  placeholder="Serviço"
+                  value={s.label}
+                  className="min-w-[160px] flex-1"
+                  onChange={(e) =>
+                    set(
+                      "advisory_services",
+                      d.advisory_services.map((x, j) =>
+                        j === i ? { ...x, label: e.target.value } : x,
+                      ),
+                    )
+                  }
+                />
+                <MoneyField
+                  label="Valor"
+                  value={s.value}
+                  onChange={(v) =>
+                    set(
+                      "advisory_services",
+                      d.advisory_services.map((x, j) => (j === i ? { ...x, value: v } : x)),
+                    )
+                  }
+                />
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  aria-label="Remover serviço"
+                  onClick={() =>
+                    set(
+                      "advisory_services",
+                      d.advisory_services.filter((_, j) => j !== i),
+                    )
+                  }
+                >
                   <Trash2 className="h-4 w-4" />
                 </Button>
               </div>
             ))}
-            <Button type="button" size="sm" variant="outline"
-              onClick={() => set("advisory_services", [...d.advisory_services, { label: "", value: null }])}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                set("advisory_services", [...d.advisory_services, { label: "", value: null }])
+              }
+            >
               <Plus className="h-3.5 w-3.5" /> Adicionar serviço
             </Button>
             <p className="text-[11px] text-muted-foreground">
-              Só aparece o que você listar aqui. Sem valor, aparece como “valor a definir” e não entra no total.
+              Só aparece o que você listar aqui. Sem valor, aparece como “valor a definir” e não
+              entra no total.
             </p>
           </div>
         )}
