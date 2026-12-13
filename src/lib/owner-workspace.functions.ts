@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import type { OwnerWorkspaceSnapshot } from '@/types/core';
+import { payoutFee } from './payout-statement';
 import { ownerMonthProjection } from './owner-workspace';
 import type { PayoutPdfReservation } from './pdf/payout-pdf';
 
@@ -25,7 +26,7 @@ export const prepareOwnerWorkspace = createServerFn({ method: 'POST' }).middlewa
     return result;
   }
   const [rows, expenses, transfers, conditions, updates, inspections, steps, cases] = await Promise.all([
-    pages((a,b) => s.from('payout_reservations').select('id,reservation_code,channel,guest_name,guest_cpf,checkin_date,checkout_date,payout_flow,gross_cents,cleaning_cents,platform_fee_cents,owner_direct_cents,missing_amounts').eq('implementation_id', data.implementationId).order('id').range(a,b)),
+    pages((a,b) => s.from('payout_reservations').select('id,reservation_code,channel,guest_name,guest_cpf,checkin_date,checkout_date,payout_flow,gross_cents,cleaning_cents,platform_fee_cents,owner_direct_cents,missing_amounts,notes,central_reservation_id').eq('implementation_id', data.implementationId).order('id').range(a,b)),
     pages((a,b) => s.from('property_expenses').select('occurred_on,amount_cents,charged_to_owner').eq('implementation_id', data.implementationId).order('id').range(a,b)),
     pages((a,b) => s.from('payout_transfers').select('competence,amount_cents').eq('implementation_id', data.implementationId).order('id').range(a,b)),
     s.from('implementation_contract_conditions').select('administration_fee').eq('implementation_id', data.implementationId).maybeSingle(),
@@ -38,7 +39,8 @@ export const prepareOwnerWorkspace = createServerFn({ method: 'POST' }).middlewa
   const currentEvents=new Map<string,typeof caseEvents[number]>();
   for(const e of caseEvents) if(e.revision>(currentEvents.get(e.case_id)?.revision??-1)) currentEvents.set(e.case_id,e);
   if (conditions.error) throw new Error('Não foi possível conferir as condições');
-  const fee = Number(conditions.data?.administration_fee ?? 20);
+  const fee = payoutFee(conditions.data?.administration_fee);
+  if (fee === null) throw new Error('Confirme a taxa de administração antes de preparar o relatório do proprietário.');
   const months = [...new Set([...rows.map(r => r.checkin_date.slice(0,7)), ...expenses.map(e => e.occurred_on.slice(0,7)), ...transfers.map(t => t.competence)])].sort().reverse();
   const p = project.data;
   return { implementationId: p.id, propertyName: p.nickname || [p.condominium_name,p.unit].filter(Boolean).join(' ') || p.code, code: p.code, situation: p.operational_status, publishedAt: new Date().toISOString(), fee,

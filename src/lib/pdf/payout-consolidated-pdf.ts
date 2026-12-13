@@ -1,3 +1,4 @@
+import { payoutDisplayRate } from "../payout-presentation";
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import { buildConsolidated, type ConsolidatedEdits, type ConsolidatedProperty } from "../payout-consolidated";
@@ -67,10 +68,10 @@ export async function generateConsolidatedPayoutPdf(input: ConsolidatedPdfInput)
   y += text(`Período de apuração: ${monthLabel} · competência pela data de check-in`, M, y, 10, body, col.muted) + 14;
 
   section(input.properties.length === 1 ? "Resumo do imóvel" : "Resumo consolidado");
-  for (const s of c.sections) line(`${s.property.name} · ${s.rows.length} reserva(s) · saldo do imóvel`, money(s.balance.statement.balance));
+  for (const s of c.sections) line(`${s.property.name} · ${s.rows.length} reserva(s) · saldo do imóvel`, s.balance.statement.missingFeeCount || s.balance.statement.unavailableCount ? "A conciliar" : money(s.balance.statement.balance));
   line("Valor líquido de hospedagem", money(c.totals.base));
-  line("Parte STAYO · calculada", money(c.totals.stayo));
-  line("Parte do proprietário · calculada", money(c.totals.owner));
+  line("Parte STAYO · calculada", c.unresolved ? "A conciliar" : money(c.totals.stayo));
+  line("Parte do proprietário · calculada", c.unresolved ? "A conciliar" : money(c.totals.owner));
   if (c.totals.expenses) line("(-) Despesas e abatimentos registrados", money(c.totals.expenses));
   if (c.totals.transferred) line("(-) Repasses STAYO já realizados", money(c.totals.transferred));
   y += 8;
@@ -83,8 +84,8 @@ export async function generateConsolidatedPayoutPdf(input: ConsolidatedPdfInput)
     lines.forEach((line, index) => rightAt(line, cc.x + cc.w, top + index * 12, 8, font, color));
     return lines.length * 12;
   };
-  const head = (pct: number) => {
-    const labels = ["Hóspede", "CPF", "Entrada e saída", "Canal", "Líquido", `STAYO (${pct}%)`, `Proprietário (${100 - pct}%)`];
+  const head = (pct: number | null) => {
+    const labels = ["Hóspede", "CPF", "Entrada e saída", "Canal", "Líquido", pct === null ? "STAYO" : `STAYO (${pct}%)`, pct === null ? "Proprietário" : `Proprietário (${100 - pct}%)`];
     const h = Math.max(...labels.map((label, k) => wrap(label, 8, heading, cols[k]?.w ?? 60).length * 12)) + 12;
     rect(M, y, CW, h, col.navy); labels.forEach((label, k) => cell(label, k, y + 6, heading, col.onSolid)); y += h + 4;
   };
@@ -93,13 +94,14 @@ export async function generateConsolidatedPayoutPdf(input: ConsolidatedPdfInput)
     if (s.property.ownerName) y += text(`Proprietário: ${s.property.ownerName}`, M, y, 9, body, col.muted) + 4;
     if (!s.rows.length) { y += text("Nenhuma reserva listada neste mês.", M, y, 9, body, col.muted) + 10; }
     else {
-      space(60); head(s.property.adminFeePercent);
+      const rate = payoutDisplayRate(s.rows.map(r => r.reservation), s.property.adminFeePercent);
+      space(60); head(rate);
       s.rows.forEach((r, i) => {
         const rv = r.reservation;
         const vals = [rv.guest_name, payoutPdfDocument(rv), `${date(rv.checkin_date)} a ${date(rv.checkout_date)}`, channels[rv.channel] || "Outro",
-          r.unknown ? "Não informado" : money(r.base), r.unknown ? "Não informado" : money(r.stayo), r.unknown ? "Não informado" : money(r.owner)];
+          r.unknown ? "Não informado" : money(r.base), r.unknown || r.stayo === null ? "Não informado" : money(r.stayo), r.unknown || r.owner === null ? "Não informado" : money(r.owner)];
         const h = Math.max(...vals.map((v, k) => wrap(v, 8, k === 0 || k >= 4 ? heading : body, cols[k]?.w ?? 60).length * 12)) + 10;
-        if (y + h > H - 70) { page = doc.addPage([W, H]); header(); head(s.property.adminFeePercent); }
+        if (y + h > H - 70) { page = doc.addPage([W, H]); header(); head(rate); }
         if (i % 2 === 0) rect(M, y, CW, h, col.soft);
         vals.forEach((v, k) => cell(v, k, y + 5, k === 0 || k >= 4 ? heading : body, k === 6 ? col.cobalt : col.ink));
         y += h;
@@ -111,15 +113,15 @@ export async function generateConsolidatedPayoutPdf(input: ConsolidatedPdfInput)
   }
 
   section("Fechamento");
-  line("Saldo dos imóveis após abatimentos", money(c.totals.realBalance), true);
+  line("Saldo dos imóveis após abatimentos", c.unresolved ? "A conciliar" : money(c.totals.realBalance), true);
   for (const e of c.extras) line(e.label || "Lançamento avulso", `${e.cents < 0 ? "- " : "+ "}${money(Math.abs(e.cents))}`);
   space(60); rect(M, y + 6, CW, 46, col.cobalt);
   text(c.partial ? "= TOTAL PRELIMINAR · A CONCILIAR" : c.totals.documentBalance < 0 ? "= TOTAL A COMPENSAR" : "= TOTAL A REPASSAR", M + 12, y + 20, 10, heading, col.onSolid, CW - 200);
-  rightAt(money(Math.abs(c.totals.documentBalance)), W - M - 12, y + 18, 18, heading, col.onSolid);
+  rightAt(c.unresolved ? "A conciliar" : money(Math.abs(c.totals.documentBalance)), W - M - 12, y + 18, 18, heading, col.onSolid);
   y += 64;
   if (input.edits.notes?.trim()) { section("Observações"); y += text(input.edits.notes.trim(), M, y, 9, body, col.ink) + 8; }
 
-  const hasAirbnb = input.properties.some(p => p.reservations.some(r => r.payout_flow === "platform_auto" && r.channel === "airbnb"));
+  const hasAirbnb = c.sections.some(s => s.rows.some(r => r.reservation.payout_flow === "platform_auto" && r.reservation.channel === "airbnb"));
   const decl = input.edits.declarations?.trim() ? input.edits.declarations.trim().split(/\n+/) : payoutDeclarations({ hasAirbnbDirect: hasAirbnb, partial: c.partial });
   const closingHeight = 48 + decl.reduce((total, d) => total + wrap(d, 9, body, CW).length * 13 + 6, 0) + 110;
   space(Math.min(closingHeight, H - 140));

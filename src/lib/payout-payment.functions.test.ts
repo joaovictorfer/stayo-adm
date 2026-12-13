@@ -40,3 +40,65 @@ describe("bloqueio no servidor antes de preparar ou confirmar Pix", () => {
     expect(rpc).not.toHaveBeenCalledWith("admin_finalize_payout", expect.anything());
   });
 });
+
+describe("validação independente da taxa para Pix", () => {
+  const prepare = preparePayoutPayment as unknown as (input: unknown) => Promise<unknown>;
+  const data = { implementationId, competence: "2026-10" };
+  function db(fee: number | null, snapshot = financialContext(), amount = 80000) {
+    const rpc = vi.fn(async (name: string) => {
+      if (name === "has_admin_role") return { data: true, error: null };
+      if (name === "admin_payout_context") return { data: snapshot, error: null };
+      if (name === "admin_prepare_payout") return { data: {
+        id: requestId,
+        implementation_id: implementationId,
+        competence: data.competence,
+        amount_cents: amount,
+        snapshot,
+      }, error: null };
+      throw new Error("RPC inesperada");
+    });
+    const from = (table: string) => ({
+      select: () => ({ eq: () => ({
+        maybeSingle: async () => ({ data: fee === null ? null : { administration_fee: fee }, error: null }),
+        single: async () => ({ data: table === "payout_payment_requests" ?
+          { implementation_id: implementationId, competence: data.competence, amount_cents: amount, created_by: "admin" } :
+          { unit: "Teste" }, error: null }),
+      }) }),
+    });
+    return { rpc, from };
+  }
+
+  it("bloqueia os 20% substituídos pela RPC quando a ficha não existe", async () => {
+    const supabase = db(null);
+    await expect(prepare({ data, context: { supabase } })).rejects.toThrow("taxa de administração");
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it("não gera Pix com saldo diferente do relatório por exceção histórica", async () => {
+    const special = reservation([], writeFinanceContractMarker("[admin-pct:25]", true));
+    const supabase = db(20, financialContext([special]));
+    await expect(prepare({ data, context: { supabase } })).rejects.toThrow("diverge");
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it("recusa valor divergente retornado pela preparação", async () => {
+    const supabase = db(20, financialContext(), 75000);
+    await expect(prepare({ data, context: { supabase } })).rejects.toThrow("mudou");
+  });
+
+  it("mantém o Pix com taxa confirmada e não devolve reservas internas", async () => {
+    const supabase = db(25, { ...financialContext(), fee: 25 }, 75000);
+    const result = await prepare({ data, context: { supabase } });
+    expect(result).toMatchObject({ code: "pix-simulado", request: { amount_cents: 75000 } });
+    expect(result).not.toHaveProperty("request.snapshot.reservations");
+  });
+
+  it("reconfere a ficha antes de anexar o comprovante de uma solicitação antiga", async () => {
+    const supabase = db(null);
+    const form = new FormData();
+    form.set("requestId", requestId);
+    const finalize = finalizePayoutPayment as unknown as (input: unknown) => Promise<unknown>;
+    await expect(finalize({ data: form, context: { supabase, userId: "admin" } })).rejects.toThrow("taxa de administração");
+    expect(supabase.rpc).not.toHaveBeenCalledWith("admin_finalize_payout", expect.anything());
+  });
+});

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { formatMoneyText } from "@/components/ui/money-input";
 import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
 import { payoutClosingSummary, payoutDueDate } from "@/lib/payout-closing";
-import { previousCompetence } from "@/lib/payout-statement";
+import { previousCompetence, payoutFee } from "@/lib/payout-statement";
 
 export interface DashboardPayoutProperty {
   id: string;
@@ -43,7 +43,7 @@ export function DashboardPayoutPanel({ properties, covers }: { properties: Dashb
         supabase.from("implementation_contract_conditions").select("implementation_id, administration_fee").in("implementation_id", ids),
       ]);
       for (const r of [res, exp, tr, cond]) if (r.error) throw r.error;
-      const fees = Object.fromEntries((cond.data ?? []).map((c) => [c.implementation_id, Number(c.administration_fee ?? 20)]));
+      const fees = Object.fromEntries((cond.data ?? []).map((c) => [c.implementation_id, payoutFee(c.administration_fee)]));
       return payoutClosingSummary(month, ids, fees, (res.data ?? []) as never, (exp.data ?? []) as never, (tr.data ?? []) as never);
     },
   });
@@ -52,7 +52,7 @@ export function DashboardPayoutPanel({ properties, covers }: { properties: Dashb
   const due = new Date(`${payoutDueDate(month)}T12:00:00Z`).toLocaleDateString("pt-BR", { day: "2-digit", month: "long", timeZone: "UTC" });
   const rows = q.data ?? [];
   const pendingRows = rows.filter((r) => r.state === "a_repassar");
-  const incompleteRows = rows.filter((r) => r.state === "incompleto");
+  const incompleteRows = rows.filter((r) => r.state === "incompleto" || r.state === "preliminar");
   const paidCount = rows.filter((r) => r.state === "ok").length;
   const totalPending = pendingRows.reduce((acc, r) => acc + r.balance, 0);
   const byId = new Map(properties.map((p) => [p.id, p]));
@@ -81,7 +81,7 @@ export function DashboardPayoutPanel({ properties, covers }: { properties: Dashb
         </div>
         <div className="rounded-xl bg-[var(--admin-surface-subtle)] px-2 py-2.5">
           <p className="text-lg font-bold tabular-nums text-[var(--admin-text)]">{q.isPending ? "—" : incompleteRows.length}</p>
-          <p className="text-[11px] text-[var(--admin-muted)]">incompletos</p>
+          <p className="text-[11px] text-[var(--admin-muted)]">a conferir</p>
         </div>
         <div className="rounded-xl bg-[var(--admin-surface-subtle)] px-2 py-2.5">
           <p className="text-lg font-bold tabular-nums text-[var(--admin-text)]">{q.isPending ? "—" : paidCount}</p>
@@ -110,7 +110,9 @@ export function DashboardPayoutPanel({ properties, covers }: { properties: Dashb
                   className="dashboard-payout-row flex items-center justify-between gap-3 rounded-lg border border-transparent px-3 py-2.5 text-sm"
                 >
                   <span className="dashboard-payout-property"><PayoutPropertyPhoto url={covers[p.id]} name={propertyName(p)} /><span className="min-w-0"><strong>{propertyLabel(p)}</strong><small>{p.code}</small></span></span>
-                  {r.state === "incompleto" ? (
+                  {r.state === "preliminar" ? (
+                    <span className="dashboard-payment-state is-incomplete">Preliminar</span>
+                  ) : r.state === "incompleto" ? (
                     <span className="dashboard-payment-state is-incomplete">
                       <AlertTriangle className="size-3.5" /> {r.missing} sem valor
                     </span>

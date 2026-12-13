@@ -12,7 +12,7 @@ const toCents = parseMoneyText;
 type Row = { id: string; reservation_code?: string | null; guest_name: string; payout_flow: string; missing_amounts?: string[] | null; manual_amounts?: string[] | null;
   gross_cents: number; cleaning_cents: number; platform_fee_cents: number; owner_direct_cents: number };
 
-export function PayoutAmountEditor({ row, onSaved, feePercent = 20 }: { row: Row; onSaved: () => void; feePercent?: number }) {
+export function PayoutAmountEditor({ row, onSaved, feePercent }: { row: Row; onSaved: () => void; feePercent: number | null }) {
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
   const missing = new Set(row.missing_amounts ?? []);
@@ -30,7 +30,7 @@ export function PayoutAmountEditor({ row, onSaved, feePercent = 20 }: { row: Row
   const cur = (f: PayoutAmountField) => fields.includes(f) ? parsed[f] : ((row as any)[`${f}_cents`] as number);
   const pg = cur("gross"), pc = cur("cleaning"), pf = cur("platform_fee");
   const net = pg === null || pc === null || pf === null ? null : Math.max(0, pg - pc - pf);
-  const stayoPart = net === null ? null : Math.round((net * feePercent) / 100);
+  const stayoPart = net === null || feePercent === null ? null : Math.round((net * feePercent) / 100);
   const brl = (c: number | null) => c === null ? "—" : (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   const step1Ok = fields.every(f => parsed[f] !== null) && reason.trim().length >= 5;
   const confirmParsed = Object.fromEntries(fields.map(f => [f, toCents(confirm[f] ?? "")])) as Record<PayoutAmountField, number | null>;
@@ -64,8 +64,8 @@ export function PayoutAmountEditor({ row, onSaved, feePercent = 20 }: { row: Row
             <MoneyInput value={vals[f] ?? ""} onValueChange={t => setVals(v => ({ ...v, [f]: t }))} aria-invalid={vals[f] !== "" && parsed[f] === null} /></label>)}
           <div className="grid grid-cols-3 gap-2 rounded-md bg-muted p-3 text-xs" aria-live="polite">
             <div><span className="block text-muted-foreground">Valor líquido</span><strong className="text-sm tabular-nums">{brl(net)}</strong></div>
-            <div><span className="block text-muted-foreground">STAYO · {feePercent}%</span><strong className="text-sm tabular-nums">{brl(stayoPart)}</strong></div>
-            <div><span className="block text-muted-foreground">Proprietário · {100 - feePercent}%</span><strong className="text-sm tabular-nums">{brl(net === null || stayoPart === null ? null : net - stayoPart)}</strong></div>
+            <div><span className="block text-muted-foreground">STAYO · {feePercent === null ? "a confirmar" : `${feePercent}%`}</span><strong className="text-sm tabular-nums">{brl(stayoPart)}</strong></div>
+            <div><span className="block text-muted-foreground">Proprietário · {feePercent === null ? "a confirmar" : `${100 - feePercent}%`}</span><strong className="text-sm tabular-nums">{brl(net === null || stayoPart === null ? null : net - stayoPart)}</strong></div>
             <p className="col-span-3 text-muted-foreground">A taxa de limpeza e a taxa do canal ficam só aqui; a tela e o relatório mostram apenas o valor líquido dividido.</p>
           </div>
           <label className="block text-sm"><span className="mb-1 block font-medium">Motivo da alteração</span>

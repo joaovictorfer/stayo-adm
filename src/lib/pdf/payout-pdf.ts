@@ -1,8 +1,8 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
-import { computeStatement, competenceOf, isStatementExcluded, reservationSplit, type StatementReservation, type StatementExpense, type StatementTransfer } from "../payout-statement";
+import { RECEIVABLE_UNAVAILABLE, computeStatement, competenceOf, isStatementExcluded, reservationAdminPercent, reservationSplit, type StatementReservation, type StatementExpense, type StatementTransfer } from "../payout-statement";
 import { hasCurrentFinanceContract } from "../finance-contract-version";
-import { payoutPresentation, payoutHasUnresolvedFlow } from "../payout-presentation";
+import { payoutPendingLabel, payoutDisplayRate, payoutRateLabel, payoutPresentation, payoutHasUnresolvedFlow } from "../payout-presentation";
 import { hasPendingIdentity } from "../payout-identity";
 import type { PayoutSignature } from "./payout-signature";
 
@@ -13,7 +13,7 @@ export interface PayoutPdfExpense extends StatementExpense { description: string
 export interface PayoutPdfTransfer extends StatementTransfer { paid_on: string; method: string }
 export type PayoutPdfPalette = Record<"navy" | "cobalt" | "coral" | "gold" | "paper" | "ink" | "muted" | "border" | "soft" | "onSolid", [number, number, number]> & { success?: [number, number, number] };
 export interface PayoutPdfInput {
-  property: string; propertyCode: string; ownerName?: string | null; competence: string; adminFeePercent: number;
+  property: string; propertyCode: string; ownerName?: string | null; competence: string; adminFeePercent: number | null;
   reservations: PayoutPdfReservation[]; expenses: PayoutPdfExpense[]; transfers: PayoutPdfTransfer[];
   palette: PayoutPdfPalette; issuedAt?: Date; signature?: PayoutSignature; previewLabel?: string;
   assets?: { logo: Uint8Array; bodyFont: Uint8Array; headingFont: Uint8Array; cover?: Uint8Array };
@@ -49,12 +49,14 @@ export function payoutPdfDocument(row: PayoutPdfReservation) {
 export function payoutPdfAmount(r: PayoutPdfReservation, key: string, cents: number) {
   return r.missing_amounts?.includes(key) ? "Não informado" : money(cents);
 }
-export function payoutPdfReadiness(input: Pick<PayoutPdfInput, "reservations" | "competence">) {
-  return input.reservations.filter(r => competenceOf(r.checkin_date) === input.competence && !isStatementExcluded(r))
-    .every(r => (r.missing_amounts?.length ?? 0) === 0 && (!r.central_reservation_id || hasCurrentFinanceContract(r)));
+export function payoutPdfReadiness(input: Pick<PayoutPdfInput, "reservations" | "competence" | "adminFeePercent">) {
+  return input.reservations.filter(r => competenceOf(r.checkin_date) === input.competence)
+    .every(r => !r.missing_amounts?.includes(RECEIVABLE_UNAVAILABLE) && (isStatementExcluded(r) ||
+      (reservationAdminPercent(r, input.adminFeePercent) !== null && (r.missing_amounts?.length ?? 0) === 0 &&
+        (!r.central_reservation_id || hasCurrentFinanceContract(r)))));
 }
 /** Divisão contratual por reserva: base = diárias líquidas (bruto − limpeza − taxa do canal). */
-export function payoutPdfSplit(r: PayoutPdfReservation, adminFeePercent: number) {
+export function payoutPdfSplit(r: PayoutPdfReservation, adminFeePercent: number | null) {
   const { base, stayo, owner, pct } = reservationSplit(r, adminFeePercent);
   return { base, stayo, owner, pct };
 }
@@ -62,7 +64,7 @@ export function payoutPdfSplit(r: PayoutPdfReservation, adminFeePercent: number)
 /** Presentation totals reuse the selected statement; receipts are never inferred from a contractual split. */
 export function payoutPdfBalance(input: Pick<PayoutPdfInput, "competence" | "adminFeePercent" | "reservations" | "expenses" | "transfers">) {
   const rows = input.reservations.filter(r => competenceOf(r.checkin_date) === input.competence && !isStatementExcluded(r));
-  const statement = computeStatement(input.competence, input.adminFeePercent, rows, input.expenses, input.transfers);
+  const statement = computeStatement(input.competence, input.adminFeePercent, input.reservations, input.expenses, input.transfers);
   const direct = rows.filter(r => r.payout_flow === "platform_auto");
   const received = (reservations: PayoutPdfReservation[]) => payoutHasUnresolvedFlow(rows) || reservations.some(r => r.missing_amounts?.includes("owner_direct") || r.missing_amounts?.includes("payout_pending"))
     ? null : reservations.reduce((sum, r) => sum + r.owner_direct_cents, 0);
@@ -75,7 +77,7 @@ export function payoutPdfBalance(input: Pick<PayoutPdfInput, "competence" | "adm
     totalReceived: directReceived === null ? null : directReceived + statement.transferred,
     closingAmount: statement.ownerShare - statement.expenseTotal,
     // Automatic flows are settled outside STAYO; use documented receipts, not an estimated contractual entitlement.
-    totalOwner: directReceived === null ? null : statement.ownerShare + directReceived,
+    totalOwner: directReceived === null || statement.missingFeeCount || statement.unavailableCount ? null : statement.ownerShare + directReceived,
     otherDirectReceived: received(direct.filter(r => r.channel !== "airbnb")),
     hasOtherDirect: direct.some(r => r.channel !== "airbnb"),
     statement,
@@ -103,7 +105,8 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   const balance = payoutPdfBalance(input);
   const s = balance.statement;
   const amounts = payoutPresentation(rows, input.adminFeePercent);
-  const flowPending = payoutHasUnresolvedFlow(rows);
+  const flowPending = payoutHasUnresolvedFlow(rows) || s.missingFeeCount > 0 || s.unavailableCount > 0;
+  const displayRate = payoutDisplayRate(rows, input.adminFeePercent);
   const W = 595.28, H = 841.89, M = 27, CW = W - M * 2;
   let page: PDFPage = doc.addPage([W, H]);
   let y = 0;
@@ -193,7 +196,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   const cols = [
     { l: "Hóspede", x: M + 6, w: 118 }, { l: "CPF", x: M + 128, w: 70 }, { l: "Entrada e saída", x: M + 200, w: 62 },
     { l: "Plataforma", x: M + 264, w: 50 }, { l: "Líquido hospedagem", x: M + 316, w: 72, r: true },
-    { l: `STAYO (${input.adminFeePercent}%)`, x: M + 392, w: 70, r: true }, { l: `Proprietário (${100 - input.adminFeePercent}%)`, x: M + 466, w: CW - 472, r: true },
+    { l: displayRate === null ? "STAYO" : `STAYO (${displayRate}%)`, x: M + 392, w: 70, r: true }, { l: displayRate === null ? "Proprietário" : `Proprietário (${100 - displayRate}%)`, x: M + 466, w: CW - 472, r: true },
   ];
   const cell = (v: string, c: (typeof cols)[number], top: number, size: number, font: PDFFont, color: ReturnType<typeof rgb>) => {
     if (!c.r) return text(v, c.x, top, size, font, color, c.w);
@@ -217,15 +220,15 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
     selected.forEach((r, i) => {
       const split = payoutPdfSplit(r, pct);
       const miss = r.missing_amounts?.some(k => ["gross", "cleaning", "platform_fee"].includes(k));
-      if (miss) unknown = true;
+      if (miss || split.pct === null) unknown = true;
       const vals = [r.guest_name, payoutPdfDocument(r), `${date(r.checkin_date)} a ${date(r.checkout_date)}`, channels[r.channel] || "Outro",
-        miss ? "Não informado" : money(split.base), miss ? "Não informado" : split.pct === pct ? money(split.stayo) : `${split.pct}% · ${money(split.stayo)}`, miss ? "Não informado" : split.pct === pct ? money(split.owner) : `${100 - split.pct}% · ${money(split.owner)}`];
+        miss ? "Não informado" : money(split.base), miss || split.stayo === null ? "Não informado" : split.pct === displayRate ? money(split.stayo) : `${split.pct}% · ${money(split.stayo)}`, miss || split.owner === null || split.pct === null ? "Não informado" : split.pct === displayRate ? money(split.owner) : `${100 - split.pct}% · ${money(split.owner)}`];
       const h = Math.max(...vals.map((v, k) => { const c = cols[k]!; return wrap(v, 8, body, c.w).length * 11; })) + 10;
       if (y + h > H - 70) { newPage(); tableHead(); }
       if (i % 2 === 0) rect(M, y, CW, h, colors.soft);
       vals.forEach((v, k) => cell(v, cols[k]!, y + 5, 8, k === 0 || k >= 4 ? heading : body, k === 6 ? colors.cobalt : colors.ink));
       y += h;
-      sb += split.base; ss += split.stayo; so += split.owner;
+      sb += split.base; ss += split.stayo ?? 0; so += split.owner ?? 0;
     });
     space(34);
     rounded(M, y + 2, CW, 26, colors.navy, 4);
@@ -239,16 +242,16 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   if (s.autoCount > 0) {
     space(70);
     section("Pagamentos diretos ao proprietário");
-    line("Valor calculado do proprietário", money(s.autoOwnerCalculated));
+    line("Valor calculado do proprietário", s.missingFeeCount ? "Não informado" : money(s.autoOwnerCalculated));
     line("Pagamento confirmado", balance.autoConfirmed === null ? "Não informado" : money(balance.autoConfirmed));
-    line("Pendente de comprovação", money(s.autoOwnerUnproven), true);
+    line("Pendente de comprovação", s.missingFeeCount ? "Não informado" : money(s.autoOwnerUnproven), true);
     y += 10;
   }
   if (s.pendingRecords.length) {
     space(60);
     section("Registros pendentes · documento parcial");
     for (const p of s.pendingRecords) {
-      const label = `${p.code} · ${p.guest || "Sem nome"} — ${p.reasons.join("; ")}`;
+      const label = payoutPendingLabel(p);
       space(wrap(label, 9, body, CW).length * 13 + 6);
       y += text(label, M, y, 9, body, colors.ink, CW) + 4;
     }
@@ -278,8 +281,8 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   y += 64;
 
   line("Valor líquido de hospedagem das reservas", amounts.net === null ? "Não informado" : money(amounts.net), true);
-  line(`Parte STAYO (${pct}%) · calculada`, amounts.stayo === null ? "Não informado" : money(amounts.stayo));
-  line(`Parte do proprietário (${100 - pct}%) · calculada`, amounts.owner === null ? "Não informado" : money(amounts.owner));
+  line(`Parte STAYO (${payoutRateLabel(displayRate)}) · calculada`, amounts.stayo === null ? "Não informado" : money(amounts.stayo));
+  line(`Parte do proprietário (${payoutRateLabel(displayRate, true)}) · calculada`, amounts.owner === null ? "Não informado" : money(amounts.owner));
   y += 10;
 
   const summaryWidth = (CW - 12) / 2;

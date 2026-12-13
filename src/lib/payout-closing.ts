@@ -13,14 +13,14 @@ export interface ClosingRow { implementationId: string; state: ClosingState; bal
 export function payoutClosingSummary(
   competence: string,
   ids: string[],
-  fees: Record<string, number>,
+  fees: Record<string, number | null>,
   reservations: (StatementReservation & { implementation_id: string })[],
   expenses: (StatementExpense & { implementation_id: string })[],
   transfers: (StatementTransfer & { implementation_id: string })[],
   modes: Record<string, string | null> = {},
 ): ClosingRow[] {
   return ids.map((id) => {
-    const s = computeStatement(competence, fees[id] ?? 20,
+    const s = computeStatement(competence, fees[id] ?? null,
       reservations.filter((r) => r.implementation_id === id),
       expenses.filter((e) => e.implementation_id === id),
       transfers.filter((t) => t.implementation_id === id));

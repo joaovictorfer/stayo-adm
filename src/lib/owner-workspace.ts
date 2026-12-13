@@ -1,6 +1,6 @@
 import type { OwnerWorkspaceMonth, OwnerWorkspaceReservation } from '@/types/core';
 import { payoutPdfBalance, payoutPdfSplit, type PayoutPdfReservation } from './pdf/payout-pdf';
-import type { StatementExpense, StatementTransfer } from './payout-statement';
+import { isStatementExcluded, type StatementExpense, type StatementTransfer } from './payout-statement';
 import { hasPendingIdentity } from "./payout-identity";
 
 export function ownerReservationProjection(row: PayoutPdfReservation & { id: string }, fee: number): OwnerWorkspaceReservation {
@@ -26,13 +26,14 @@ export function ownerMonthProjection(competence: string, fee: number, rows: (Pay
     expenses: expenses.map(e => ({ ...e, description: '', category: '' })),
     transfers: transfers.map(t => ({ ...t, paid_on: '', method: '' })) };
   const b = payoutPdfBalance(input);
-  const reservations = rows.filter(r => r.checkin_date.slice(0, 7) === competence).map(r => ownerReservationProjection(r, fee));
-  const complete = reservations.every(r => r.total !== null);
+  const reservations = rows.filter(r => !isStatementExcluded(r) && r.checkin_date.slice(0, 7) === competence).map(r => ownerReservationProjection(r, fee));
+  const complete = b.statement.unavailableCount === 0 && reservations.every(r => r.total !== null);
+  const canClose = b.statement.complete && !b.statement.unavailableCount && !b.statement.missingFeeCount;
   return { competence, reservations, total: complete ? b.totalReservations : null,
     ownerTotal: complete ? b.totalOwner : null, airbnbReceived: b.airbnbReceived,
     expenses: b.statement.expenseTotal, transferred: b.statement.transferred,
-    closingAmount: b.statement.complete ? b.closingAmount : null,
-    balance: b.statement.complete ? b.statement.balance : null };
+    closingAmount: canClose ? b.closingAmount : null,
+    balance: canClose ? b.statement.balance : null };
 }
 
 export function canRevealOwnerGuestCpf(role: string | undefined, linked: boolean): boolean {

@@ -1,3 +1,4 @@
+import { payoutFee } from "@/lib/payout-statement";
 import { propertyLabel } from "@/lib/property-label";
 import { useQuery } from "@tanstack/react-query";
 import { AlarmClock, AlertTriangle, CheckCircle2 } from "lucide-react";
@@ -21,7 +22,7 @@ export function PayoutClosingReminder({ properties, month, onOpen }: { propertie
       supabase.from("implementation_contract_conditions").select("implementation_id, administration_fee, payout_mode").in("implementation_id", ids),
     ]);
     for (const r of [res, exp, tr, cond]) if (r.error) throw r.error;
-    const fees = Object.fromEntries((cond.data ?? []).map((c) => [c.implementation_id, Number(c.administration_fee ?? 20)]));
+    const fees = Object.fromEntries((cond.data ?? []).map((c) => [c.implementation_id, payoutFee(c.administration_fee)]));
     const modes = Object.fromEntries((cond.data ?? []).map(c => [c.implementation_id, c.payout_mode]));
     return payoutClosingSummary(month, ids, fees, (res.data ?? []) as never, (exp.data ?? []) as never, (tr.data ?? []) as never, modes);
   } });
@@ -33,12 +34,12 @@ export function PayoutClosingReminder({ properties, month, onOpen }: { propertie
   const name = (id: string) => { const p = properties.find((x) => x.id === id); return p ? propertyLabel(p) : ""; };
   return <section aria-label="Lembrete do repasse" className="border-y py-4">
     <div className="flex items-center gap-2 text-sm font-semibold"><AlarmClock className="size-4 text-primary" /> Repasse até {due}</div>
-    {pending.length === 0 ? <p className="mt-2 flex items-center gap-2 text-sm text-muted-foreground"><CheckCircle2 className="size-4 text-primary" /> Nenhum saldo a repassar pela STAYO neste mês.</p> :
+    {pending.length === 0 ? <p className="mt-2 flex items-center gap-2 text-sm text-muted-foreground"><CheckCircle2 className="size-4 text-primary" /> {verification.length ? "Confira as pendências antes do fechamento." : "Nenhum saldo a repassar pela STAYO neste mês."}</p> :
       <ul className="mt-3 grid gap-2">{pending.map((r) => <li key={r.implementationId}>
         <Button variant="ghost" onClick={() => onOpen(r.implementationId)} className="h-auto w-full justify-between gap-3 rounded-md border px-3 py-2 text-left text-sm">
           <span className="min-w-0 truncate font-medium">{name(r.implementationId)}</span>
           {r.reportOnly ? <span className="text-xs text-muted-foreground">Relatório único · sem saldo STAYO</span> : r.state === "incompleto" ? <span className="flex shrink-0 items-center gap-1 text-xs text-destructive"><AlertTriangle className="size-3.5" /> {r.missing} reserva(s) sem valor</span>
-            : r.state === "preliminar" ? <span className="flex shrink-0 flex-wrap items-center justify-end gap-1 text-xs text-foreground"><AlertTriangle className="size-3.5" /> {r.preliminary} pendência(s) · <b className="tabular-nums">R$ {formatMoneyText(r.balance)}</b></span>
+            : r.state === "preliminar" ? <span className="flex shrink-0 flex-wrap items-center justify-end gap-1 text-xs text-foreground"><AlertTriangle className="size-3.5" /> {r.preliminary} pendência(s) · conferir antes do repasse</span>
             : <span className="shrink-0 tabular-nums font-semibold">R$ {formatMoneyText(r.balance)}</span>}
         </Button></li>)}</ul>}
     {verification.length > 0 && <details className="mt-4 border-t pt-3"><summary className="cursor-pointer text-sm font-medium text-muted-foreground">Conferência de dados e pagamentos diretos · {verification.length} imóveis</summary>

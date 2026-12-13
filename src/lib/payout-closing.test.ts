@@ -9,7 +9,7 @@ describe("lembrete do dia 10", () => {
     expect(row).toMatchObject({ balance: 0, dueDay10: false, state: "incompleto" });
   });
   it("reserva recebida pela STAYO com saldo entra no dia 10", () => {
-    expect(payoutClosingSummary("2026-10", ["a"], {}, [res("a", 100000)], [], [])[0]).toMatchObject({ balance: 80000, dueDay10: true, reportOnly: false });
+    expect(payoutClosingSummary("2026-10", ["a"], { a: 20 }, [res("a", 100000)], [], [])[0]).toMatchObject({ balance: 80000, dueDay10: true, reportOnly: false });
   });
   it("opção de relatório único entra no fechamento, sem inventar dívida", () => {
     const [row] = payoutClosingSummary("2026-10", ["a"], {}, [{ ...res("a", 100000), payout_flow: "platform_auto", owner_direct_cents: 80000 }], [], [], { a: "day10_report" });

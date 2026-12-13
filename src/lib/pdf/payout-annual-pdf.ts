@@ -1,13 +1,13 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
-import { computeAnnualStatement, competenceOf, compactCompetences } from "../payout-statement";
+import { isStatementExcluded, computeAnnualStatement, competenceOf, compactCompetences } from "../payout-statement";
 import { payoutDeclarations, payoutPdfCpf, payoutPdfDocument, payoutPdfSplit, type PayoutPdfReservation, type PayoutPdfExpense, type PayoutPdfTransfer, type PayoutPdfPalette } from "./payout-pdf";
-import { payoutPresentation, payoutHasUnresolvedFlow } from "../payout-presentation";
+import { payoutPendingLabel, payoutDisplayRate, payoutRateLabel, payoutPresentation, payoutHasUnresolvedFlow } from "../payout-presentation";
 import type { PayoutSignature } from "./payout-signature";
 
 export interface AnnualPdfInput {
   property: string; propertyCode: string; ownerName?: string | null; ownerDocument?: string | null;
-  year: number; includeFuture: boolean; adminFeePercent: number;
+  year: number; includeFuture: boolean; adminFeePercent: number | null;
   reservations: PayoutPdfReservation[]; expenses: PayoutPdfExpense[]; transfers: PayoutPdfTransfer[];
   palette: PayoutPdfPalette; issuedAt?: Date; lastClosed?: string; signature?: PayoutSignature; previewLabel?: string;
   assets?: { logo: Uint8Array; bodyFont: Uint8Array; headingFont: Uint8Array };
@@ -90,17 +90,18 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
   // Resumo
   section("Resumo do ano");
   const T = annual.totals;
-  const included = input.reservations.filter(r => annual.months.some(m => m.competence === competenceOf(r.checkin_date)));
+  const included = input.reservations.filter(r => !isStatementExcluded(r) && annual.months.some(m => m.competence === competenceOf(r.checkin_date)));
+  const displayRate = payoutDisplayRate(included, input.adminFeePercent);
   const amounts = payoutPresentation(included, input.adminFeePercent);
   const rows: [string, number | null, boolean?][] = [
     ["Reservas no período", -1],
     ["Valor líquido de hospedagem das reservas", amounts.net, true],
-    [`Parte STAYO (${input.adminFeePercent}%) · calculada`, amounts.stayo],
-    [`Parte do proprietário (${100 - input.adminFeePercent}%) · calculada`, amounts.owner],
+    [`Parte STAYO (${payoutRateLabel(displayRate)}) · calculada`, amounts.stayo],
+    [`Parte do proprietário (${payoutRateLabel(displayRate, true)}) · calculada`, amounts.owner],
     ["Recebido pelo proprietário diretamente na plataforma · confirmado", amounts.ownerDirectConfirmed, true],
     ["(−) Despesas cobradas do proprietário", -T.expenseTotal],
     ["(−) Repasses realizados pela STAYO", -T.transferred],
-    [`${annual.isFinalBalance ? "" : "Preliminar · "}${T.balance < 0 ? "Saldo residual a compensar" : "Saldo residual a repassar"}`, payoutHasUnresolvedFlow(included) ? null : Math.abs(T.balance), true],
+    [`${annual.isFinalBalance ? "" : "Preliminar · "}${T.balance < 0 ? "Saldo residual a compensar" : "Saldo residual a repassar"}`, payoutHasUnresolvedFlow(included) || annual.months.some(m => m.statement.missingFeeCount || m.statement.unavailableCount) ? null : Math.abs(T.balance), true],
   ];
   for (const [l, v, strong] of rows) {
     space(26);
@@ -138,12 +139,12 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
   // Reservas: mesma tabela do mensal; % só no cabeçalho, salvo exceção da reserva.
   section("Informe por hóspede");
   const pct = input.adminFeePercent;
-  const inYear = input.reservations.filter(r => annual.months.some(m => m.competence === competenceOf(r.checkin_date))).sort((a, b) => a.checkin_date.localeCompare(b.checkin_date));
+  const inYear = included.sort((a, b) => a.checkin_date.localeCompare(b.checkin_date));
   if (!inYear.length) y += text("Nenhuma reserva no período.", M, y, 10, body, C.muted);
   const rc = [
     { l: "Hóspede", x: M + 6, w: 118 }, { l: "CPF", x: M + 128, w: 70 }, { l: "Entrada e saída", x: M + 200, w: 62 },
     { l: "Plataforma", x: M + 264, w: 50 }, { l: "Líquido hospedagem", x: M + 316, w: 72, r: true },
-    { l: `STAYO (${pct}%)`, x: M + 392, w: 70, r: true }, { l: `Proprietário (${100 - pct}%)`, x: M + 466, w: CW - 472, r: true },
+    { l: displayRate === null ? "STAYO" : `STAYO (${displayRate}%)`, x: M + 392, w: 70, r: true }, { l: displayRate === null ? "Proprietário" : `Proprietário (${100 - displayRate}%)`, x: M + 466, w: CW - 472, r: true },
   ];
   const cell = (v: string, c: (typeof rc)[number], top: number, size: number, font: PDFFont, color: ReturnType<typeof rgb>) => {
     const lines = wrap(v, size, font, c.w);
@@ -156,7 +157,7 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
     const split = payoutPdfSplit(r, pct);
     const miss = r.missing_amounts?.some(k => ["gross", "cleaning", "platform_fee"].includes(k));
     const vals = [r.guest_name, payoutPdfDocument(r), `${date(r.checkin_date)} a ${date(r.checkout_date)}`, channels[r.channel] || "Outro",
-      miss ? "Não informado" : money(split.base), miss ? "Não informado" : split.pct === pct ? money(split.stayo) : `${split.pct}% · ${money(split.stayo)}`, miss ? "Não informado" : split.pct === pct ? money(split.owner) : `${100 - split.pct}% · ${money(split.owner)}`];
+      miss ? "Não informado" : money(split.base), miss || split.stayo === null ? "Não informado" : split.pct === displayRate ? money(split.stayo) : `${split.pct}% · ${money(split.stayo)}`, miss || split.owner === null || split.pct === null ? "Não informado" : split.pct === displayRate ? money(split.owner) : `${100 - split.pct}% · ${money(split.owner)}`];
     const h = Math.max(...vals.map((v, k) => wrap(v, 8, body, rc[k]!.w).length * 11)) + 10;
     if (comp !== current) { current = comp; space(60 + h); y += 6; y += text(monthName(comp).toUpperCase(), M, y, 9, heading, C.cobalt) + 2; head(); }
     else if (y + h > H - 65) { newPage(); head(); }
@@ -169,7 +170,7 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
   if (pending.length) {
     section("Registros pendentes · documento parcial");
     for (const { competence, record } of pending) {
-      const label = `${monthName(competence)} · ${record.code} · ${record.guest || "Sem nome"} — ${record.reasons.join("; ")}`;
+      const label = `${monthName(competence)} · ${payoutPendingLabel(record)}`;
       space(wrap(label, 9, body, CW).length * 13 + 6);
       y += text(label, M, y, 9, body, C.ink, CW) + 6;
     }

@@ -1,3 +1,4 @@
+import { isStatementExcluded, payoutFee } from "@/lib/payout-statement";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -53,7 +54,7 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
     return selected.map((p): ConsolidatedProperty => ({
       id: p.id, name: propertyLabel(p), code: p.code,
       ownerName: own.data?.find(o => o.id === p.owner_id)?.name ?? null,
-      adminFeePercent: Number(cond.data?.find(x => x.implementation_id === p.id)?.administration_fee ?? 20),
+      adminFeePercent: payoutFee(cond.data?.find(x => x.implementation_id === p.id)?.administration_fee),
       reservations: (res.data ?? []).filter(r => r.implementation_id === p.id) as unknown as ConsolidatedReservation[],
       expenses: (exp.data ?? []).filter(e => e.implementation_id === p.id),
       transfers: (tr.data ?? []).filter(t => t.implementation_id === p.id),
@@ -166,7 +167,7 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
           <h3 className="text-sm font-semibold">3. Ajustes do documento</h3>
           <Input aria-label="Título do relatório" placeholder="Título (padrão: Relatório consolidado de repasse)" value={edits.title ?? ""} onChange={e => setEdits(x => ({ ...x, title: e.target.value }))} />
           {data.isPending ? <p className="text-sm text-muted-foreground">Carregando reservas…</p> : data.isError ? <p role="alert" className="text-sm text-destructive">Não foi possível carregar os imóveis.</p> : data.data?.map(p => {
-            const rows = p.reservations.filter(r => r.checkin_date.startsWith(month));
+            const rows = p.reservations.filter(r => !isStatementExcluded(r) && r.checkin_date.startsWith(month));
             return <div key={p.id} className="grid gap-2 rounded-lg border p-3">
               <p className="text-sm font-semibold">{p.name} · {p.code}</p>
               {!rows.length && <p className="text-xs text-muted-foreground">Nenhuma reserva neste mês.</p>}
@@ -180,10 +181,10 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
                       <Button size="sm" variant="ghost" onClick={() => toggleHidden(r.id)} aria-label={hidden ? "Mostrar no PDF" : "Esconder do PDF"}>{hidden ? <Eye /> : <EyeOff />}{hidden ? "Mostrar" : "Esconder"}</Button>
                     </span>
                   </div>
-                  {!hidden && row && <div className="grid gap-2 sm:grid-cols-3">
-                    {(["base", "stayo", "owner"] as const).map(k => <label key={k} className="grid gap-1 text-muted-foreground">{k === "base" ? "Líquido" : k === "stayo" ? `STAYO (${row.pct}%)` : `Proprietário (${100 - row.pct}%)`}
-                      <MoneyCentsInput aria-label={`${k} de ${r.guest_name}`} cents={row[k]} onCentsChange={c => setOverride(r.id, k, c)} /></label>)}
-                  </div>}
+                  {!hidden && row && (row.pct === null ? <p>Taxa de administração a confirmar.</p> : <div className="grid gap-2 sm:grid-cols-3">
+                    {(["base", "stayo", "owner"] as const).map(k => <label key={k} className="grid gap-1 text-muted-foreground">{k === "base" ? "Líquido" : k === "stayo" ? `STAYO (${row.pct}%)` : `Proprietário (${100 - row.pct!}%)`}
+                      <MoneyCentsInput aria-label={`${k} de ${r.guest_name}`} cents={row[k] ?? 0} onCentsChange={c => setOverride(r.id, k, c)} /></label>)}
+                  </div>)}
                 </div>;
               })}
             </div>;
@@ -204,9 +205,9 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
         </section>
 
         {result && <section className="grid gap-1 rounded-lg bg-muted p-3 text-sm">
-          <p>Saldo real dos imóveis (usado no Pix): <b>{brl(result.totals.realBalance)}</b></p>
+          <p>Saldo real dos imóveis (usado no Pix): <b>{result.unresolved ? "A conciliar" : brl(result.totals.realBalance)}</b></p>
           {result.extrasTotal !== 0 && <p>Linhas extras do documento: <b>{brl(result.extrasTotal)}</b></p>}
-          <p>Total no PDF: <b>{brl(result.totals.documentBalance)}</b>{result.partial ? " · preliminar, há pendências" : ""}</p>
+          <p>Total no PDF: <b>{result.unresolved ? "A conciliar" : brl(result.totals.documentBalance)}</b>{result.partial ? " · preliminar, há pendências" : ""}</p>
         </section>}
       </>}
 

@@ -4,7 +4,7 @@ import { payoutPdfBalance, payoutPdfSplit, type PayoutPdfReservation, type Payou
 export type ConsolidatedReservation = PayoutPdfReservation & { id: string };
 /** One property's real data for the competence; balances always come from computeStatement. */
 export interface ConsolidatedProperty {
-  id: string; name: string; code: string; ownerName?: string | null; adminFeePercent: number;
+  id: string; name: string; code: string; ownerName?: string | null; adminFeePercent: number | null;
   reservations: ConsolidatedReservation[]; expenses: PayoutPdfExpense[]; transfers: PayoutPdfTransfer[];
 }
 /** Document-only edits: never written back to reservations, balances or Pix. */
@@ -15,7 +15,7 @@ export interface ConsolidatedEdits {
   extras?: { id: string; label: string; cents: number }[];
 }
 export interface ConsolidatedRow {
-  id: string; reservation: ConsolidatedReservation; base: number; stayo: number; owner: number; pct: number;
+  id: string; reservation: ConsolidatedReservation; base: number; stayo: number | null; owner: number | null; pct: number | null;
   unknown: boolean; edited: boolean;
 }
 
@@ -34,7 +34,7 @@ export function buildConsolidated(competence: string, properties: ConsolidatedPr
     const rows: ConsolidatedRow[] = inMonth.filter((r) => !hidden.has(r.id)).map((r) => {
       const split = payoutPdfSplit(r, p.adminFeePercent);
       const o = edits.overrides?.[r.id];
-      const unknown = !o && (r.missing_amounts ?? []).some((k) => ["gross", "cleaning", "platform_fee"].includes(k));
+      const unknown = split.pct === null || !o && (r.missing_amounts ?? []).some((k) => ["gross", "cleaning", "platform_fee"].includes(k));
       return { id: r.id, reservation: r, pct: split.pct, unknown, edited: !!o,
         base: o?.base ?? split.base, stayo: o?.stayo ?? split.stayo, owner: o?.owner ?? split.owner };
     });
@@ -46,14 +46,15 @@ export function buildConsolidated(competence: string, properties: ConsolidatedPr
   const extrasTotal = extras.reduce((a, e) => a + e.cents, 0);
   /** Real residual balance (after recorded deductions and transfers), the same one that drives Pix. */
   const realBalance = sum((s) => s.balance.statement.balance);
+  const unresolved = sections.some(s => s.balance.statement.missingFeeCount || s.balance.statement.unavailableCount);
   const partial = sections.some((s) => !s.balance.statement.isFinalBalance);
   return {
-    sections, extras, extrasTotal, partial,
+    sections, extras, extrasTotal, partial, unresolved,
     totals: {
       reservations: sum((s) => s.rows.length),
       base: sum((s) => s.rows.reduce((a, r) => a + r.base, 0)),
-      stayo: sum((s) => s.rows.reduce((a, r) => a + r.stayo, 0)),
-      owner: sum((s) => s.rows.reduce((a, r) => a + r.owner, 0)),
+      stayo: sum((s) => s.rows.reduce((a, r) => a + (r.stayo ?? 0), 0)),
+      owner: sum((s) => s.rows.reduce((a, r) => a + (r.owner ?? 0), 0)),
       expenses: sum((s) => s.balance.statement.expenseTotal),
       transferred: sum((s) => s.balance.statement.transferred),
       realBalance,
