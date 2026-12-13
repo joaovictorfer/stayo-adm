@@ -16,7 +16,6 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { StayoLogo } from "@/components/brand/StayoLogo";
 
-
 export function PortalBrand({ context = "Portal do proprietário" }: { context?: string }) {
   return (
     <div className="flex min-w-0 items-center gap-4">
@@ -49,9 +48,15 @@ export function PortalShell({
   return (
     <div className="stayo-owner-theme min-h-screen bg-[var(--portal-bg)] px-4 py-5 text-[var(--portal-ink)] sm:px-7 sm:py-8">
       <div className={cn("mx-auto w-full", widths[width])}>
-        {showBrand && <div className="mb-6 px-1 sm:mb-8"><PortalBrand {...(context ? { context } : {})} /></div>}
+        {showBrand && (
+          <div className="mb-6 px-1 sm:mb-8">
+            <PortalBrand {...(context ? { context } : {})} />
+          </div>
+        )}
         <main className={cn(framed && "portal-shell-surface")}>{children}</main>
-        <p className="mx-auto mt-6 max-w-lg text-center text-xs leading-5 text-[var(--portal-muted)]">{footer}</p>
+        <p className="mx-auto mt-6 max-w-lg text-center text-xs leading-5 text-[var(--portal-muted)]">
+          {footer}
+        </p>
       </div>
     </div>
   );
@@ -59,7 +64,11 @@ export function PortalShell({
 
 export function PortalSkeleton({ rows = 3 }: { rows?: number }) {
   return (
-    <div className="portal-card space-y-5" aria-label="Preparando suas informações" aria-busy="true">
+    <div
+      className="portal-card space-y-5"
+      aria-label="Preparando suas informações"
+      aria-busy="true"
+    >
       <div className="flex items-center gap-4">
         <div className="portal-skeleton h-11 w-11 rounded-xl" />
         <div className="flex-1 space-y-2">
@@ -69,7 +78,13 @@ export function PortalSkeleton({ rows = 3 }: { rows?: number }) {
       </div>
       <div className="space-y-3">
         {Array.from({ length: rows }).map((_, index) => (
-          <div key={index} className={cn("portal-skeleton h-3 rounded-full", index === rows - 1 ? "w-3/4" : "w-full")} />
+          <div
+            key={index}
+            className={cn(
+              "portal-skeleton h-3 rounded-full",
+              index === rows - 1 ? "w-3/4" : "w-full",
+            )}
+          />
         ))}
       </div>
       <span className="sr-only">Só um instante, estamos preparando tudo para você.</span>
@@ -97,15 +112,22 @@ export function PortalEmptyState({
       <div className={cn("portal-empty-icon", positive && "portal-empty-icon-success")}>
         {icon ?? (positive ? <CheckCircle2 /> : <Sparkles />)}
       </div>
-       <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1">
         <h3 className="text-base font-semibold text-[var(--portal-navy)]">{title}</h3>
         <p className="mt-1 max-w-lg text-sm leading-6 text-[var(--portal-muted)]">{description}</p>
-         {nextStep && <p className="portal-empty-next">{nextStep}</p>}
-         {action && (
-           <Button type="button" onClick={action.onClick} variant="outline" size="sm" className="portal-action portal-empty-action border-[var(--portal-border)] text-[var(--portal-navy)] hover:bg-[var(--portal-surface)]">
-             {action.label}<ArrowRight className="h-3.5 w-3.5" />
-           </Button>
-         )}
+        {nextStep && <p className="portal-empty-next">{nextStep}</p>}
+        {action && (
+          <Button
+            type="button"
+            onClick={action.onClick}
+            variant="outline"
+            size="sm"
+            className="portal-action portal-empty-action border-[var(--portal-border)] text-[var(--portal-navy)] hover:bg-[var(--portal-surface)]"
+          >
+            {action.label}
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -223,8 +245,8 @@ export function OwnerWelcomeOverlay({
             </h1>
             <p className="portal-welcome-lead">
               Este é o seu espaço exclusivo para acompanhar a preparação do imóvel
-              {propertyName ? ` — ${propertyName}` : ""}. Aqui você confere etapas, envia informações e
-              acessa documentos com tranquilidade.
+              {propertyName ? ` — ${propertyName}` : ""}. Aqui você confere etapas, envia
+              informações e acessa documentos com tranquilidade.
             </p>
           </div>
         </div>

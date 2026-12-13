@@ -1,5 +1,10 @@
 import { PropertyRegistrationStep } from "./PropertyRegistrationStep";
-import { propertyPatch, propertyRegistrationErrors, PROPERTY_REQUIRED, hasOwnerChanges } from "../../lib/owner-property-registration";
+import {
+  propertyPatch,
+  propertyRegistrationErrors,
+  PROPERTY_REQUIRED,
+  hasOwnerChanges,
+} from "../../lib/owner-property-registration";
 import { saveOwnerPropertyPatch } from "../../lib/api/owner-property-registration";
 import { computeRegistrationProgress } from "../../lib/owner-registration-progress";
 import { OwnerGuide } from "@/components/portal/OwnerGuide";
@@ -52,7 +57,15 @@ import { useOwnerCoverByToken } from "../../hooks/use-owner-cover";
 import { Button } from "../ui/button";
 import { PostalCodeInput } from "../ui/postal-code-input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
-import { BarChart3 as BentoAdmin, CalendarDays as BentoCalendar, SprayCan as BentoCleaning, Settings as BentoImpl, House as BentoHome, Users as BentoUsers, CheckCircle2 as BentoCheck } from "lucide-react";
+import {
+  BarChart3 as BentoAdmin,
+  CalendarDays as BentoCalendar,
+  SprayCan as BentoCleaning,
+  Settings as BentoImpl,
+  House as BentoHome,
+  Users as BentoUsers,
+  CheckCircle2 as BentoCheck,
+} from "lucide-react";
 import { ACCOUNT_TYPES, BRAZILIAN_BANKS, PIX_KEY_TYPES } from "../../config/payment-data";
 import { ownerJourneyApi, type OwnerJourneyProposal } from "../../lib/api/owner-journey";
 import {
@@ -229,9 +242,7 @@ export function OwnerJourney({
   const queue = useRef<Promise<void>>(Promise.resolve());
   const finalizing = useRef(false);
 
-  const proposalAccepted = Boolean(
-    journeyQ.data?.confirmation && !journeyQ.data.needsConfirmation,
-  );
+  const proposalAccepted = Boolean(journeyQ.data?.confirmation && !journeyQ.data.needsConfirmation);
   const commandId = useRef<string>(crypto.randomUUID());
   const submitted = Boolean(draftQ.data?.submittedAt);
 
@@ -251,7 +262,9 @@ export function OwnerJourney({
   useEffect(() => {
     if (platHydrated.current || !platformsQ.data) return;
     platHydrated.current = true;
-    setPlatChannels(filterAllowedChannels(platformsQ.data.channels ?? [], platformsQ.data.allowedChannels));
+    setPlatChannels(
+      filterAllowedChannels(platformsQ.data.channels ?? [], platformsQ.data.allowedChannels),
+    );
     setPlatEmail(platformsQ.data.airbnbEmail ?? "");
   }, [platformsQ.data]);
   useEffect(() => {
@@ -371,9 +384,14 @@ export function OwnerJourney({
     maxStageRef.current = reached;
     {
       // A confirmação é sempre da titular da ficha; nunca usar outro proponente.
-      const titular = journeyQ.data?.confirmation?.confirmedName || owner?.name || reconciled.people[0]?.fullName || "";
+      const titular =
+        journeyQ.data?.confirmation?.confirmedName ||
+        owner?.name ||
+        reconciled.people[0]?.fullName ||
+        "";
       setAcceptName(titular);
-      const first = (v?: string | null) => (v ?? "").trim().split(/\s+/)[0]?.toLocaleLowerCase("pt-BR") ?? "";
+      const first = (v?: string | null) =>
+        (v ?? "").trim().split(/\s+/)[0]?.toLocaleLowerCase("pt-BR") ?? "";
       const samePerson = !owner?.name || first(reconciled.people[0]?.fullName) === first(titular);
       const doc = samePerson ? (reconciled.people[0]?.document ?? "").replace(/\D/g, "") : "";
       setAcceptCpf(doc.length === 11 ? formatBrazilianDocument(doc) : "");
@@ -424,7 +442,12 @@ export function OwnerJourney({
           );
           const saved = ownerChanged
             ? await adminApi.ownerOnboarding.saveDraft(token, snapshot, code, false, false)
-            : { ...snapshot, implementationId, currentStep: code, submittedAt: draftQ.data?.submittedAt ?? null };
+            : {
+                ...snapshot,
+                implementationId,
+                currentStep: code,
+                submittedAt: draftQ.data?.submittedAt ?? null,
+              };
           if (ownerChanged) lastOwnerSaved.current = snapshot;
           lastSaved.current = signature;
           queryClient.setQueryData(["owner-onboarding-draft", token], saved);
@@ -544,7 +567,11 @@ export function OwnerJourney({
 
   const ownerValid = useMemo(() => {
     if (!ownerFields.every((field) => !validateOwnerField(field, form[field]))) return false;
-    if (validateMaritalStatus(people[0]?.maritalStatus) || validateProfession(people[0]?.profession)) return false;
+    if (
+      validateMaritalStatus(people[0]?.maritalStatus) ||
+      validateProfession(people[0]?.profession)
+    )
+      return false;
     return people.every(
       (person) =>
         Boolean(person.fullName) &&
@@ -562,14 +589,20 @@ export function OwnerJourney({
     mutationFn: () => {
       const proposalId = journeyQ.data?.current?.proposalId;
       if (!proposalId) throw new Error("Proposta indisponível.");
-      return ownerJourneyApi.acceptProposal(token, acceptName.trim(), proposalId, commandId.current);
+      return ownerJourneyApi.acceptProposal(
+        token,
+        acceptName.trim(),
+        proposalId,
+        commandId.current,
+      );
     },
     onSuccess: (journey) => {
       commandId.current = crypto.randomUUID();
       {
         const name = acceptName.trim().replace(/\s+/g, " ");
         const document = formatBrazilianDocument(acceptCpf);
-        const first = (v?: string | null) => (v ?? "").trim().split(/\s+/)[0]?.toLocaleLowerCase("pt-BR") ?? "";
+        const first = (v?: string | null) =>
+          (v ?? "").trim().split(/\s+/)[0]?.toLocaleLowerCase("pt-BR") ?? "";
         setForm((current) => {
           const list = current.people.length > 0 ? current.people : emptyForm.people;
           const head = list[0];
@@ -578,8 +611,18 @@ export function OwnerJourney({
           const people = isTitular
             ? list.map((p, i) => (i === 0 ? { ...p, fullName: name, document } : p))
             : [
-                { role: "proprietario" as const, personType: "pf" as const, fullName: name, document, email: "", phone: "" },
-                ...list.map((p) => ({ ...p, role: p.role === "proprietario" ? ("coproprietario" as const) : p.role })),
+                {
+                  role: "proprietario" as const,
+                  personType: "pf" as const,
+                  fullName: name,
+                  document,
+                  email: "",
+                  phone: "",
+                },
+                ...list.map((p) => ({
+                  ...p,
+                  role: p.role === "proprietario" ? ("coproprietario" as const) : p.role,
+                })),
               ];
           return { ...current, people, fullName: name, document, personType: "pf" };
         });
@@ -594,7 +637,9 @@ export function OwnerJourney({
     onError: (error) => {
       const message = error instanceof Error ? error.message : "";
       if (message.includes("condições atualizadas")) {
-        toast.error("Condições atualizadas", { description: "A STAYO publicou uma nova versão. Confira e confirme novamente." });
+        toast.error("Condições atualizadas", {
+          description: "A STAYO publicou uma nova versão. Confira e confirme novamente.",
+        });
         void queryClient.invalidateQueries({ queryKey: ["owner-journey", "proposal", token] });
         return;
       }
@@ -606,14 +651,18 @@ export function OwnerJourney({
 
   const finish = useMutation({
     mutationFn: async () => {
-      if (Object.keys(propertyRegistrationErrors(form)).length) throw new Error("Complete os dados do imóvel.");
+      if (Object.keys(propertyRegistrationErrors(form)).length)
+        throw new Error("Complete os dados do imóvel.");
       const parsed = ownerOnboardingFormSchema.parse(formRef.current);
       finalizing.current = true;
       const withTimeout = <T,>(promise: Promise<T>) =>
         Promise.race([
           promise,
           new Promise<never>((_, reject) =>
-            window.setTimeout(() => reject(new Error("A conexão demorou demais. Tente enviar novamente.")), 20000),
+            window.setTimeout(
+              () => reject(new Error("A conexão demorou demais. Tente enviar novamente.")),
+              20000,
+            ),
           ),
         ]);
       // Aguarda um autosave em andamento sem bloquear o envio indefinidamente.
@@ -625,7 +674,12 @@ export function OwnerJourney({
         lastPropertySaved.current = formRef.current;
       }
       return withTimeout(
-        adminApi.ownerOnboarding.saveDraft(token, normalizeOwnerSubmission(parsed), STEP.access, true),
+        adminApi.ownerOnboarding.saveDraft(
+          token,
+          normalizeOwnerSubmission(parsed),
+          STEP.access,
+          true,
+        ),
       );
     },
     onSuccess: (submission) => {
@@ -714,7 +768,10 @@ export function OwnerJourney({
   };
 
   // Mesma pessoa do campo de confirmação: o titular da ficha, nunca outro proponente.
-  const firstName = (journeyQ.data?.confirmation?.confirmedName || ownerQ.data?.name || form.fullName || "").trim().split(/\s+/)[0] ?? "";
+  const firstName =
+    (journeyQ.data?.confirmation?.confirmedName || ownerQ.data?.name || form.fullName || "")
+      .trim()
+      .split(/\s+/)[0] ?? "";
   const impl = implementationQ.data;
   const ownerFullName = (ownerQ.data?.name || form.fullName || "").trim();
   const propertyTitle =
@@ -723,7 +780,7 @@ export function OwnerJourney({
     "Seu imóvel";
   const journeyState: "loading" | "error" | "A" | "B" | "C" | "D" = journeyQ.isPending
     ? "loading"
-      : journeyQ.isError || draftQ.isError
+    : journeyQ.isError || draftQ.isError
       ? "error"
       : submitted
         ? "D"
@@ -783,10 +840,10 @@ export function OwnerJourney({
   const coverNote = coverQ.isPending
     ? null
     : !coverData
-    ? "Imagem institucional STAYO"
-    : coverData.source === "condominium"
-      ? coverData.label
-      : null;
+      ? "Imagem institucional STAYO"
+      : coverData.source === "condominium"
+        ? coverData.label
+        : null;
   const collecting = stage === 2 || stage === 3 || stage === 4;
   // Progresso real: cada requisito obrigatório aplicável vale 1 unidade.
   // Seus dados = campos obrigatórios + demais participantes válidos; Imóvel = campos essenciais;
@@ -810,7 +867,10 @@ export function OwnerJourney({
     const propertyKeys = Object.keys(emptyPropertyErrorKeys) as Array<keyof PropertyErrors>;
     return computeRegistrationProgress({
       owner: { done: ownerDone, total: ownerTotal },
-      property: { done: propertyKeys.filter((key) => !propertyErrors[key]).length, total: propertyKeys.length },
+      property: {
+        done: propertyKeys.filter((key) => !propertyErrors[key]).length,
+        total: propertyKeys.length,
+      },
       platformsDone: isValidEmail(platEmail.trim()),
       prepAnswers: prepQ.data ? prepQ.data.map((i) => i.answer ?? null) : null,
     });
@@ -826,7 +886,8 @@ export function OwnerJourney({
     setStage(3);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
-  const displayStage = stage === 4 ? 6 : stage === 3 && platformsView && !reviewing ? (prepView ? 5 : 4) : stage;
+  const displayStage =
+    stage === 4 ? 6 : stage === 3 && platformsView && !reviewing ? (prepView ? 5 : 4) : stage;
 
   return (
     <div className={`portal-onboarding${collecting ? " owner-contract-registration" : ""}`}>
@@ -850,10 +911,17 @@ export function OwnerJourney({
             <div className="pj-hero-shade" aria-hidden="true" />
             <StayoLogo variant="white" className="pj-hero-logo h-10 w-auto" />
             <div className="pj-hero-content">
-              {firstName && <p className="pj-hero-greeting">Olá, {firstName.charAt(0).toUpperCase() + firstName.slice(1).toLowerCase()}!</p>}
+              {firstName && (
+                <p className="pj-hero-greeting">
+                  Olá, {firstName.charAt(0).toUpperCase() + firstName.slice(1).toLowerCase()}!
+                </p>
+              )}
               <p className="pj-hero-eyebrow">Proposta de gestão</p>
               <p className="pj-hero-title">{propertyTitle}</p>
-              <p className="pj-hero-place"><MapPin aria-hidden="true" />{[impl?.city || "Gramado", "RS"].join(", ")}</p>
+              <p className="pj-hero-place">
+                <MapPin aria-hidden="true" />
+                {[impl?.city || "Gramado", "RS"].join(", ")}
+              </p>
             </div>
           </div>
         </header>
@@ -866,7 +934,17 @@ export function OwnerJourney({
             <div className="pj-top-progress-row">
               <p className="pj-top-progress">
                 Etapa {displayStage} de 6 ·{" "}
-                <strong>{displayStage === 2 ? "Seus dados" : displayStage === 4 ? "Plataformas" : displayStage === 6 ? "Seu acesso" : displayStage === 5 ? "Preparação" : "Seu imóvel"}</strong>
+                <strong>
+                  {displayStage === 2
+                    ? "Seus dados"
+                    : displayStage === 4
+                      ? "Plataformas"
+                      : displayStage === 6
+                        ? "Seu acesso"
+                        : displayStage === 5
+                          ? "Preparação"
+                          : "Seu imóvel"}
+                </strong>
               </p>
               <span className="pj-top-percent">Cadastro {registrationPercent}%</span>
             </div>
@@ -878,57 +956,71 @@ export function OwnerJourney({
                 />
               ))}
             </div>
-            <SaveStatus state={saveState} onRetry={() => void persist(formRef.current, stageRef.current)} />
+            <SaveStatus
+              state={saveState}
+              onRetry={() => void persist(formRef.current, stageRef.current)}
+            />
           </header>
         </>
       ) : (
-      <header className={`portal-onboarding-header is-compact${coverData ? " has-photo" : ""}`}>
-        {coverSrc && (
-          <img
-            key={coverSrc}
-            src={coverSrc}
-            onLoad={() => setCoverReady(true)}
-            onError={() => {
-              setCoverReady(false);
-              setCoverBroken(true);
-            }}
-            alt=""
-            aria-hidden="true"
-            className={`portal-onboarding-cover${coverReady ? " is-ready" : ""}`}
-          />
-        )}
-        <div className="portal-onboarding-cover-overlay" aria-hidden="true" />
-        <div className="portal-onboarding-header-content">
-          <div className="portal-onboarding-brand-row">
-            <StayoLogo variant="white" className="h-auto w-20" />
-            {journeyState === "C" && stage >= 2 ? (
-              <SaveStatus state={saveState} onRetry={() => void persist(formRef.current, stageRef.current)} />
-            ) : coverNote ? (
-              <span className="portal-onboarding-cover-tag">{coverNote}</span>
-            ) : null}
-          </div>
-          <p className="portal-onboarding-eyebrow">
-            {firstName ? `Olá, ${firstName}` : "Olá!"} · {propertyTitle}
-          </p>
-          <h1 key={journeyState} className="portal-onboarding-headline">
-            {copy.title}
-          </h1>
-          <p className="portal-onboarding-lead">{copy.lead}</p>
-          {copy.cta && (
-            <button type="button" className="portal-onboarding-header-cta" onClick={copy.cta.onClick}>
-              {copy.cta.label}
-              <ArrowRight aria-hidden="true" />
-            </button>
+        <header className={`portal-onboarding-header is-compact${coverData ? " has-photo" : ""}`}>
+          {coverSrc && (
+            <img
+              key={coverSrc}
+              src={coverSrc}
+              onLoad={() => setCoverReady(true)}
+              onError={() => {
+                setCoverReady(false);
+                setCoverBroken(true);
+              }}
+              alt=""
+              aria-hidden="true"
+              className={`portal-onboarding-cover${coverReady ? " is-ready" : ""}`}
+            />
           )}
-        </div>
-      </header>
+          <div className="portal-onboarding-cover-overlay" aria-hidden="true" />
+          <div className="portal-onboarding-header-content">
+            <div className="portal-onboarding-brand-row">
+              <StayoLogo variant="white" className="h-auto w-20" />
+              {journeyState === "C" && stage >= 2 ? (
+                <SaveStatus
+                  state={saveState}
+                  onRetry={() => void persist(formRef.current, stageRef.current)}
+                />
+              ) : coverNote ? (
+                <span className="portal-onboarding-cover-tag">{coverNote}</span>
+              ) : null}
+            </div>
+            <p className="portal-onboarding-eyebrow">
+              {firstName ? `Olá, ${firstName}` : "Olá!"} · {propertyTitle}
+            </p>
+            <h1 key={journeyState} className="portal-onboarding-headline">
+              {copy.title}
+            </h1>
+            <p className="portal-onboarding-lead">{copy.lead}</p>
+            {copy.cta && (
+              <button
+                type="button"
+                className="portal-onboarding-header-cta"
+                onClick={copy.cta.onClick}
+              >
+                {copy.cta.label}
+                <ArrowRight aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </header>
       )}
 
-      {journeyState !== "A" && journeyState !== "B" && journeyState !== "loading" && journeyState !== "error" && !collecting && (
-        <div className="portal-journey-ruler-wrap">
-          <Timeline stage={stage} maxStage={maxStage} onSelect={go} showFollowUp={submitted} />
-        </div>
-      )}
+      {journeyState !== "A" &&
+        journeyState !== "B" &&
+        journeyState !== "loading" &&
+        journeyState !== "error" &&
+        !collecting && (
+          <div className="portal-journey-ruler-wrap">
+            <Timeline stage={stage} maxStage={maxStage} onSelect={go} showFollowUp={submitted} />
+          </div>
+        )}
 
       {journeyState === "C" && hasSavedDraft && stage < 4 && !collecting && (
         <div className="portal-resume-note" role="status">
@@ -954,7 +1046,9 @@ export function OwnerJourney({
                 failed={journeyQ.isError}
                 acceptName={acceptName}
                 acceptCpf={acceptCpf}
-                onAcceptCpf={(v) => setAcceptCpf(formatBrazilianDocument(v.replace(/\D/g, "").slice(0, 11)))}
+                onAcceptCpf={(v) =>
+                  setAcceptCpf(formatBrazilianDocument(v.replace(/\D/g, "").slice(0, 11)))
+                }
                 agreed={agreed}
                 accepting={acceptProposal.isPending}
                 onAcceptName={setAcceptName}
@@ -993,8 +1087,11 @@ export function OwnerJourney({
                 onSend={sendForReview}
               />
             )}
-            {stage === 3 && !reviewing && platformsView && prepView && (
-              prepQ.data ? (
+            {stage === 3 &&
+              !reviewing &&
+              platformsView &&
+              prepView &&
+              (prepQ.data ? (
                 <PreparationStep
                   token={token}
                   items={prepQ.data}
@@ -1002,9 +1099,12 @@ export function OwnerJourney({
                   onContinue={continueProperty}
                 />
               ) : (
-                <p className="pd-lead">{prepQ.isError ? "Não foi possível carregar os itens agora." : "Carregando itens…"}</p>
-              )
-            )}
+                <p className="pd-lead">
+                  {prepQ.isError
+                    ? "Não foi possível carregar os itens agora."
+                    : "Carregando itens…"}
+                </p>
+              ))}
             {stage === 3 && !reviewing && platformsView && !prepView && (
               <PlatformsStep
                 channels={platChannels}
@@ -1077,7 +1177,13 @@ function SaveStatus({
 }) {
   if (state === "error")
     return (
-      <Button variant="ghost" type="button" className="portal-autosave is-error" role="status" onClick={onRetry}>
+      <Button
+        variant="ghost"
+        type="button"
+        className="portal-autosave is-error"
+        role="status"
+        onClick={onRetry}
+      >
         <Cloud />
         <span>Não foi possível salvar — tentar novamente</span>
       </Button>
@@ -1324,8 +1430,8 @@ function ProposalStep({
         <div className="pj-notice" role="status">
           <strong>Há uma nova versão da proposta.</strong>
           <span>
-            Você já confirmou uma proposta em {formatDateTime(confirmation.confirmedAt)}, e ela continua
-            guardada. Para seguir, confira e confirme a proposta atualizada.
+            Você já confirmou uma proposta em {formatDateTime(confirmation.confirmedAt)}, e ela
+            continua guardada. Para seguir, confira e confirme a proposta atualizada.
           </span>
         </div>
       )}
@@ -1338,8 +1444,9 @@ function ProposalStep({
           <div>
             <strong>Proposta confirmada</strong>
             <p>
-              Confirmada por {confirmation.confirmedName} em {formatDateTime(confirmation.confirmedAt)}. A
-              formalização contratual será realizada em etapa própria.
+              Confirmada por {confirmation.confirmedName} em{" "}
+              {formatDateTime(confirmation.confirmedAt)}. A formalização contratual será realizada
+              em etapa própria.
             </p>
             <Button type="button" className="portal-cta mt-4 w-full sm:w-auto" onClick={onContinue}>
               Voltar ao cadastro <ChevronRight className="size-4" />
@@ -1349,7 +1456,10 @@ function ProposalStep({
       ) : (
         <div id="confirmar-proposta" className="pj-confirm">
           <h2 className="pj-confirm-title">Vamos começar?</h2>
-          <p className="pj-fineprint">Informe seu nome completo e CPF para confirmar a proposta. O contrato é formalizado em etapa própria.</p>
+          <p className="pj-fineprint">
+            Informe seu nome completo e CPF para confirmar a proposta. O contrato é formalizado em
+            etapa própria.
+          </p>
           <label className="pj-field pj-field--icon">
             <span className="sr-only">Nome completo</span>
             <UserRound aria-hidden="true" />
@@ -1372,10 +1482,16 @@ function ProposalStep({
             />
           </label>
           {acceptCpf.replace(/\D/g, "").length === 11 && !isValidCpfDigits(acceptCpf) && (
-            <p className="pj-hint" role="alert">CPF inválido. Confira os números.</p>
+            <p className="pj-hint" role="alert">
+              CPF inválido. Confira os números.
+            </p>
           )}
           <label className={`pj-agree${agreed ? " is-checked" : ""}`}>
-            <input type="checkbox" checked={agreed} onChange={(event) => onAgree(event.target.checked)} />
+            <input
+              type="checkbox"
+              checked={agreed}
+              onChange={(event) => onAgree(event.target.checked)}
+            />
             <span>Li e confirmo as condições desta proposta.</span>
           </label>
           <Button
@@ -1386,35 +1502,52 @@ function ProposalStep({
             onClick={onAccept}
           >
             {accepting ? (
-              <><Loader2 className="size-4 animate-spin" /> Registrando sua confirmação…</>
+              <>
+                <Loader2 className="size-4 animate-spin" /> Registrando sua confirmação…
+              </>
             ) : (
-              <>Confirmar e iniciar cadastro <ChevronRight className="size-4" /></>
+              <>
+                Confirmar e iniciar cadastro <ChevronRight className="size-4" />
+              </>
             )}
           </Button>
           {(!agreed || !acceptReady) && !accepting && (
-            <p className="pj-hint">Informe nome completo, CPF válido e marque a confirmação para continuar.</p>
+            <p className="pj-hint">
+              Informe nome completo, CPF válido e marque a confirmação para continuar.
+            </p>
           )}
           <div className="pj-open-support-row">
-            <a className="pj-open-support" href={STAYO_SUPPORT_URL}>Falar com a STAYO</a>
-            <a className="pj-open-support pj-open-support--alt" href={STAYO_SUPPORT_EMAIL_URL}>stayogramado@gmail.com</a>
+            <a className="pj-open-support" href={STAYO_SUPPORT_URL}>
+              Falar com a STAYO
+            </a>
+            <a className="pj-open-support pj-open-support--alt" href={STAYO_SUPPORT_EMAIL_URL}>
+              stayogramado@gmail.com
+            </a>
           </div>
         </div>
       )}
-
     </section>
   );
 }
 
-
 type SnapItem = CommercialProposalSnapshot["items"][number];
 
 const TERM_HELP: Array<[RegExp, string]> = [
-  [/^Taxa de administração/, "Percentual das receitas das reservas que remunera a gestão da STAYO."],
-  [/^Manutenção/, "Pequenos reparos até esse valor podem ser feitos sem consultar você. Não é uma cobrança."],
+  [
+    /^Taxa de administração/,
+    "Percentual das receitas das reservas que remunera a gestão da STAYO.",
+  ],
+  [
+    /^Manutenção/,
+    "Pequenos reparos até esse valor podem ser feitos sem consultar você. Não é uma cobrança.",
+  ],
   [/^Repasse — Airbnb/, "Quando o valor das reservas do Airbnb chega até você."],
   [/^Repasse — Booking/, "Quando o valor das reservas pelo Booking e diretas chega até você."],
   [/^Repasse/, "Quando e como o valor das reservas chega até você."],
-  [/^Exclusividade/, "Indica se a STAYO será a única responsável pelas locações por temporada deste imóvel durante o acordo."],
+  [
+    /^Exclusividade/,
+    "Indica se a STAYO será a única responsável pelas locações por temporada deste imóvel durante o acordo.",
+  ],
   [/^Vigência/, "Por quanto tempo o acordo vale."],
   [/^Aviso prévio/, "Com quanta antecedência qualquer uma das partes avisa para encerrar."],
   [/^Limpeza inicial/, "Como o imóvel fica pronto para a primeira hospedagem."],
@@ -1453,13 +1586,15 @@ function ItemRow({ item, badge }: { item: SnapItem; badge: ItemPricing }) {
           ? `a partir de ${money.format(item.total)}`
           : "Valor a definir após avaliação"
         : money.format(item.total);
-  const status = badge === "fixed" ? "Incluído" : badge === "conditional" ? "Sujeito a orçamento" : "A definir";
+  const status =
+    badge === "fixed" ? "Incluído" : badge === "conditional" ? "Sujeito a orçamento" : "A definir";
   const head = (
     <>
       <span className="pj-item-icon">{serviceIcon(item.description)}</span>
       <span className="pj-item-copy">
         <span className="pj-item-name">
-          {item.quantity > 1 ? `${item.quantity}× ` : ""}{item.description}
+          {item.quantity > 1 ? `${item.quantity}× ` : ""}
+          {item.description}
         </span>
         {badge !== "fixed" && <em className={`pj-badge is-${badge}`}>{status}</em>}
         {item.paid && <em className="pj-badge is-fixed">Pago</em>}
@@ -1468,13 +1603,16 @@ function ItemRow({ item, badge }: { item: SnapItem; badge: ItemPricing }) {
       {hasDetails && <ChevronDown className="pj-chevron" aria-hidden="true" />}
     </>
   );
-  if (!hasDetails) return <li className="pj-item"><div className="pj-item-head">{head}</div></li>;
+  if (!hasDetails)
+    return (
+      <li className="pj-item">
+        <div className="pj-item-head">{head}</div>
+      </li>
+    );
   return (
     <li className="pj-item">
       <details>
-        <summary className="pj-item-head">
-          {head}
-        </summary>
+        <summary className="pj-item-head">{head}</summary>
         <div className="pj-item-body">
           {item.details && <p>{item.details}</p>}
           {item.scope && item.scope.length > 0 && (
@@ -1500,7 +1638,8 @@ const DECISION_STATE_LABEL: Record<DecisionState, string> = {
 function decisionState(it: ConditionItem, explicit?: DecisionState): DecisionState {
   if (explicit) return explicit;
   if (it.tbd) return "tbd";
-  if (/valor a definir|depende de orçamento|conforme orçamento/i.test(it.help ?? "")) return "quote";
+  if (/valor a definir|depende de orçamento|conforme orçamento/i.test(it.help ?? ""))
+    return "quote";
   return "defined";
 }
 
@@ -1531,9 +1670,26 @@ function publicBlocks(snapshot: CommercialProposalSnapshot) {
         : "Taxa, vigência e exclusividade.",
       items: management,
     },
-    { key: "cleaning", title: "Limpeza e operação", lead: "Valor da limpeza, quem faz e como é cobrada.", items: cleaning },
-    { key: "owner_use", title: "Uso do imóvel pelo proprietário", lead: "Como reservar datas para você usar o imóvel.", items: ownerUse, note: rule },
-    { key: "assignment", title: "Cessão para familiares ou convidados", lead: "Quando outra pessoa usa o imóvel com sua autorização.", items: assignment, note: assignment.length > 0 ? rule : undefined },
+    {
+      key: "cleaning",
+      title: "Limpeza e operação",
+      lead: "Valor da limpeza, quem faz e como é cobrada.",
+      items: cleaning,
+    },
+    {
+      key: "owner_use",
+      title: "Uso do imóvel pelo proprietário",
+      lead: "Como reservar datas para você usar o imóvel.",
+      items: ownerUse,
+      note: rule,
+    },
+    {
+      key: "assignment",
+      title: "Cessão para familiares ou convidados",
+      lead: "Quando outra pessoa usa o imóvel com sua autorização.",
+      items: assignment,
+      note: assignment.length > 0 ? rule : undefined,
+    },
   ].filter((b) => b.items.length > 0);
 }
 
@@ -1542,7 +1698,8 @@ function proposalFacts(snapshot: CommercialProposalSnapshot) {
   const presentation = publishedProposalPresentation(snapshot);
   const groups = presentation.groups;
   const decisions = implementationDecisionItems(c).map((decision) => {
-    if (decision.label !== "Limpeza de implantação" || !presentation.cleaningDecision) return decision;
+    if (decision.label !== "Limpeza de implantação" || !presentation.cleaningDecision)
+      return decision;
     return {
       ...decision,
       value: presentation.cleaningDecision.value,
@@ -1556,8 +1713,9 @@ function proposalFacts(snapshot: CommercialProposalSnapshot) {
   const hasPending =
     groups.pending.length > 0 ||
     fee == null ||
-    decisions.some((d) =>
-      decisionState(d, "presentationState" in d ? d.presentationState : undefined) !== "defined",
+    decisions.some(
+      (d) =>
+        decisionState(d, "presentationState" in d ? d.presentationState : undefined) !== "defined",
     );
   return {
     admin: formatPercent(c.administrationFee),
@@ -1570,7 +1728,13 @@ function proposalFacts(snapshot: CommercialProposalSnapshot) {
   };
 }
 
-function ProposalSnapshotSummary({ snapshot, implementationPaid = false }: { snapshot: CommercialProposalSnapshot; implementationPaid?: boolean }) {
+function ProposalSnapshotSummary({
+  snapshot,
+  implementationPaid = false,
+}: {
+  snapshot: CommercialProposalSnapshot;
+  implementationPaid?: boolean;
+}) {
   const blocks = publicBlocks(snapshot);
   const facts = proposalFacts(snapshot);
   const { groups } = facts;
@@ -1582,31 +1746,124 @@ function ProposalSnapshotSummary({ snapshot, implementationPaid = false }: { sna
   const responsibilities = (snapshot.responsibilities ?? []).filter((r) => r?.trim());
   const signatories = snapshot.requiredSignatories ?? [];
   const blockSummary = (key: string) => {
-    if (key === "management") return `${facts.admin ?? "A definir"} · ${facts.duration ?? "A definir"}`;
-    if (key === "cleaning") return facts.cleaning ? `${facts.cleaning} por utilização` : "Valor a definir";
-    if (key === "owner_use") return ownerUseSummary(snapshot.contractConditions ?? {}) ?? "A definir";
+    if (key === "management")
+      return `${facts.admin ?? "A definir"} · ${facts.duration ?? "A definir"}`;
+    if (key === "cleaning")
+      return facts.cleaning ? `${facts.cleaning} por utilização` : "Valor a definir";
+    if (key === "owner_use")
+      return ownerUseSummary(snapshot.contractConditions ?? {}) ?? "A definir";
     return "Conforme condições da proposta";
   };
   const block = (k: string) => blocks.find((b) => b.key === k);
   const tiles = [
-    { key: "management", icon: BentoAdmin, tone: "navy", big: true, label: "Administração", value: facts.admin ?? "A definir", hint: "Cuidamos de tudo para você, com transparência e resultados. Toque nos blocos para saber mais.", title: "Gestão comercial", lead: block("management")?.lead ?? "", block: block("management") },
-    { key: "duration", icon: BentoCalendar, tone: "sand", label: "Prazo", value: facts.duration ?? "A definir", hint: "Vigência do contrato", title: "Gestão comercial", lead: block("management")?.lead ?? "", block: block("management") },
-    { key: "cleaning", icon: BentoCleaning, tone: "white", label: "Limpeza", value: facts.cleaning ?? "A definir", hint: "por utilização", title: "Limpeza e operação", lead: block("cleaning")?.lead ?? "", block: block("cleaning") },
-    { key: "implementation", icon: BentoImpl, tone: "navy", wide: true, label: "Implantação", value: fixed.length ? money.format(fixedTotal) : "A definir", hint: `${fixed.length + optional.length + pending.length} ${fixed.length + optional.length + pending.length === 1 ? "serviço" : "serviços"} para deixar o imóvel pronto`, title: "Preparação do imóvel", lead: "Serviços para deixar o imóvel pronto.", block: undefined },
-    ...(block("owner_use") ? [{ key: "owner_use", icon: BentoHome, tone: "sand", row: true, label: "Uso do imóvel", value: ownerUseSummary(snapshot.contractConditions ?? {}) ?? "A definir", hint: "Quando você pode usar", title: block("owner_use")!.title, lead: block("owner_use")!.lead, block: block("owner_use") }] : []),
-    ...(block("assignment") ? [{ key: "assignment", icon: BentoUsers, tone: "white", row: true, label: "Cessão a familiares", value: "Ver regras", hint: "Seus familiares também podem se hospedar", title: block("assignment")!.title, lead: block("assignment")!.lead, block: block("assignment") }] : []),
+    {
+      key: "management",
+      icon: BentoAdmin,
+      tone: "navy",
+      big: true,
+      label: "Administração",
+      value: facts.admin ?? "A definir",
+      hint: "Cuidamos de tudo para você, com transparência e resultados. Toque nos blocos para saber mais.",
+      title: "Gestão comercial",
+      lead: block("management")?.lead ?? "",
+      block: block("management"),
+    },
+    {
+      key: "duration",
+      icon: BentoCalendar,
+      tone: "sand",
+      label: "Prazo",
+      value: facts.duration ?? "A definir",
+      hint: "Vigência do contrato",
+      title: "Gestão comercial",
+      lead: block("management")?.lead ?? "",
+      block: block("management"),
+    },
+    {
+      key: "cleaning",
+      icon: BentoCleaning,
+      tone: "white",
+      label: "Limpeza",
+      value: facts.cleaning ?? "A definir",
+      hint: "por utilização",
+      title: "Limpeza e operação",
+      lead: block("cleaning")?.lead ?? "",
+      block: block("cleaning"),
+    },
+    {
+      key: "implementation",
+      icon: BentoImpl,
+      tone: "navy",
+      wide: true,
+      label: "Implantação",
+      value: fixed.length ? money.format(fixedTotal) : "A definir",
+      hint: `${fixed.length + optional.length + pending.length} ${fixed.length + optional.length + pending.length === 1 ? "serviço" : "serviços"} para deixar o imóvel pronto`,
+      title: "Preparação do imóvel",
+      lead: "Serviços para deixar o imóvel pronto.",
+      block: undefined,
+    },
+    ...(block("owner_use")
+      ? [
+          {
+            key: "owner_use",
+            icon: BentoHome,
+            tone: "sand",
+            row: true,
+            label: "Uso do imóvel",
+            value: ownerUseSummary(snapshot.contractConditions ?? {}) ?? "A definir",
+            hint: "Quando você pode usar",
+            title: block("owner_use")!.title,
+            lead: block("owner_use")!.lead,
+            block: block("owner_use"),
+          },
+        ]
+      : []),
+    ...(block("assignment")
+      ? [
+          {
+            key: "assignment",
+            icon: BentoUsers,
+            tone: "white",
+            row: true,
+            label: "Cessão a familiares",
+            value: "Ver regras",
+            hint: "Seus familiares também podem se hospedar",
+            title: block("assignment")!.title,
+            lead: block("assignment")!.lead,
+            block: block("assignment"),
+          },
+        ]
+      : []),
   ];
   const openTile = tiles.find((t) => t.key === openBlock) ?? null;
   return (
     <div className="pj-blocks">
       <section aria-labelledby="pj-cond-title">
-        <h2 id="pj-cond-title" className="sr-only">Condições do acordo</h2>
+        <h2 id="pj-cond-title" className="sr-only">
+          Condições do acordo
+        </h2>
         <div className="pj-bento">
           {tiles.map((t) => (
-            <button key={t.key} type="button" className={`pj-bento-tile is-${t.tone}${t.wide ? " is-wide" : ""}${t.big ? " is-big" : ""}${"row" in t && t.row ? " is-row" : ""}`} onClick={() => setOpenBlock(t.key)} aria-haspopup="dialog">
+            <button
+              key={t.key}
+              type="button"
+              className={`pj-bento-tile is-${t.tone}${t.wide ? " is-wide" : ""}${t.big ? " is-big" : ""}${"row" in t && t.row ? " is-row" : ""}`}
+              onClick={() => setOpenBlock(t.key)}
+              aria-haspopup="dialog"
+            >
               <t.icon className="pj-bento-icon" aria-hidden="true" />
               <span className="pj-bento-text">
-                {t.big ? <><strong className="pj-bento-value">{t.value}</strong><span className="pj-bento-label">{t.label.toLowerCase()}</span></> : <><span className="pj-bento-label">{t.label}</span><strong className="pj-bento-value">{t.value}</strong></>}
+                {t.big ? (
+                  <>
+                    <strong className="pj-bento-value">{t.value}</strong>
+                    <span className="pj-bento-label">{t.label.toLowerCase()}</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="pj-bento-label">{t.label}</span>
+                    <strong className="pj-bento-value">{t.value}</strong>
+                  </>
+                )}
                 {t.hint && <span className="pj-bento-hint">{t.hint}</span>}
               </span>
             </button>
@@ -1616,8 +1873,17 @@ function ProposalSnapshotSummary({ snapshot, implementationPaid = false }: { sna
 
       {responsibilities.length > 0 && (
         <section aria-labelledby="pj-incl-title" className="pj-includes">
-          <h2 id="pj-incl-title" className="pj-section-title">O que esta proposta inclui</h2>
-          <ul>{responsibilities.map((r, i) => <li key={i}><BentoCheck aria-hidden="true" />{r}</li>)}</ul>
+          <h2 id="pj-incl-title" className="pj-section-title">
+            O que esta proposta inclui
+          </h2>
+          <ul>
+            {responsibilities.map((r, i) => (
+              <li key={i}>
+                <BentoCheck aria-hidden="true" />
+                {r}
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 
@@ -1632,26 +1898,45 @@ function ProposalSnapshotSummary({ snapshot, implementationPaid = false }: { sna
               {openTile.key === "implementation" ? (
                 <div className="pj-blocks">
                   <ul className="pj-items">
-                    {fixed.map((item, i) => <ItemRow key={`f${i}`} item={item} badge="fixed" />)}
-                    {pending.map((item, i) => <ItemRow key={`p${i}`} item={item} badge={resolvePricing(item)} />)}
-                    {optional.map((item, i) => <ItemRow key={`o${i}`} item={item} badge="optional" />)}
+                    {fixed.map((item, i) => (
+                      <ItemRow key={`f${i}`} item={item} badge="fixed" />
+                    ))}
+                    {pending.map((item, i) => (
+                      <ItemRow key={`p${i}`} item={item} badge={resolvePricing(item)} />
+                    ))}
+                    {optional.map((item, i) => (
+                      <ItemRow key={`o${i}`} item={item} badge="optional" />
+                    ))}
                   </ul>
                   <div className="pj-total">
                     <span>{allPaid ? "Implantação · paga" : "Valor definido da implantação"}</span>
-                    <strong>{fixed.length ? money.format(fixedTotal) : "A definir"}{allPaid ? " ✓" : ""}</strong>
+                    <strong>
+                      {fixed.length ? money.format(fixedTotal) : "A definir"}
+                      {allPaid ? " ✓" : ""}
+                    </strong>
                   </div>
-                  {pending.length + optional.length > 0 && <p className="pj-section-lead">Valores pendentes serão combinados antes de qualquer cobrança.</p>}
+                  {pending.length + optional.length > 0 && (
+                    <p className="pj-section-lead">
+                      Valores pendentes serão combinados antes de qualquer cobrança.
+                    </p>
+                  )}
                 </div>
               ) : (
                 <dl className="pj-acc-body">
                   {(openTile.block?.items ?? []).map((it, i) => (
                     <div key={`${it.label}${i}`} className="pj-fact">
                       <dt>{it.label}</dt>
-                      <dd className="pj-fact-value" data-tbd={it.tbd ? "true" : undefined}>{it.value}</dd>
+                      <dd className="pj-fact-value" data-tbd={it.tbd ? "true" : undefined}>
+                        {it.value}
+                      </dd>
                       {it.help && <dd className="pj-fact-help">{it.help}</dd>}
                     </div>
                   ))}
-                  {openTile.block?.note && <p className="pj-rule"><ShieldCheck aria-hidden="true" /> {openTile.block.note}</p>}
+                  {openTile.block?.note && (
+                    <p className="pj-rule">
+                      <ShieldCheck aria-hidden="true" /> {openTile.block.note}
+                    </p>
+                  )}
                 </dl>
               )}
             </>
@@ -1669,10 +1954,27 @@ function ProposalSnapshotSummary({ snapshot, implementationPaid = false }: { sna
             <ChevronDown className="pj-chevron" aria-hidden="true" />
           </summary>
           <div className="pj-more-body pj-acc-body">
-            {snapshot.partnershipObject && (<div><h3>Objeto da parceria</h3><p>{snapshot.partnershipObject}</p></div>)}
-            {content.map((block, i) => (<div key={i}><h3>{block.title}</h3><p>{block.body}</p></div>))}
+            {snapshot.partnershipObject && (
+              <div>
+                <h3>Objeto da parceria</h3>
+                <p>{snapshot.partnershipObject}</p>
+              </div>
+            )}
+            {content.map((block, i) => (
+              <div key={i}>
+                <h3>{block.title}</h3>
+                <p>{block.body}</p>
+              </div>
+            ))}
             {signatories.length > 0 && (
-              <div><h3>Quem assina o contrato</h3><ul>{signatories.map((s, i) => <li key={i}>{s.label}</li>)}</ul></div>
+              <div>
+                <h3>Quem assina o contrato</h3>
+                <ul>
+                  {signatories.map((s, i) => (
+                    <li key={i}>{s.label}</li>
+                  ))}
+                </ul>
+              </div>
             )}
           </div>
         </details>
@@ -1699,7 +2001,8 @@ function formatSnapshotTerm(term: ProposalSnapshotCommercialTerm) {
   if (term.chargeType === "fixed_once") return `${money.format(value)} · uma vez`;
   if (term.chargeType === "per_reservation") return `${money.format(value)} · por reserva`;
   if (term.chargeType === "monthly") return `${money.format(value)} · por mês`;
-  if (term.chargeType === "optional") return value ? `${money.format(value)} · opcional` : "Opcional";
+  if (term.chargeType === "optional")
+    return value ? `${money.format(value)} · opcional` : "Opcional";
   return term.notes || "Condição informativa";
 }
 
@@ -1736,7 +2039,11 @@ function OwnerStep({
   const primary = people[0];
   const [sub, setSub] = useState<OwnerSubStep>(1);
   const [hasCoOwners, setHasCoOwners] = useState<boolean | null>(people.length > 1 ? true : null);
-  const [touched, setTouched] = useState<Record<OwnerSubStep, boolean>>({ 1: false, 2: false, 3: false });
+  const [touched, setTouched] = useState<Record<OwnerSubStep, boolean>>({
+    1: false,
+    2: false,
+    3: false,
+  });
   const topRef = useRef<HTMLDivElement | null>(null);
 
   // Retoma o passo interno salvo neste aparelho (somente o número do passo, nenhum dado pessoal).
@@ -1794,13 +2101,19 @@ function OwnerStep({
 
   const goTo = (step: OwnerSubStep) => {
     setSub(step);
-    requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    requestAnimationFrame(() =>
+      topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
   };
   const next = () => {
     setTouched((current) => ({ ...current, [sub]: true }));
     if (sub === 1) {
       if (!personalOk) {
-        toast.error(hasCoOwners === null ? "Responda se haverá outro proprietário" : "Confira os dados antes de continuar");
+        toast.error(
+          hasCoOwners === null
+            ? "Responda se haverá outro proprietário"
+            : "Confira os dados antes de continuar",
+        );
         return;
       }
       goTo(hasCoOwners ? 2 : 3);
@@ -1835,7 +2148,9 @@ function OwnerStep({
       {sub === 1 && (
         <div className="pd-head">
           <h2 className="pd-title">Vamos confirmar seus dados</h2>
-          <p className="pd-lead">Você pode fazer no seu tempo. Suas alterações são salvas automaticamente.</p>
+          <p className="pd-lead">
+            Você pode fazer no seu tempo. Suas alterações são salvas automaticamente.
+          </p>
         </div>
       )}
       <p className="pd-sub">
@@ -1848,7 +2163,9 @@ function OwnerStep({
         <div className="pd-fields">
           <Field
             label={form.personType === "pj" ? "Razão social" : "Nome completo"}
-            placeholder={form.personType === "pj" ? "Digite a razão social" : "Digite seu nome completo"}
+            placeholder={
+              form.personType === "pj" ? "Digite a razão social" : "Digite seu nome completo"
+            }
             value={primary?.fullName ?? form.fullName}
             onChange={(value) => onUpdatePerson(0, { fullName: value })}
             error={error(1, "fullName")}
@@ -1904,14 +2221,17 @@ function OwnerStep({
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="min-w-0 space-y-1.5">
               <span className="text-sm">CEP</span>
-              <PostalCodeInput value={form.postalCode} onChange={value => onSet("postalCode", value)}
+              <PostalCodeInput
+                value={form.postalCode}
+                onChange={(value) => onSet("postalCode", value)}
                 error={error(1, "postalCode")}
                 onAddress={({ street, district, city, state }) => {
                   if (street) onSet("street", street);
                   if (district) onSet("district", district);
                   if (city) onSet("city", city);
                   if (state) onSet("state", state);
-                }} />
+                }}
+              />
             </div>
             <Field
               label="Endereço"
@@ -1951,7 +2271,15 @@ function OwnerStep({
                 placeholder="RS"
                 className="w-20"
                 value={form.state}
-                onChange={(value) => onSet("state", value.replace(/[^a-zA-Z]/g, "").slice(0, 2).toUpperCase())}
+                onChange={(value) =>
+                  onSet(
+                    "state",
+                    value
+                      .replace(/[^a-zA-Z]/g, "")
+                      .slice(0, 2)
+                      .toUpperCase(),
+                  )
+                }
                 error={error(1, "state")}
               />
             </div>
@@ -2012,7 +2340,9 @@ function OwnerStep({
       {sub === 3 && (
         <div className="pd-fields">
           <p className="pd-lead">
-            Usados para os repasses, realizados todo dia 10 de cada mês (salvo condição especial já combinada com a STAYO). Ficam restritos à equipe autorizada e são confirmados antes do primeiro repasse.
+            Usados para os repasses, realizados todo dia 10 de cada mês (salvo condição especial já
+            combinada com a STAYO). Ficam restritos à equipe autorizada e são confirmados antes do
+            primeiro repasse.
           </p>
           <p className="pd-group">Pix</p>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -2038,7 +2368,9 @@ function OwnerStep({
           <p className="pd-group">Conta bancária</p>
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block text-sm">
-              <span className="mb-1.5 block text-xs font-medium text-[var(--portal-muted)]">Banco</span>
+              <span className="mb-1.5 block text-xs font-medium text-[var(--portal-muted)]">
+                Banco
+              </span>
               <input
                 className="portal-input w-full rounded-xl px-3 py-2.5"
                 list="pd-bank-options"
@@ -2048,15 +2380,23 @@ function OwnerStep({
                 aria-invalid={Boolean(error(3, "bankName"))}
               />
               <datalist id="pd-bank-options">
-                {BRAZILIAN_BANKS.map((bank) => <option key={bank} value={bank} />)}
+                {BRAZILIAN_BANKS.map((bank) => (
+                  <option key={bank} value={bank} />
+                ))}
               </datalist>
-              <span className="mt-1 block text-xs text-[var(--portal-muted)]">Não encontrou? Digite o nome do seu banco.</span>
-              {error(3, "bankName") && <span className="pd-error mt-1 block">{error(3, "bankName")}</span>}
+              <span className="mt-1 block text-xs text-[var(--portal-muted)]">
+                Não encontrou? Digite o nome do seu banco.
+              </span>
+              {error(3, "bankName") && (
+                <span className="pd-error mt-1 block">{error(3, "bankName")}</span>
+              )}
             </label>
             <Select
               label="Tipo de conta"
               value={form.accountType}
-              onChange={(value) => onSet("accountType", value as OwnerOnboardingSubmissionInput["accountType"])}
+              onChange={(value) =>
+                onSet("accountType", value as OwnerOnboardingSubmissionInput["accountType"])
+              }
               options={[...ACCOUNT_TYPES]}
               error={error(3, "accountType")}
             />
@@ -2282,16 +2622,27 @@ function AccessStep({
   const [creatingOpen, setCreatingOpen] = useState(false);
   const steps = [
     { title: "Cadastro concluído", text: "Suas informações ficaram registradas.", state: "done" },
-    { title: "Revisão pela STAYO", text: "Vamos conferir os dados e os itens da implantação.", state: "current" },
-    { title: "Preparação e ativação", text: "Você acompanha a evolução pelo Portal.", state: "next" },
+    {
+      title: "Revisão pela STAYO",
+      text: "Vamos conferir os dados e os itens da implantação.",
+      state: "current",
+    },
+    {
+      title: "Preparação e ativação",
+      text: "Você acompanha a evolução pelo Portal.",
+      state: "next",
+    },
   ] as const;
   return (
     <section className="pd-step ac-step">
       <div className="ac-hero">
-        <span className="ac-badge" aria-hidden="true"><Check className="size-7" /></span>
+        <span className="ac-badge" aria-hidden="true">
+          <Check className="size-7" />
+        </span>
         <h2 className="ac-title">Tudo certo por aqui</h2>
         <p className="ac-lead">
-          Seu cadastro inicial foi concluído. Agora a STAYO revisa as informações e conduz os próximos passos da preparação.
+          Seu cadastro inicial foi concluído. Agora a STAYO revisa as informações e conduz os
+          próximos passos da preparação.
         </p>
       </div>
 
@@ -2300,7 +2651,9 @@ function AccessStep({
         <ol className="ac-timeline">
           {steps.map((st) => (
             <li key={st.title} className={`ac-tl is-${st.state}`}>
-              <span className="ac-dot" aria-hidden="true">{st.state === "done" && <Check className="size-3.5" />}</span>
+              <span className="ac-dot" aria-hidden="true">
+                {st.state === "done" && <Check className="size-3.5" />}
+              </span>
               <div>
                 <strong>{st.title}</strong>
                 <p>{st.text}</p>
@@ -2313,9 +2666,13 @@ function AccessStep({
       <div className="ac-portal">
         <p className="ac-eyebrow">Seu portal</p>
         <h3 className="ac-portal-title">Continue acompanhando por aqui</h3>
-        <p className="ac-portal-text">Veja pendências, acompanhe a implantação e volte aos seus dados quando precisar.</p>
+        <p className="ac-portal-text">
+          Veja pendências, acompanhe a implantação e volte aos seus dados quando precisar.
+        </p>
         {!authReady ? (
-          <p className="ac-portal-text">O acesso ao portal será liberado pela equipe STAYO. Seus dados estão preservados.</p>
+          <p className="ac-portal-text">
+            O acesso ao portal será liberado pela equipe STAYO. Seus dados estão preservados.
+          </p>
         ) : accountState === "confirmation_required" ? (
           <p className="ac-portal-text" role="status">
             Enviamos uma confirmação para {email}. Confirme o e-mail e depois acesse seu portal.
@@ -2332,13 +2689,21 @@ function AccessStep({
           <div className="space-y-3">
             <p className="ac-portal-text">Crie uma senha para o seu acesso pessoal.</p>
             <Field label="E-mail" type="email" value={email} onChange={() => undefined} disabled />
-            <Field label="Crie uma senha" type="password" value={password} onChange={onPassword} hint="Use pelo menos 8 caracteres." />
+            <Field
+              label="Crie uma senha"
+              type="password"
+              value={password}
+              onChange={onPassword}
+              hint="Use pelo menos 8 caracteres."
+            />
             <Field
               label="Confirme a senha"
               type="password"
               value={passwordAgain}
               onChange={onPasswordAgain}
-              error={passwordAgain && password !== passwordAgain ? "As senhas não coincidem." : undefined}
+              error={
+                passwordAgain && password !== passwordAgain ? "As senhas não coincidem." : undefined
+              }
             />
             <Button
               type="button"
@@ -2348,17 +2713,27 @@ function AccessStep({
             >
               {creating ? "Preparando acesso..." : "Criar acesso e entrar"}
             </Button>
-            <button type="button" className="pd-back ac-support w-full justify-center" onClick={onEnter}>
+            <button
+              type="button"
+              className="pd-back ac-support w-full justify-center"
+              onClick={onEnter}
+            >
               Já tenho acesso · Entrar
             </button>
           </div>
         )}
-        <p className="ac-lock"><KeyRound className="size-4" aria-hidden="true" /> Seu acesso é pessoal e protegido.</p>
+        <p className="ac-lock">
+          <KeyRound className="size-4" aria-hidden="true" /> Seu acesso é pessoal e protegido.
+        </p>
       </div>
 
       <div className="pd-actions">
-        <button type="button" className="pd-back" onClick={onBack}>Voltar e revisar meus dados</button>
-        <a className="pd-back ac-support" href={STAYO_SUPPORT_URL}>Falar com a STAYO</a>
+        <button type="button" className="pd-back" onClick={onBack}>
+          Voltar e revisar meus dados
+        </button>
+        <a className="pd-back ac-support" href={STAYO_SUPPORT_URL}>
+          Falar com a STAYO
+        </a>
       </div>
     </section>
   );

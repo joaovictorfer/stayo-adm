@@ -36,7 +36,15 @@ import {
 import { cn } from "@/lib/utils";
 
 /** Empreendimentos já atendidos pela STAYO; o campo continua aceitando um nome novo. */
-const KNOWN_CONDOMINIUMS = ["Vêneto", "Ravena", "Delle Alpi", "Le Monde", "Mondeville", "Zagonel", "Winkel Haus"];
+const KNOWN_CONDOMINIUMS = [
+  "Vêneto",
+  "Ravena",
+  "Delle Alpi",
+  "Le Monde",
+  "Mondeville",
+  "Zagonel",
+  "Winkel Haus",
+];
 const steps = [
   { title: "Proprietário", icon: UserRound },
   { title: "Imóvel", icon: Building2 },
@@ -413,7 +421,8 @@ export function FieldRegistrationForm({ token }: { token: string }) {
                   {!record.condominiumLocked && (
                     <div className="mt-3 flex flex-wrap gap-2">
                       {KNOWN_CONDOMINIUMS.map((name) => {
-                        const active = values.condominium.trim().toLowerCase() === name.toLowerCase();
+                        const active =
+                          values.condominium.trim().toLowerCase() === name.toLowerCase();
                         return (
                           <button
                             key={name}
@@ -421,7 +430,15 @@ export function FieldRegistrationForm({ token }: { token: string }) {
                             aria-pressed={active}
                             onClick={() => change({ condominium: name })}
                             className="min-h-11 rounded-full border px-4 text-sm font-medium transition-colors"
-                            style={active ? { background: "var(--stayo-navy)", color: "white", borderColor: "var(--stayo-navy)" } : { borderColor: "var(--stayo-border)", color: "var(--stayo-navy)" }}
+                            style={
+                              active
+                                ? {
+                                    background: "var(--stayo-navy)",
+                                    color: "white",
+                                    borderColor: "var(--stayo-navy)",
+                                  }
+                                : { borderColor: "var(--stayo-border)", color: "var(--stayo-navy)" }
+                            }
                           >
                             {name}
                           </button>

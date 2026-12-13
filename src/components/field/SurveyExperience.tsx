@@ -36,7 +36,8 @@ import {
 type Photo = { id: string; itemId: string; url: string };
 const BRAND_SPECIAL = ["N/A", "Não identificada"];
 const roomLabel = (k: string) => inventoryRooms.find((r) => r.key === k)?.label ?? k;
-const roomKey = (item: SurveyItem) => item.roomKey ?? (["quartos", "banheiros"].includes(item.room) ? item.category : item.room);
+const roomKey = (item: SurveyItem) =>
+  item.roomKey ?? (["quartos", "banheiros"].includes(item.room) ? item.category : item.room);
 
 export function SurveyExperience({
   token,
@@ -178,9 +179,7 @@ export function SurveyExperience({
         </Button>
         {!embedded && <StayoLogo variant="white" className="h-6 w-auto" />}
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
-          <p className="truncate text-sm font-semibold leading-tight">
-            {data.implementation.name}
-          </p>
+          <p className="truncate text-sm font-semibold leading-tight">{data.implementation.name}</p>
           <p className="shrink-0 text-[11px] opacity-75">
             {answered}/{items.length}
           </p>

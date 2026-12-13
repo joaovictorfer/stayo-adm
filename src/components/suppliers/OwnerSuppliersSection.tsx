@@ -2,7 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { SupplierEditor } from "./SupplierEditor";
-import { mergeCategories, type SupplierCategory, type SupplierCatalogItem, type SupplierEntry } from "@/lib/property-suppliers";
+import {
+  mergeCategories,
+  type SupplierCategory,
+  type SupplierCatalogItem,
+  type SupplierEntry,
+} from "@/lib/property-suppliers";
 
 interface Payload {
   categories: SupplierCategory[];
@@ -67,7 +72,8 @@ export function OwnerSuppliersSection({ token }: { token: string }) {
     }, 700);
   };
 
-  if (q.isLoading || (q.data && entries === null)) return <p className="text-sm text-muted-foreground">Carregando fornecedores…</p>;
+  if (q.isLoading || (q.data && entries === null))
+    return <p className="text-sm text-muted-foreground">Carregando fornecedores…</p>;
   if (!q.data) return null;
 
   return (
@@ -78,12 +84,19 @@ export function OwnerSuppliersSection({ token }: { token: string }) {
             Fornecedores e instalações
           </h3>
           <p className="text-sm text-muted-foreground">
-            Opcional. Conte quem forneceu ou instalou os principais itens do imóvel. Preencha o que souber e volte depois.
+            Opcional. Conte quem forneceu ou instalou os principais itens do imóvel. Preencha o que
+            souber e volte depois.
           </p>
         </div>
         <span className="shrink-0 text-xs text-muted-foreground" aria-live="polite">
-          {state === "saving" ? "Salvando…" : state === "saved" ? "Salvo" : state === "error" ? (
-            <button type="button" className="underline" onClick={() => void save()}>Não salvo — tentar novamente</button>
+          {state === "saving" ? (
+            "Salvando…"
+          ) : state === "saved" ? (
+            "Salvo"
+          ) : state === "error" ? (
+            <button type="button" className="underline" onClick={() => void save()}>
+              Não salvo — tentar novamente
+            </button>
           ) : null}
         </span>
       </div>

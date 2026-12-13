@@ -96,10 +96,15 @@ export function CondominiumForm({
         <PostalCodeInput
           value={values.postalCode}
           onChange={(value) => set("postalCode", value)}
-          onAddress={({ street, district, city, state }) => onChange({ ...latest.current,
-            ...(street ? { address: street } : {}), ...(district ? { neighborhood: district } : {}),
-            ...(city ? { city } : {}), ...(state ? { state } : {}),
-          })}
+          onAddress={({ street, district, city, state }) =>
+            onChange({
+              ...latest.current,
+              ...(street ? { address: street } : {}),
+              ...(district ? { neighborhood: district } : {}),
+              ...(city ? { city } : {}),
+              ...(state ? { state } : {}),
+            })
+          }
         />
       </Field>
       <Field className="sm:col-span-4" label="Endereço">
