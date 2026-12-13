@@ -62,7 +62,7 @@ const autoPending = {
 };
 
 const row = (
-  rec: any,
+  rec: unknown,
   flow: "stayo" | "platform_auto",
   checkin = "2026-05-10",
 ): StatementReservation => {
@@ -89,9 +89,20 @@ describe("contrato finance-v1.2", () => {
     expect(hasCurrentFinanceContract({ notes: noted })).toBe(true);
     const legacy = writeFinanceContractMarker(noted, false);
     expect(legacy).toBe("Observação da equipe");
-    expect(
-      hasCurrentFinanceContract({ central_reservation_id: "id", notes: legacy } as never),
-    ).toBe(false);
+    const legacyRow = { central_reservation_id: "id", notes: legacy };
+    expect(hasCurrentFinanceContract(legacyRow)).toBe(false);
+  });
+  it("campos inválidos não confirmam valor ou recebimento direto", () => {
+    expect(readFinanceContract({ ...complete, field_status: [] })).toBeNull();
+    const result = readFinanceContract({
+      ...complete,
+      values: { ...complete.values, gross: { cents: "0" } },
+      direct_payout: { payout_status: "unexpected", owner_received_direct: { cents: 1000 } },
+    });
+    expect(result?.values.gross).toBeNull();
+    expect(result?.markers).toEqual(expect.arrayContaining(["gross", "inconsistent"]));
+    expect(result?.payoutStatus).toBeNull();
+    expect(result?.ownerReceivedDirect).toBeNull();
   });
   it("completa: valores conhecidos, sem marcadores", () => {
     const c = readFinanceContract(complete)!;

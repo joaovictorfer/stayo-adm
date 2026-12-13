@@ -1,9 +1,15 @@
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import type { Database } from "@/integrations/supabase/types";
 import type { CentralErrorKind } from "./contracts";
 import type { AppPropertyCandidate } from "./property-link";
+import type { adminPropertySchema } from "./provider-contracts";
+
+type AdminClient = SupabaseClient<Database>;
+type Property = z.infer<typeof adminPropertySchema>;
 
 type Failure = {
   ok: false;
@@ -12,7 +18,7 @@ type Failure = {
 const fail = (kind: Failure["kind"]): Failure => ({ ok: false, kind });
 
 /** Mesmo gate dos demais leitores: só administradores; consumidor fica desligado até a homologação. */
-async function consumerFor(ctx: { supabase: any; userId: string }) {
+async function consumerFor(ctx: { supabase: Pick<AdminClient, "rpc">; userId: string }) {
   const { data: allowed, error } = await ctx.supabase.rpc("has_admin_role", {
     roles: ["super_admin", "admin"],
   });
@@ -35,9 +41,9 @@ async function consumerFor(ctx: { supabase: any; userId: string }) {
   return { consumer, http: createCentralHttp({ token }) };
 }
 
-function toCandidate(p: any, linked: Map<string, string>): AppPropertyCandidate | null {
-  if (!p?.id) return null;
-  const a = p.address ?? {};
+function toCandidate(p: Property, linked: Map<string, string>): AppPropertyCandidate | null {
+  if (!p.id) return null;
+  const a = p.address;
   const address = [a.street, a.number, a.complement].filter(Boolean).join(", ") || null;
   return {
     id: p.id,
@@ -49,16 +55,17 @@ function toCandidate(p: any, linked: Map<string, string>): AppPropertyCandidate 
   };
 }
 
-async function linkedMap(supabase: any, exceptId: string) {
+async function linkedMap(supabase: Pick<AdminClient, "from">, exceptId: string) {
   const { data } = await supabase
     .from("implementation_projects")
     .select("id,code,core_property_id")
     .not("core_property_id", "is", null);
-  return new Map<string, string>(
-    (data ?? [])
-      .filter((r: any) => r.id !== exceptId)
-      .map((r: any) => [r.core_property_id, r.code ?? "outra ficha"]),
-  );
+  const linked = new Map<string, string>();
+  for (const project of data ?? []) {
+    if (project.id !== exceptId && project.core_property_id !== null)
+      linked.set(project.core_property_id, project.code ?? "outra ficha");
+  }
+  return linked;
 }
 
 export const appLinkAvailability = createServerFn({ method: "POST" })
@@ -66,7 +73,7 @@ export const appLinkAvailability = createServerFn({ method: "POST" })
   .handler(async ({ context }) => {
     setResponseHeader("Cache-Control", "no-store");
     const r = await consumerFor(context);
-    return "error" in r ? { enabled: false, kind: r.error!.kind } : { enabled: true, kind: null };
+    return r.error ? { enabled: false, kind: r.error.kind } : { enabled: true, kind: null };
   });
 
 export const searchAppProperties = createServerFn({ method: "POST" })
@@ -79,13 +86,13 @@ export const searchAppProperties = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     setResponseHeader("Cache-Control", "no-store");
     const r = await consumerFor(context);
-    if ("error" in r) return r.error!;
+    if (r.error) return r.error;
     const { matchesQuery } = await import("./property-link");
     const linked = await linkedMap(context.supabase, data.implementationId);
     const found: AppPropertyCandidate[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < 5; page++) {
-      const res: any = await r.consumer!.list("properties", {
+      const res = await r.consumer.list("properties", {
         limit: 100,
         ...(cursor ? { cursor } : {}),
       });
@@ -95,7 +102,7 @@ export const searchAppProperties = createServerFn({ method: "POST" })
         if (c && matchesQuery(c, data.query)) found.push(c);
       }
       if (!res.data.data.page.has_more || found.length >= 20) break;
-      cursor = res.data.data.page.next_cursor;
+      cursor = res.data.data.page.next_cursor ?? undefined;
     }
     return { ok: true as const, items: found.slice(0, 20) };
   });
@@ -114,10 +121,10 @@ export const linkAppProperty = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     setResponseHeader("Cache-Control", "no-store");
     const r = await consumerFor(context);
-    if ("error" in r) return r.error!;
+    if (r.error) return r.error;
     const { adminPropertySchema, providerEnvelope } = await import("./provider-contracts");
     // Relê o imóvel na origem: nunca grava um id que o APP não confirmou agora.
-    const res: any = await r.http!.get(
+    const res = await r.http.get(
       `/admin/properties/${data.corePropertyId}`,
       providerEnvelope(adminPropertySchema),
     );
@@ -130,7 +137,8 @@ export const linkAppProperty = createServerFn({ method: "POST" })
       .maybeSingle();
     if (error || !project) return fail("forbidden");
     const linked = await linkedMap(context.supabase, data.implementationId);
-    const cand = toCandidate(res.data.data, linked)!;
+    const cand = toCandidate(res.data.data, linked);
+    if (!cand) return fail("invalid_response");
     const { compareProperty, decideLink } = await import("./property-link");
     const differences = compareProperty(
       { condominium: project.condominium_name, unit: project.unit, address: project.address },

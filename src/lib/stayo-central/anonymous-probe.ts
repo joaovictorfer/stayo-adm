@@ -39,6 +39,10 @@ export function environmentFor(requestUrl: string | null | undefined): "preview"
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 async function call(
   fetcher: Fetch,
   target: (typeof PROBE_TARGETS)[number],
@@ -66,17 +70,28 @@ async function call(
         ok: false,
         failure: res.status === 403 && /1010/.test(text) ? "403/1010" : "non_json",
       };
-    let body: any;
+    let body: unknown;
     try {
       body = JSON.parse(text);
     } catch {
       return { ...base, ok: false, failure: "invalid_json" };
     }
-    const reqId = requestId || body?.meta?.request_id || body?.error?.request_id || null;
+    const { meta, data, error } = isRecord(body) ? body : {};
+    const metaId = isRecord(meta) ? meta["request_id"] : null;
+    const errorId = isRecord(error) ? error["request_id"] : null;
+    const reqId =
+      requestId ||
+      (typeof metaId === "string" && metaId) ||
+      (typeof errorId === "string" && errorId) ||
+      null;
     const ok =
       target.name === "health"
-        ? res.status === 200 && body?.data?.status === "ok" && body?.meta?.api_version === "v1"
-        : res.status === 401 && body?.error?.code === "unauthorized";
+        ? res.status === 200 &&
+          isRecord(data) &&
+          data["status"] === "ok" &&
+          isRecord(meta) &&
+          meta["api_version"] === "v1"
+        : res.status === 401 && isRecord(error) && error["code"] === "unauthorized";
     return {
       ...base,
       requestId: reqId,
@@ -89,7 +104,7 @@ async function call(
       ok: false,
       status: null,
       requestId: null,
-      failure: (e as Error)?.name === "AbortError" ? "timeout" : "network_error",
+      failure: isRecord(e) && e["name"] === "AbortError" ? "timeout" : "network_error",
     };
   } finally {
     clearTimeout(timer);
