@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, CircleDashed, GripVertical, MessageSquare, Plus, Trash2 } from "lucide-react";
 
@@ -7,19 +7,12 @@ import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Textarea } from "../../ui/textarea";
 
-import { DEFAULT_TIMELINE_STEPS } from "@/lib/property-timeline";
-export { DEFAULT_TIMELINE_STEPS } from "@/lib/property-timeline";
-
-type Status = "pendente" | "parcial" | "concluido";
-type Step = {
-  id: string;
-  title: string;
-  position: number;
-  done_at: string | null;
-  status: Status;
-  notes: string | null;
-};
-
+import { readPropertyTimeline } from "@/lib/api/core-client";
+import {
+  DEFAULT_TIMELINE_STEPS,
+  type PropertyTimelineStep as Step,
+  type TimelineStatus as Status,
+} from "@/lib/property-timeline";
 const TABLE = "implementation_timeline_steps";
 const STATUS_OPTS: Array<{ v: Status; label: string }> = [
   { v: "pendente", label: "Pendente" },
@@ -29,9 +22,14 @@ const STATUS_OPTS: Array<{ v: Status; label: string }> = [
 const PARTIAL = "#b7791f";
 
 export function ImplementationTimeline({ implementationId }: { implementationId: string }) {
+  return <TimelineEditor key={implementationId} implementationId={implementationId} />;
+}
+
+function TimelineEditor({ implementationId }: { implementationId: string }) {
   const qc = useQueryClient();
   const key = ["implementation-timeline", implementationId];
-  const seeded = useRef(false);
+  const applying = useRef(false);
+  const [defaultsState, setDefaultsState] = useState<"idle" | "saving" | "error">("idle");
   const [newTitle, setNewTitle] = useState("");
   const [insertAt, setInsertAt] = useState<number | null>(null);
   const [insertTitle, setInsertTitle] = useState("");
@@ -42,33 +40,44 @@ export function ImplementationTimeline({ implementationId }: { implementationId:
   const q = useQuery({
     queryKey: key,
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from(TABLE)
-        .select("id,title,position,done_at,status,notes")
-        .eq("implementation_id", implementationId)
-        .order("position");
-      if (error) throw error;
-      return data as Step[];
+      const data = await readPropertyTimeline(implementationId);
+      if (!Array.isArray(data)) throw new Error("Não foi possível consultar as etapas.");
+      return data;
     },
   });
   const steps = q.data ?? [];
   const setLocal = (next: Step[]) => qc.setQueryData(key, next);
   const refresh = () => qc.invalidateQueries({ queryKey: key });
 
-  useEffect(() => {
-    if (!q.data || q.data.length > 0 || seeded.current) return;
-    seeded.current = true;
-    supabase
-      .from(TABLE)
-      .insert(
-        DEFAULT_TIMELINE_STEPS.map((title, i) => ({
-          implementation_id: implementationId,
-          title,
-          position: i,
-        })),
-      )
-      .then(refresh, refresh);
-  }, [q.data]);
+  const canAdd = q.isSuccess && !q.isFetching && defaultsState !== "saving";
+
+  async function applyDefaults() {
+    if (!canAdd || !implementationId || steps.length || applying.current) return;
+    applying.current = true;
+    setDefaultsState("saving");
+    try {
+      // Uma outra sessão pode ter criado etapas desde a abertura da ficha.
+      const current = await q.refetch({ throwOnError: true });
+      if (!current.isSuccess || !Array.isArray(current.data))
+        throw new Error("Leitura incompleta.");
+      if (!current.data.length) {
+        const { error } = await supabase.from(TABLE).insert(
+          DEFAULT_TIMELINE_STEPS.map((title, position) => ({
+            implementation_id: implementationId,
+            title,
+            position,
+          })),
+        );
+        if (error) throw error;
+        await q.refetch({ throwOnError: true });
+      }
+      setDefaultsState("idle");
+    } catch {
+      setDefaultsState("error");
+    } finally {
+      applying.current = false;
+    }
+  }
 
   async function persistOrder(list: Step[]) {
     const changed = list.map((s, i) => ({ ...s, position: i }));
@@ -205,6 +214,36 @@ export function ImplementationTimeline({ implementationId }: { implementationId:
         <p className="text-sm" style={{ color: "var(--stayo-ink-muted)" }}>
           Carregando…
         </p>
+      ) : q.isError ? (
+        <div role="alert" className="space-y-2 text-sm">
+          <p>Não foi possível consultar a linha do tempo.</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={q.isFetching}
+            onClick={() => void q.refetch()}
+          >
+            Tentar novamente
+          </Button>
+        </div>
+      ) : steps.length === 0 ? (
+        <div className="space-y-2 text-sm">
+          {defaultsState === "error" ? (
+            <p role="alert">Não foi possível confirmar as etapas. Tente novamente.</p>
+          ) : (
+            <p>Nenhuma etapa cadastrada.</p>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!canAdd}
+            onClick={applyDefaults}
+          >
+            {defaultsState === "saving" ? "Conferindo etapas…" : "Usar etapas padrão"}
+          </Button>
+        </div>
       ) : (
         <ol>
           {steps.map((s, i) => {
@@ -367,7 +406,7 @@ export function ImplementationTimeline({ implementationId }: { implementationId:
         onSubmit={(e) => {
           e.preventDefault();
           const t = newTitle.trim();
-          if (!t) return;
+          if (!t || !canAdd || applying.current) return;
           addAt(steps.length, t);
           setNewTitle("");
         }}
@@ -377,7 +416,7 @@ export function ImplementationTimeline({ implementationId }: { implementationId:
           onChange={(e) => setNewTitle(e.target.value)}
           placeholder="Nova etapa no final, ex.: Entrega das chaves"
         />
-        <Button type="submit" disabled={!newTitle.trim()}>
+        <Button type="submit" disabled={!newTitle.trim() || !canAdd}>
           <Plus className="size-4" /> Adicionar
         </Button>
       </form>
