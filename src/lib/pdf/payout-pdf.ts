@@ -313,15 +313,24 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   text("COMPOSIÇÃO DO REPASSE", M, y, 9, heading, colors.navy);
   y += 19;
   line("(+) Total do proprietário nas reservas do mês", balance.totalOwner === null ? "Não informado" : money(balance.totalOwner), true);
-  line("(−) Pagamento direto confirmado · Airbnb", balance.airbnbReceived === null ? "Não informado" : money(balance.airbnbReceived));
-  if (balance.hasOtherDirect) line("(−) Pagamento direto confirmado · outras plataformas", balance.otherDirectReceived === null ? "Não informado" : money(balance.otherDirectReceived));
-  line("(−) Despesas extraordinárias do proprietário", money(s.expenseTotal));
+  // Helvetica padrão usa WinAnsi, sem o sinal de menos U+2212.
+  const deduction = input.assets ? "(−)" : "(-)";
+  line(
+    `${deduction} Pagamento direto confirmado · Airbnb`,
+    balance.airbnbReceived === null ? "Não informado" : money(balance.airbnbReceived),
+  );
+  if (balance.hasOtherDirect)
+    line(
+      `${deduction} Pagamento direto confirmado · outras plataformas`,
+      balance.otherDirectReceived === null ? "Não informado" : money(balance.otherDirectReceived),
+    );
+  line(`${deduction} Despesas extraordinárias do proprietário`, money(s.expenseTotal));
   rounded(M + 3, y + 10, CW - 6, 54, colors.cobalt, 6, true);
   text(balance.closingAmount < 0 ? "= VALOR A COMPENSAR ANTES DOS PAGAMENTOS" : "= VALOR APURADO ANTES DOS REPASSES STAYO", M + 15, y + 21, 10, heading, colors.onSolid, CW - 190);
   text("Participação do proprietário menos despesas", M + 15, y + 39, 8, body, colors.onSolid, CW - 190);
   rightAt(flowPending ? "Não informado" : money(Math.abs(balance.closingAmount)), W - M - 15, y + 24, 20, heading, colors.onSolid);
   y += 72;
-  if (s.transferred > 0) line("(−) Repasses STAYO já realizados", money(s.transferred));
+  if (s.transferred > 0) line(`${deduction} Repasses STAYO já realizados`, money(s.transferred));
   line(partial ? "= Saldo residual preliminar · a conciliar" : s.balance < 0 ? "= Saldo residual a compensar" : "= Saldo residual a repassar", flowPending ? "Não informado" : money(Math.abs(s.balance)), true);
 
   const decl = payoutDeclarations({ hasAirbnbDirect: rows.some(r => r.payout_flow === "platform_auto" && r.channel === "airbnb"), partial });
