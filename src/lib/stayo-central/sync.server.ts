@@ -1,3 +1,5 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database, Enums } from "@/integrations/supabase/types";
 import { z } from "zod";
 import { readFinanceContract } from "./finance-contract";
 import { FINANCE_RECEIVABLE_PATH, hasCurrentFinanceContract, writeFinanceContractMarker } from "../finance-contract-version";
@@ -7,9 +9,22 @@ import { createCentralHttp } from "./http.server";
 import { addSyncTotals, emptySyncTotals, mapSyncPool, monthsFrom, validateSyncPage, type SyncIssue } from "./sync-support";
 
 const loose = z.object({ data: z.any() }).passthrough();
-export async function gate(ctx: { supabase: any }) {
-  const { data, error } = await ctx.supabase.rpc("has_admin_role", { roles: ["super_admin", "admin", "finance", "operations"] });
-  if (error || data !== true) throw new Error("Acesso restrito à equipe autorizada.");
+export async function gate(
+  ctx: { supabase: Pick<SupabaseClient<Database>, "rpc"> },
+  resource: "reservations" | "owners" = "reservations",
+) {
+  // As reservas exigem leitura de repasses. A importação de proprietários
+  // exige também permissão de escrita em owner_records.
+  const roles: Enums<"admin_role">[] = ["super_admin", "admin"];
+  if (resource === "reservations") roles.push("finance");
+  const { data, error } = await ctx.supabase.rpc("has_admin_role", { roles });
+  if (error || data !== true) {
+    throw new Error(
+      resource === "reservations"
+        ? "A sincronização exige permissão para conferir os repasses. Nenhuma reserva foi alterada."
+        : "Acesso restrito à equipe autorizada.",
+    );
+  }
   const token = process.env["STAYO_API_TOKEN"];
   if (!token) throw new Error("Conexão com o Guia STAYO não configurada.");
   return createCentralHttp({ token });

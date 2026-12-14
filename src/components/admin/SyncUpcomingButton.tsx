@@ -1,40 +1,82 @@
-import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
 
 import { Button } from "@/components/ui/button";
+import { useAuthSession } from "@/lib/auth/session";
 import { localISODate } from "@/lib/local-date";
 import { syncUpcomingReservations } from "@/lib/stayo-central/sync.functions";
 
-/** Puxa do Guia STAYO as reservas do mês atual e dos próximos 2 meses; cada reserva gera sua limpeza uma única vez. */
+const affectedQueries = [
+  "op-cleaning",
+  "op-tasks",
+  "op-movements",
+  "op-costs",
+  "operational-reservation",
+  "reservation-preparation",
+  "payout",
+  "payout-annual",
+  "payout-consolidated",
+];
+
+function syncWarning(result: Awaited<ReturnType<typeof syncUpcomingReservations>>) {
+  if (result.failedProperties > 0) {
+    return `A atualização falhou em ${result.failedProperties} imóvel(is). Confira a agenda no Guia e tente novamente.`;
+  }
+  if (result.failed > 0) {
+    return `Atualização parcial com ${result.failed} falha(s). Confira a agenda e os repasses antes de prosseguir.`;
+  }
+  if (result.kept || result.preserved || result.legacy || result.issues.length) {
+    return "Atualização com pendências. Revise as reservas e os repasses.";
+  }
+  if (result.properties === 0) return "Nenhum imóvel em operação vinculado ao Guia.";
+  return null;
+}
+
+/** Abrir a operação só consulta dados. A sincronização manual sempre exige uma ação. */
 export function SyncUpcomingButton() {
+  const { status, profile } = useAuthSession();
   const qc = useQueryClient();
-  const silent = useRef(false);
-  const [warning, setWarning] = useState<string | null>(null);
   const sync = useServerFn(syncUpcomingReservations);
   const run = useMutation({
     mutationFn: () => sync({ data: { today: localISODate(), months: 3 } }),
-    onSuccess: (r) => {
-      if (silent.current) { silent.current = false; for (const k of ["op-cleaning", "op-tasks", "op-movements"]) qc.invalidateQueries({ queryKey: [k] }); if (r.failed) { sessionStorage.removeItem("stayo-sync-upcoming-at"); setWarning("Busca automática parcial; tente puxar novamente."); } else { setWarning(null); if (r.imported) toast.success(`${r.imported} reserva(s) nova(s) do Guia.`); } return; }
-      for (const k of ["op-cleaning", "op-tasks", "op-movements"]) qc.invalidateQueries({ queryKey: [k] });
-      const parts = [`${r.imported} nova(s)`, `${r.updated} atualizada(s)`];
-      if (r.removed) parts.push(`${r.removed} removida(s) por cancelamento`);
-      if (r.failed) setWarning(`Busca parcial: ${r.failed} falha(s); registros anteriores preservados.`);
-      else { setWarning(null); toast.success(`Reservas de ${r.properties} imóvel(is): ${parts.join(", ")}.`); }
-      if (r.kept) toast.warning(`${r.kept} reserva(s) com valor ajustado não está(ão) mais no Guia; revise nos repasses.`);
+    onSuccess: (result) => {
+      if (syncWarning(result)) return;
+      const parts = [`${result.imported} nova(s)`, `${result.updated} atualizada(s)`];
+      if (result.removed) parts.push(`${result.removed} removida(s)`);
+      toast.success(`Reservas de ${result.properties} imóvel(is) • ${parts.join(", ")}.`);
     },
-    onError: (e) => { sessionStorage.removeItem("stayo-sync-upcoming-at"); silent.current = false; setWarning((e as Error).message); },
+    // Uma resposta parcial ou uma falha de rede pode ocorrer depois de gravações válidas.
+    onSettled: () =>
+      Promise.all(affectedQueries.map((key) => qc.invalidateQueries({ queryKey: [key] }))),
   });
-  // Busca sozinha ao abrir a tela (no máximo a cada 5 min por navegador); a recorrência de 15 min cobre o resto.
-  useEffect(() => {
-    const k = "stayo-sync-upcoming-at"; const last = Number(sessionStorage.getItem(k) || 0);
-    if (Date.now() - last < 5 * 60_000) return;
-    sessionStorage.setItem(k, String(Date.now())); silent.current = true; run.mutate();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return <div className="grid max-w-full gap-1"><Button variant="outline" disabled={run.isPending} onClick={() => run.mutate()}>
-    <RefreshCw className={`size-4 ${run.isPending ? "animate-spin" : ""}`} />{run.isPending ? "Buscando reservas…" : "Puxar próximas reservas"}
-  </Button>{warning && <p role="status" className="max-w-72 text-xs text-destructive">{warning}</p>}</div>;
+
+  if (
+    status !== "authenticated" ||
+    !profile?.active ||
+    !["super_admin", "admin", "finance"].includes(profile.role)
+  ) {
+    return null;
+  }
+
+  const warning = run.isError
+    ? "Não foi possível confirmar a atualização. Confira a agenda no Guia e tente novamente."
+    : run.data
+      ? syncWarning(run.data)
+      : null;
+
+  return (
+    <div className="grid max-w-full gap-1">
+      <Button type="button" variant="outline" disabled={run.isPending} onClick={() => run.mutate()}>
+        <RefreshCw className={`size-4 ${run.isPending ? "animate-spin" : ""}`} />
+        {run.isPending ? "Buscando reservas…" : "Puxar próximas reservas"}
+      </Button>
+      {warning && (
+        <p role="status" className="max-w-72 text-xs text-destructive">
+          {warning}
+        </p>
+      )}
+    </div>
+  );
 }

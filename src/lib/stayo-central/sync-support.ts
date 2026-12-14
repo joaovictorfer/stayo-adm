@@ -1,3 +1,6 @@
+import { z } from "zod";
+import { pageSchema, referenceSchema } from "./contracts";
+
 export interface SyncIssue { code: string; kind: "statement" | "finance" | "write" | "remove" | "flow" | "identity"; reason: string }
 export const emptySyncTotals = () => ({ imported: 0, updated: 0, found: 0, removed: 0, kept: 0, legacy: 0, failed: 0, preserved: 0, protected: 0, issues: [] as SyncIssue[] });
 export type SyncTotals = ReturnType<typeof emptySyncTotals>;
@@ -9,18 +12,33 @@ export async function mapSyncPool<T, R>(items: T[], work: (item: T) => Promise<R
   return output;
 }
 
+const syncPageSchema = z.object({
+  items: z.array(referenceSchema.passthrough()).max(100),
+  page: pageSchema,
+});
+
 export function validateSyncPage(data: unknown, seenIds: Set<string>, seenCursors: Set<string>) {
-  if (!data || typeof data !== "object" || !("items" in data) || !("page" in data)) throw new Error("Lista de reservas inválida; os registros anteriores foram preservados.");
-  const { items, page } = data as { items: unknown; page: unknown };
-  if (!Array.isArray(items) || !page || typeof page !== "object" || !("has_more" in page) || typeof page.has_more !== "boolean") throw new Error("Paginação inválida; os registros anteriores foram preservados.");
+  const parsed = syncPageSchema.safeParse(data);
+  if (!parsed.success) {
+    throw new Error("Paginação incompleta ou inválida. Os registros anteriores foram preservados.");
+  }
+  const { items, page } = parsed.data;
+  const cursor = page.next_cursor;
+  if (
+    page.count !== items.length ||
+    page.count > page.limit ||
+    (!items.length && (page.has_more || seenCursors.size > 0)) ||
+    (cursor !== null && (!cursor.trim() || seenCursors.has(cursor)))
+  ) {
+    throw new Error("Paginação incompleta ou repetida. Os registros anteriores foram preservados.");
+  }
   for (const item of items) {
-    if (!item || typeof item !== "object" || typeof item.id !== "string" || seenIds.has(item.id)) throw new Error("Lista repetida ou inválida; os registros anteriores foram preservados.");
+    if (seenIds.has(item.id)) {
+      throw new Error("Lista repetida. Os registros anteriores foram preservados.");
+    }
     seenIds.add(item.id);
   }
-  if (!page.has_more) return { items, cursor: null };
-  const cursor = "next_cursor" in page ? page.next_cursor : null;
-  if (typeof cursor !== "string" || !cursor || seenCursors.has(cursor)) throw new Error("Paginação incompleta ou repetida; os registros anteriores foram preservados.");
-  seenCursors.add(cursor);
+  if (cursor !== null) seenCursors.add(cursor);
   return { items, cursor };
 }
 

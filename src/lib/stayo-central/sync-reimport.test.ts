@@ -92,7 +92,20 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     mocks.get.mockImplementation(async (path: string) => {
       if (path.endsWith("/statement")) return { ok: statementOk, data: { data: statementBody } };
       if (path.includes("/finance/receivables/")) return financeOk ? { ok: true, data: { data: financeBody } } : { ok: false, kind: "unavailable", status: 503 };
-      return { ok: true, data: { data: { items: remoteItems, page: { has_more: malformedPage } } } };
+      return {
+        ok: true,
+        data: {
+          data: {
+            items: remoteItems,
+            page: {
+              count: remoteItems.length,
+              limit: 100,
+              next_cursor: null,
+              has_more: malformedPage,
+            },
+          },
+        },
+      };
     });
   });
 
@@ -119,7 +132,15 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     mocks.get.mockImplementation(async (path: string) => {
       if (path.endsWith("/statement")) return { ok: true, data: { data: statement } };
       if (path.includes("/finance/receivables/")) return { ok: false, kind: "not_found", status: 404 };
-      return { ok: true, data: { data: { items: remoteItems, page: { has_more: false } } } };
+      return {
+        ok: true,
+        data: {
+          data: {
+            items: remoteItems,
+            page: { count: remoteItems.length, limit: 100, next_cursor: null, has_more: false },
+          },
+        },
+      };
     });
     const result = await runSync();
     expect(rows).toHaveLength(0);
@@ -202,7 +223,21 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
   });
   it("campo legado ausente preserva valor salvo em vez de zerar", async () => {
     await runSync(); rows[0].notes = null; const before = rows[0].gross_cents; financeOk = false;
-    mocks.get.mockImplementation(async (path: string) => path.endsWith("/statement") ? { ok: true, data: { data: { finance: { status: "unavailable" } } } } : path.includes("/finance/") ? { ok: false, kind: "unavailable" } : { ok: true, data: { data: { items: [remote], page: { has_more: false } } } });
+    mocks.get.mockImplementation(async (path: string) =>
+      path.endsWith("/statement")
+        ? { ok: true, data: { data: { finance: { status: "unavailable" } } } }
+        : path.includes("/finance/")
+          ? { ok: false, kind: "unavailable" }
+          : {
+              ok: true,
+              data: {
+                data: {
+                  items: [remote],
+                  page: { count: 1, limit: 100, has_more: false, next_cursor: null },
+                },
+              },
+            },
+    );
     await runSync(); expect(rows[0].gross_cents).toBe(before); expect(rows[0].missing_amounts).toContain("gross");
   });
 

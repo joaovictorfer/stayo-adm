@@ -209,6 +209,13 @@ export const navigationGroups: NavGroup[] = [
   { id: "system", label: "Sistema", itemIds: ["settings"] },
 ];
 
+type Role = string | null | undefined;
+const modules = navigation.flatMap((item) => [item, ...(item.children ?? [])]);
+
+export function canAccessModule(id: string, role: Role): boolean {
+  return !!role && !!modules.find((item) => item.id === id)?.roles.includes(role as StayoRole);
+}
+
 /** Item visível para o perfil? Sem perfil carregado, nada é filtrado (o banco segue protegendo). */
 export function canSeeNav(item: NavItem, role: string | null | undefined): boolean {
   if (!role) return true;

@@ -1,3 +1,6 @@
+import { ownerActionAccess } from "@/config/owner-actions";
+import { useAuthSession } from "@/lib/auth/session";
+import type { OwnerReview } from "@/lib/stayo-central/owner-import";
 import { localISODate } from "@/lib/local-date";
 import { propertyLabel } from "@/lib/property-label";
 import { MonthPicker } from "@/components/ui/month-picker";
@@ -55,6 +58,10 @@ const db = () => { const c = getSupabaseBrowserClient(); if (!c) throw new Error
 const monthRange = (m: string) => { const [y = 2026, mo = 1] = m.split("-").map(Number); const end = new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); return [`${m}-01`, end] as const; };
 
 function Page() {
+  const { status, profile } = useAuthSession();
+  const { canOpenProperty, canImportOwners } = ownerActionAccess(
+    status === "authenticated" ? profile : null,
+  );
   const qc = useQueryClient();
   const { q: searchText, imovel: historyProperty, mes: historyMonth } = Route.useSearch();
   const q = searchText ?? "";
@@ -123,10 +130,35 @@ function Page() {
       }));
     } finally { setSyncing(false); }
   };
+  const [ownerReviews, setOwnerReviews] = useState<OwnerReview[]>([]);
   const runOwners = async () => {
+    if (!canImportOwners || syncing) return;
+    setOwnerReviews([]);
     setSyncing(true);
-    try { const r = await ownersFn(); toast.success(`${r.linkedProperties} imóvel(is) vinculado(s) · ${r.created} proprietário(s) criado(s), ${r.linked} ficha(s) ligada(s).`); }
-    catch (e) { toast.error(e instanceof Error ? e.message : "Falha ao consultar o Guia."); } finally { setSyncing(false); }
+    try {
+      const r = await ownersFn();
+      setOwnerReviews(r.review);
+      const summary = [
+        `${r.linkedProperties} ${r.linkedProperties === 1 ? "imóvel consultado" : "imóveis consultados"}`,
+        `${r.created} ${r.created === 1 ? "cadastro criado" : "cadastros criados"}`,
+        `${r.linked} ${r.linked === 1 ? "novo vínculo" : "novos vínculos"}`,
+      ].join(" · ");
+      if (r.review.length) toast.warning(`${summary} · ${r.review.length} para revisão`);
+      else toast.success(summary);
+      if (r.linked || r.created) {
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: ["owners"] }),
+          qc.invalidateQueries({ queryKey: ["implementations"] }),
+          qc.invalidateQueries({ queryKey: ["payout", "props"] }),
+        ]);
+      }
+    } catch {
+      toast.error(
+        "Não foi possível concluir a importação. Confira os vínculos antes de tentar novamente.",
+      );
+    } finally {
+      setSyncing(false);
+    }
   };
   const auto = data.data?.res.filter((r) => r.payout_flow === "platform_auto") ?? [];
 
@@ -167,19 +199,63 @@ function Page() {
       : <label className="payout-month-field grid gap-2 text-xs font-semibold text-muted-foreground">Mês de referência
         <MonthPicker aria-label="Mês de referência" className="h-11 text-foreground" value={month} onValueChange={setMonth} required /></label>}
       {impl && <div className="payout-filter-actions">
-        <Button variant="outline" size="icon" className="h-11 w-11" disabled={syncing} onClick={runOwners} title="Importar proprietários vinculados" aria-label="Importar proprietários vinculados"><Users /></Button>
+            {canImportOwners && (
+              <Button
+                variant="outline"
+                size="icon"
+                className="h-11 w-11"
+                disabled={syncing}
+                onClick={runOwners}
+                title="Importar proprietários vinculados"
+                aria-label="Importar proprietários vinculados"
+              >
+                <Users />
+              </Button>
+            )}
         <Button className="payout-primary h-11" disabled={!impl || syncing} onClick={() => void runSync()}><RefreshCw className={syncing ? "animate-spin" : ""} />{syncing ? "Atualizando reservas…" : "Atualizar reservas"}</Button>
         <Button variant="outline" className="h-11" disabled={!impl || syncing} onClick={() => void runSync(false, true)} title="Apaga os valores importados do período e traz tudo de novo do STAYO APP"><RotateCcw />Limpar e reimportar</Button>
         {period === "mes" && <Button variant="outline" className="h-11" disabled={!impl || data.isFetching || generating || syncing} onClick={runPdf} title={!pdfReady || !s?.isFinalBalance ? "Há pendências: o PDF sai como parcial, com a lista de registros" : "Baixar relatório mensal definitivo"}><FileDown />{generating ? "Gerando PDF…" : !pdfReady || !s?.isFinalBalance ? "Gerar PDF parcial" : "Gerar PDF"}</Button>}
       </div>}
     </div>
 
+      {canImportOwners && ownerReviews.length > 0 && (
+        <details className="rounded-lg border bg-white p-3 text-sm">
+          <summary className="cursor-pointer font-medium">
+            Vínculos de proprietários para revisar ({ownerReviews.length})
+          </summary>
+          <ul className="mt-2 divide-y">
+            {ownerReviews.map((entry) => (
+              <li key={entry.id} className="flex flex-wrap gap-2 py-2">
+                <Link
+                  to="/implantacao/$id"
+                  params={{ id: entry.id }}
+                  search={{ secao: "proprietario" }}
+                  className="admin-inline-link"
+                >
+                  {entry.code}
+                </Link>
+                <span>{entry.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
     {visibleResults.length > 0 && <PayoutSyncProgress results={visibleResults} months={syncMonths} syncing={syncing} onRetry={() => void runSync(true)} />}
 
     {selectedProperty && <div className="payout-selected-property">
       <PayoutPropertyPhoto url={covers.data?.[impl]} name={propertyTitle} large />
       <div className="min-w-0 flex-1"><p className="text-xs font-medium text-muted-foreground">{selectedProperty.code}</p><h2 className="mt-1 text-xl font-semibold">{propertyTitle}</h2><p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground"><CalendarDays size={14} />{period === "ano" ? `Ano de ${year}` : monthTitle} · competência pela data de check-in</p></div>
-      <Link to="/implantacao/$id" params={{ id: impl }} className="admin-inline-link shrink-0" aria-label={`Abrir ficha de ${propertyTitle}`}>Ficha do imóvel <ArrowUpRight size={15} /></Link>
+          {canOpenProperty && (
+            <Link
+              to="/implantacao/$id"
+              params={{ id: impl }}
+              className="admin-inline-link shrink-0"
+              aria-label={`Abrir ficha de ${propertyTitle}`}
+            >
+              Ficha do imóvel <ArrowUpRight size={15} />
+            </Link>
+          )}
     </div>}
 
     {consolidatedOpen && <ConsolidatedReportDialog open={consolidatedOpen} onOpenChange={setConsolidatedOpen} properties={props.data ?? []} initialMonth={month} initialIds={reportIds} />}
