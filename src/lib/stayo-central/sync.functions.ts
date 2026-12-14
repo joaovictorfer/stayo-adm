@@ -4,13 +4,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { gate, listAll, syncProjectMonth, runUpcomingSync } from "./sync.server";
 import { addSyncTotals, emptySyncTotals } from "./sync-support";
-import { localISODate } from "../local-date";
-import {
-  readOwnerCandidates,
-  resolveLocalOwner,
-  selectCurrentOwner,
-  type OwnerReview,
-} from "./owner-import";
+import { handleOwnerImport } from "./owner-import.server";
 export { monthsFrom } from "./sync-support";
 
 export const syncUpcomingReservations = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
@@ -52,108 +46,21 @@ export const syncCentralReservationsYear = createServerFn({ method: "POST" }).mi
     return { ok: true as const, ...total };
   });
 
-/** Importa apenas proprietários de imóveis já vinculados. Não altera contatos ou vínculos existentes. */
+/** Não aceita ator, titular, contatos, filtro ou IDs de ficha do navegador. */
 export const importCentralOwners = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .inputValidator((input) =>
+    z
+      .discriminatedUnion("mode", [
+        z.object({ mode: z.literal("preview") }).strict(),
+        z
+          .object({ mode: z.literal("confirm"), revision: z.string().regex(/^[0-9a-f]{64}$/) })
+          .strict(),
+      ])
+      .parse(input),
+  )
+  .handler(async ({ context, data }) => {
     setResponseHeader("Cache-Control", "private, no-store");
     const http = await gate(context, "owners");
-    const db = context.supabase;
-    const {
-      data: projects,
-      count,
-      error,
-    } = await db
-      .from("implementation_projects")
-      .select(
-        "id, code, owner_id, core_property_id, core_owner_id, updated_at, implementation_owners(owner_id, role)",
-        { count: "exact" },
-      )
-      .not("core_property_id", "is", null);
-    if (error || !projects || count !== projects.length)
-      throw new Error("Não foi possível conferir todos os imóveis vinculados.");
-    const review: OwnerReview[] = [];
-    const result = { linkedProperties: projects.length, created: 0, linked: 0, review };
-    if (!projects.length) return result;
-    const owners = readOwnerCandidates(await listAll(http, "owners"));
-    const today = localISODate();
-    for (const project of projects) {
-      const flag = (reason: string) => review.push({ id: project.id, code: project.code, reason });
-      const selected = selectCurrentOwner(project, owners, today);
-      if (!selected.owner) {
-        flag(selected.reason);
-        continue;
-      }
-      const owner = selected.owner;
-      if (
-        !project.core_property_id ||
-        !project.updated_at ||
-        projects.some(
-          (other) => other.id !== project.id && other.core_property_id === project.core_property_id,
-        )
-      ) {
-        flag("Confira o vínculo e a versão da ficha do imóvel.");
-        continue;
-      }
-      const readRecords = async () => {
-        const records = await db
-          .from("owner_records")
-          .select("id, core_owner_id, lifecycle_status", { count: "exact" })
-          .eq("core_owner_id", owner.id);
-        if (records.error || !records.data || records.data.length !== records.count) return null;
-        return resolveLocalOwner(project, owner.id, records.data);
-      };
-      const local = await readRecords();
-      if (!local || local.reason) {
-        flag(local?.reason ?? "Não foi possível conferir o cadastro no Admin.");
-        continue;
-      }
-      let ownerId = local.id;
-      if (!ownerId) {
-        const name = owner.full_name?.trim();
-        if (!name) {
-          flag("Cadastro incompleto no APP.");
-          continue;
-        }
-        const inserted = await db
-          .from("owner_records")
-          .insert({
-            name,
-            phone: owner.whatsapp?.trim() || owner.phone?.trim() || null,
-            email: owner.email?.trim() || null,
-            core_owner_id: owner.id,
-          })
-          .select("id")
-          .single();
-        if (inserted.error || !inserted.data) {
-          flag("Confira a permissão e o cadastro antes de importar novamente.");
-          continue;
-        }
-        result.created++;
-        ownerId = inserted.data.id;
-        // A tabela legada não garante unicidade do UUID externo.
-        if ((await readRecords())?.id !== ownerId) {
-          flag("Confira o cadastro criado antes de vincular esta ficha.");
-          continue;
-        }
-      }
-      if (project.owner_id && project.core_owner_id) continue;
-      const update = db
-        .from("implementation_projects")
-        .update({ owner_id: ownerId, core_owner_id: owner.id })
-        .eq("id", project.id)
-        .eq("core_property_id", project.core_property_id)
-        .eq("updated_at", project.updated_at);
-      if (project.owner_id) update.eq("owner_id", project.owner_id);
-      else update.is("owner_id", null);
-      if (project.core_owner_id) update.eq("core_owner_id", project.core_owner_id);
-      else update.is("core_owner_id", null);
-      const linked = await update.select("id").maybeSingle();
-      if (linked.error || linked.data?.id !== project.id) {
-        flag("A ficha mudou ou não foi possível gravar. Confira o vínculo.");
-        continue;
-      }
-      result.linked++;
-    }
-    return result;
+    return handleOwnerImport(context, http, data);
   });

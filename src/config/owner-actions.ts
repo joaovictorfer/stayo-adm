@@ -1,5 +1,7 @@
-import type { AdminProfile } from "../types/admin";
+import type { AdminProfile, AdminRole } from "../types/admin";
 import { canAccessModule } from "./navigation";
+
+export const OWNER_IMPORT_ROLES: readonly AdminRole[] = ["super_admin", "admin"];
 
 /** Ações entre Repasses, Implantação e Proprietários. O servidor e a RLS validam as escritas. */
 export function ownerActionAccess(profile: Pick<AdminProfile, "role" | "active"> | null) {
@@ -9,7 +11,6 @@ export function ownerActionAccess(profile: Pick<AdminProfile, "role" | "active">
   return {
     canOpenProperty,
     canManageOwner,
-    canImportOwners:
-      canManageOwner && canOpenProperty && canAccessModule("financial-payout-report", role),
+    canImportOwners: !!role && OWNER_IMPORT_ROLES.includes(role),
   };
 }

@@ -1,6 +1,7 @@
+import { OwnerImportDialog } from "@/components/admin/OwnerImportDialog";
+import { canAccessModule } from "@/config/navigation";
 import { ownerActionAccess } from "@/config/owner-actions";
 import { useAuthSession } from "@/lib/auth/session";
-import type { OwnerReview } from "@/lib/stayo-central/owner-import";
 import { localISODate } from "@/lib/local-date";
 import { propertyLabel } from "@/lib/property-label";
 import { MonthPicker } from "@/components/ui/month-picker";
@@ -8,9 +9,28 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
-import { Plus, Trash2, RefreshCw, RotateCcw, CalendarDays, CreditCard, Coins, Wallet, BedDouble, Globe, FileDown, Users, ArrowUpRight, Search, X, Building2, ArrowRight, CircleCheck, CircleDashed } from "lucide-react";
+import {
+  Plus,
+  Trash2,
+  RefreshCw,
+  RotateCcw,
+  CalendarDays,
+  CreditCard,
+  Coins,
+  Wallet,
+  BedDouble,
+  Globe,
+  FileDown,
+  ArrowUpRight,
+  Search,
+  X,
+  Building2,
+  ArrowRight,
+  CircleCheck,
+  CircleDashed,
+} from "lucide-react";
 import { useServerFn } from "@tanstack/react-start";
-import { syncCentralReservations, importCentralOwners } from "@/lib/stayo-central/sync.functions";
+import { syncCentralReservations } from "@/lib/stayo-central/sync.functions";
 import { AdminPageHeader } from "@/components/admin/AdminPrimitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -99,7 +119,6 @@ function Page() {
     if (error) toast.error("Não foi possível excluir."); else refresh();
   };
   const syncFn = useServerFn(syncCentralReservations);
-  const ownersFn = useServerFn(importCentralOwners);
   const receiptsFn = useServerFn(listPayoutReceipts);
   const [syncing, setSyncing] = useState(false);
   const [syncResults, setSyncResults] = useState<PeriodResult[]>([]);
@@ -129,36 +148,6 @@ function Page() {
         issues: result.issues.map(i => `${i.code}: ${i.reason}`),
       }));
     } finally { setSyncing(false); }
-  };
-  const [ownerReviews, setOwnerReviews] = useState<OwnerReview[]>([]);
-  const runOwners = async () => {
-    if (!canImportOwners || syncing) return;
-    setOwnerReviews([]);
-    setSyncing(true);
-    try {
-      const r = await ownersFn();
-      setOwnerReviews(r.review);
-      const summary = [
-        `${r.linkedProperties} ${r.linkedProperties === 1 ? "imóvel consultado" : "imóveis consultados"}`,
-        `${r.created} ${r.created === 1 ? "cadastro criado" : "cadastros criados"}`,
-        `${r.linked} ${r.linked === 1 ? "novo vínculo" : "novos vínculos"}`,
-      ].join(" · ");
-      if (r.review.length) toast.warning(`${summary} · ${r.review.length} para revisão`);
-      else toast.success(summary);
-      if (r.linked || r.created) {
-        await Promise.all([
-          qc.invalidateQueries({ queryKey: ["owners"] }),
-          qc.invalidateQueries({ queryKey: ["implementations"] }),
-          qc.invalidateQueries({ queryKey: ["payout", "props"] }),
-        ]);
-      }
-    } catch {
-      toast.error(
-        "Não foi possível concluir a importação. Confira os vínculos antes de tentar novamente.",
-      );
-    } finally {
-      setSyncing(false);
-    }
   };
   const auto = data.data?.res.filter((r) => r.payout_flow === "platform_auto") ?? [];
 
@@ -199,47 +188,14 @@ function Page() {
       : <label className="payout-month-field grid gap-2 text-xs font-semibold text-muted-foreground">Mês de referência
         <MonthPicker aria-label="Mês de referência" className="h-11 text-foreground" value={month} onValueChange={setMonth} required /></label>}
       {impl && <div className="payout-filter-actions">
-            {canImportOwners && (
-              <Button
-                variant="outline"
-                size="icon"
-                className="h-11 w-11"
-                disabled={syncing}
-                onClick={runOwners}
-                title="Importar proprietários vinculados"
-                aria-label="Importar proprietários vinculados"
-              >
-                <Users />
-              </Button>
+            {canImportOwners && canAccessModule("financial-payout-report", profile?.role) && (
+              <OwnerImportDialog key={profile?.id} compact disabled={syncing} />
             )}
         <Button className="payout-primary h-11" disabled={!impl || syncing} onClick={() => void runSync()}><RefreshCw className={syncing ? "animate-spin" : ""} />{syncing ? "Atualizando reservas…" : "Atualizar reservas"}</Button>
         <Button variant="outline" className="h-11" disabled={!impl || syncing} onClick={() => void runSync(false, true)} title="Apaga os valores importados do período e traz tudo de novo do STAYO APP"><RotateCcw />Limpar e reimportar</Button>
         {period === "mes" && <Button variant="outline" className="h-11" disabled={!impl || data.isFetching || generating || syncing} onClick={runPdf} title={!pdfReady || !s?.isFinalBalance ? "Há pendências: o PDF sai como parcial, com a lista de registros" : "Baixar relatório mensal definitivo"}><FileDown />{generating ? "Gerando PDF…" : !pdfReady || !s?.isFinalBalance ? "Gerar PDF parcial" : "Gerar PDF"}</Button>}
       </div>}
     </div>
-
-      {canImportOwners && ownerReviews.length > 0 && (
-        <details className="rounded-lg border bg-white p-3 text-sm">
-          <summary className="cursor-pointer font-medium">
-            Vínculos de proprietários para revisar ({ownerReviews.length})
-          </summary>
-          <ul className="mt-2 divide-y">
-            {ownerReviews.map((entry) => (
-              <li key={entry.id} className="flex flex-wrap gap-2 py-2">
-                <Link
-                  to="/implantacao/$id"
-                  params={{ id: entry.id }}
-                  search={{ secao: "proprietario" }}
-                  className="admin-inline-link"
-                >
-                  {entry.code}
-                </Link>
-                <span>{entry.reason}</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
 
     {visibleResults.length > 0 && <PayoutSyncProgress results={visibleResults} months={syncMonths} syncing={syncing} onRetry={() => void runSync(true)} />}
 

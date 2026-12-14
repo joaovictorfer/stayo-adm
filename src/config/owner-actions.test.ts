@@ -5,7 +5,7 @@ import { ownerActionAccess } from "./owner-actions";
 describe("ações de proprietário nas fichas e nos repasses", () => {
   it.each([
     ["super_admin", true, true, true],
-    ["admin", true, true, false],
+    ["admin", true, true, true],
     ["commercial", true, true, false],
     ["operations", true, false, false],
     ["finance", false, false, false],
@@ -17,8 +17,9 @@ describe("ações de proprietário nas fichas e nos repasses", () => {
     expect(access.canImportOwners).toBe(canImport);
     expect(access.canOpenProperty).toBe(!blockedSectionFor("/implantacao/imovel", role));
     expect(access.canManageOwner).toBe(!blockedSectionFor("/proprietarios/titular", role));
-    if (role === "finance" || canImport)
+    if (role === "finance" || role === "super_admin")
       expect(blockedSectionFor("/financeiro/repasses", role)).toBeNull();
+    if (role === "admin") expect(blockedSectionFor("/financeiro/repasses", role)).not.toBeNull();
   });
 
   it("fecha as ações sem perfil ativo", () => {

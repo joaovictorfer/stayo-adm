@@ -9,10 +9,15 @@ import {
 
 vi.mock("@tanstack/react-start", () => ({
   createServerFn: () => {
+    let validate = (input: unknown) => input;
     const builder = {
       middleware: () => builder,
-      inputValidator: () => builder,
-      handler: (handler: unknown) => handler,
+      inputValidator: (fn: typeof validate) => {
+        validate = fn;
+        return builder;
+      },
+      handler: (handler: (args: unknown) => unknown) => async (args: { data?: unknown }) =>
+        handler("data" in args ? { ...args, data: validate(args.data) } : args),
     };
     return builder;
   },
@@ -20,6 +25,8 @@ vi.mock("@tanstack/react-start", () => ({
 vi.mock("@tanstack/react-start/server", () => ({ setResponseHeader: vi.fn() }));
 vi.mock("@/integrations/supabase/auth-middleware", () => ({ requireSupabaseAuth: {} }));
 const central = vi.hoisted(() => ({ get: vi.fn() }));
+const admin = vi.hoisted(() => ({ rpc: vi.fn() }));
+vi.mock("../../integrations/supabase/client.server", () => ({ supabaseAdmin: admin }));
 vi.mock("./http.server", () => ({ createCentralHttp: () => central }));
 
 beforeEach(() => {
@@ -48,9 +55,10 @@ const owner = {
 const project = {
   id: "ficha",
   code: "IMP-1",
+  status: "prospect",
   owner_id: null,
   core_property_id: propertyId,
-  core_owner_id: null,
+  core_owner_id: null as string | null,
   updated_at: "2026-01-02T12:00:00Z",
   implementation_owners: [],
 };
@@ -159,20 +167,21 @@ describe("Compatibilidade da carteira local", () => {
   });
 });
 
+const twoProjects = [project, { ...project, id: "B", code: "IMP-2", core_property_id: otherId }];
+const portfolio = [{ ...owner, properties: [link, { ...link, property_id: otherId }] }];
+
 function simulation({
   rows = [owner],
   projects = [project],
   count = projects.length,
-  stale = false,
   create = false,
-  duplicate = false,
+  role = "admin",
 }: {
   rows?: unknown[];
   projects?: (typeof project)[];
   count?: number | null;
-  stale?: boolean;
   create?: boolean;
-  duplicate?: boolean;
+  role?: string;
 } = {}) {
   central.get.mockResolvedValue({
     ok: true,
@@ -184,55 +193,47 @@ function simulation({
     },
   });
   const records = create ? [] : [record];
-  const scopes: Record<string, unknown>[] = [];
-  const update = vi.fn(() => {
-    const scope: Record<string, unknown> = {};
-    scopes.push(scope);
-    const where = (key: string, value: unknown) => {
-      scope[key] = value;
-      return write;
-    };
-    const write = {
-      eq: where,
-      is: where,
-      select: () => ({
-        maybeSingle: () => ({ data: stale ? null : { id: scope["id"] }, error: null }),
-      }),
-    };
-    return write;
+  const writes = vi.fn();
+  const linked = new Set<string>();
+  admin.rpc.mockImplementation(async (name, params) => {
+    expect(name).toBe("import_owner_v1");
+    if (linked.has(params.p_project)) return { data: "unchanged", error: null };
+    const state = records.length ? "linked" : "created";
+    if (!params.p_preview) {
+      writes(params);
+      if (!records.length) records.push(record);
+      linked.add(params.p_project);
+    }
+    return { data: state, error: null };
   });
-  const insert = vi.fn(() => ({
-    select: () => ({
-      single: () => {
-        records.push(record);
-        if (duplicate) records.push({ ...record, id: "concorrente" });
-        return { data: { id: record.id }, error: null };
-      },
-    }),
+  const selectAll = vi.fn(() => ({ data: projects, count, error: null }));
+  const readRecords = vi.fn(() => ({
+    data: records,
+    count: records.length,
+    error: null as null | object,
   }));
   const db = {
     rpc: vi.fn(async (_name: string, { roles }: { roles: string[] }) => ({
-      data: roles.includes("admin"),
+      data: roles.includes(role),
       error: null,
     })),
     from: (table: string) => {
-      if (table === "implementation_projects")
-        return { select: () => ({ not: () => ({ data: projects, count, error: null }) }), update };
-      if (table === "owner_records")
-        return {
-          select: () => ({ eq: () => ({ data: records, count: records.length, error: null }) }),
-          insert,
-        };
+      if (table === "implementation_projects") return { select: () => ({ not: selectAll }) };
+      if (table === "owner_records") return { select: () => ({ eq: readRecords }) };
       throw Error("Consulta inesperada");
     },
   };
-  const run = () =>
+  const run = (revision?: string, userId = "actor") =>
     (
       importCentralOwners as unknown as (
         args: unknown,
       ) => Promise<Awaited<ReturnType<typeof importCentralOwners>>>
-    )({ context: { supabase: db } });
-  return { run, scopes, update, insert };
+    )({
+      context: { supabase: db, userId },
+      data: revision === undefined ? { mode: "preview" } : { mode: "confirm", revision },
+    });
+  const confirm = async () => run((await run()).revision);
+  return { run, confirm, writes, selectAll, readRecords, records };
 }
 
 describe("Permissões de sincronização no servidor", () => {
@@ -275,31 +276,47 @@ describe("Permissões de sincronização no servidor", () => {
 });
 
 describe("Importação manual", () => {
-  it("reutiliza um único cadastro oficial para dois imóveis e separa a terceira ficha", async () => {
+  it.each([
+    {},
+    { mode: "confirm" },
+    { mode: "confirm", revision: "inválida" },
+    { mode: "preview", p_actor: "outro" },
+    { mode: "confirm", revision: "a".repeat(64), owner_id: "outro" },
+  ])("recusa dados não autorizados ou confirmação sem prévia válida %o", async (data) => {
+    const run = importCentralOwners as unknown as (args: unknown) => Promise<unknown>;
+    await expect(run({ data, context: {} })).rejects.toMatchObject({ name: "ZodError" });
+    expect(admin.rpc).not.toHaveBeenCalled();
+    expect(central.get).not.toHaveBeenCalled();
+  });
+  it("reutiliza um único cadastro para dois imóveis e separa a terceira ficha", async () => {
     const projects = [
-      project,
-      { ...project, id: "B", core_property_id: otherId },
+      ...twoProjects,
       { ...project, id: "C", core_property_id: "44444444-4444-4444-8444-444444444444" },
     ];
-    const rows = [{ ...owner, properties: [link, { ...link, property_id: otherId }] }];
-    const { run, insert, update, scopes } = simulation({ projects, rows, create: true });
-    expect(await run()).toMatchObject({
+    const { run, writes, records } = simulation({ projects, rows: portfolio, create: true });
+    const preview = await run();
+    expect(preview).toMatchObject({
+      mode: "preview",
       linkedProperties: 3,
       created: 1,
       linked: 2,
       review: [{ id: "C" }],
+      eligible: expect.arrayContaining(["IMP-2", "IMP-1"]),
     });
-    expect(scopes).toMatchObject([
-      { id: project.id, core_property_id: propertyId },
-      { id: "B", core_property_id: otherId },
-    ]);
-    expect(insert).toHaveBeenCalledTimes(1);
-    expect(update.mock.calls).toEqual(
-      Array(2).fill([{ owner_id: record.id, core_owner_id: externalId }]),
+    expect(writes).not.toHaveBeenCalled();
+    const result = await run(preview.revision);
+    expect(result).toMatchObject({ mode: "confirm", created: 1, linked: 2, review: [{ id: "C" }] });
+    expect(records).toHaveLength(1);
+    expect(writes.mock.calls.map(([params]) => params)).toMatchObject(
+      [
+        { p_project: project.id, p_property: propertyId, p_core: externalId },
+        { p_project: "B", p_property: otherId, p_core: externalId },
+      ].sort((a, b) => a.p_project.localeCompare(b.p_project)),
     );
+    expect(writes).toHaveBeenCalledTimes(2);
   });
   it("não grava se uma página posterior estiver incompleta", async () => {
-    const { run, insert, update } = simulation();
+    const { run, writes } = simulation();
     central.get
       .mockResolvedValueOnce({
         ok: true,
@@ -317,54 +334,57 @@ describe("Importação manual", () => {
         },
       });
     await expect(run()).rejects.toThrow(/Paginação/);
-    expect(insert).not.toHaveBeenCalled();
-    expect(update).not.toHaveBeenCalled();
+    expect(writes).not.toHaveBeenCalled();
+    expect(admin.rpc).not.toHaveBeenCalled();
   });
   it("solicita revisão sem expor dados da pessoa", async () => {
-    const { run, insert, update } = simulation({ rows: [owner, { ...owner, id: otherId }] });
+    const { run, writes } = simulation({ rows: [owner, { ...owner, id: otherId }] });
     const result = await run();
     expect(result.review).toEqual([
       { id: project.id, code: project.code, reason: expect.any(String) },
     ]);
     expect(JSON.stringify(result)).not.toContain(owner.full_name);
-    expect(insert).not.toHaveBeenCalled();
-    expect(update).not.toHaveBeenCalled();
+    expect(writes).not.toHaveBeenCalled();
+    expect(admin.rpc).not.toHaveBeenCalled();
   });
-  it("só atualiza o imóvel, versão e identificadores conferidos", async () => {
-    const { run, scopes, update, insert } = simulation();
-    expect(await run()).toMatchObject({ linked: 1, created: 0, review: [] });
-    expect(scopes[0]).toEqual({
-      id: project.id,
-      updated_at: project.updated_at,
-      core_property_id: propertyId,
-      owner_id: null,
-      core_owner_id: null,
+  it("só envia à RPC o ator autenticado, a versão e os identificadores conferidos, sem regravar contatos", async () => {
+    const { confirm, writes } = simulation();
+    expect(await confirm()).toMatchObject({ linked: 1, created: 0, review: [] });
+    expect(writes).toHaveBeenCalledWith({
+      p_actor: "actor",
+      p_project: project.id,
+      p_property: propertyId,
+      p_updated_at: project.updated_at,
+      p_expected_owner: null,
+      p_expected_core: null,
+      p_local: record.id,
+      p_core: externalId,
+      p_name: null,
+      p_phone: null,
+      p_email: null,
+      p_preview: false,
     });
-    expect(update).toHaveBeenCalledWith({ owner_id: record.id, core_owner_id: externalId });
-    expect(insert).not.toHaveBeenCalled();
   });
   it("não conta uma gravação que perdeu a disputa pela ficha", async () => {
-    const { run } = simulation({ stale: true });
-    const result = await run();
-    expect(result.linked).toBe(0);
-    expect(result.review).toHaveLength(1);
-  });
-  it("não vincula se a criação revelar um cadastro concorrente", async () => {
-    const { run, insert, update } = simulation({ create: true, duplicate: true });
-    const result = await run();
-    expect(insert).toHaveBeenCalledWith({
-      name: owner.full_name,
-      email: null,
-      phone: null,
-      core_owner_id: externalId,
+    const { run } = simulation();
+    const preview = await run();
+    admin.rpc.mockResolvedValueOnce({ data: "linked" }).mockResolvedValueOnce({ data: "review" });
+    expect(await run(preview.revision)).toMatchObject({
+      linked: 0,
+      created: 0,
+      review: [{ id: project.id }],
     });
-    expect(result.linked).toBe(0);
-    expect(result.review).toHaveLength(1);
-    expect(update).not.toHaveBeenCalled();
+  });
+  it("recusa um cadastro surgido entre prévia e confirmação sem regravar a pessoa", async () => {
+    const { run, records, writes } = simulation({ create: true });
+    const preview = await run();
+    records.push(record);
+    await expect(run(preview.revision)).rejects.toThrow(/carteira mudou/);
+    expect(records).toEqual([record]);
+    expect(writes).not.toHaveBeenCalled();
   });
   it("exige contagem exata mesmo quando a consulta local não retorna fichas", async () => {
-    const { run } = simulation({ projects: [], count: null });
-    await expect(run()).rejects.toThrow(/conferir todos/);
+    await expect(simulation({ projects: [], count: null }).run()).rejects.toThrow(/conferir todos/);
     expect(central.get).not.toHaveBeenCalled();
     await expect(simulation({ projects: [] }).run()).resolves.toMatchObject({
       linkedProperties: 0,
@@ -372,9 +392,106 @@ describe("Importação manual", () => {
     expect(central.get).not.toHaveBeenCalled();
   });
   it("interrompe uma leitura parcial antes de qualquer alteração", async () => {
-    const { run, update, insert } = simulation({ count: 2 });
+    const { run, writes } = simulation({ count: 2 });
     await expect(run()).rejects.toThrow(/conferir todos/);
-    expect(update).not.toHaveBeenCalled();
-    expect(insert).not.toHaveBeenCalled();
+    expect(writes).not.toHaveBeenCalled();
+    expect(admin.rpc).not.toHaveBeenCalled();
+  });
+  it.each(["super_admin", "admin"])("abre a prévia global para %s sem gravar", async (role) => {
+    const projects = Array.from({ length: 5 }, (_, i) => ({
+      ...project,
+      id: String(i),
+      core_property_id: i === 0 ? propertyId : String(i),
+    }));
+    const { run, writes, selectAll } = simulation({ role, projects });
+    const result = await run();
+    expect(selectAll).toHaveBeenCalledWith("core_property_id", "is", null);
+    expect(result).toMatchObject({ linkedProperties: 5, linked: 1, mode: "preview" });
+    expect(result.review).toHaveLength(4);
+    expect(writes).not.toHaveBeenCalled();
+    expect(result.revision).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(result)).not.toContain(externalId);
+  });
+  it("não inclui ficha com titular divergente ou conta antiga na confirmação", async () => {
+    const projects = [
+      project,
+      { ...project, id: "B", core_property_id: otherId, core_owner_id: otherId },
+    ];
+    const { confirm, writes } = simulation({ projects, rows: portfolio });
+    admin.rpc.mockResolvedValue({ data: "review", error: null });
+    expect(await confirm()).toMatchObject({
+      linked: 0,
+      review: [{ id: project.id }, { id: "B" }].sort((a, b) => a.id.localeCompare(b.id)),
+    });
+    expect(writes).not.toHaveBeenCalled();
+    expect(admin.rpc).toHaveBeenCalledTimes(2);
+  });
+  it("inclui ficha ativa na abrangência e bloqueia a mudança indireta de fase", async () => {
+    const { confirm } = simulation({ projects: [{ ...project, status: "ativo" }] });
+    expect(await confirm()).toMatchObject({
+      linkedProperties: 1,
+      created: 0,
+      linked: 0,
+      review: [{ reason: expect.stringMatching(/fase do portal/) }],
+    });
+    expect(admin.rpc).not.toHaveBeenCalled();
+  });
+  it("a repetição não cria, vincula ou altera outra vez", async () => {
+    const { confirm, writes, records } = simulation({ create: true });
+    expect(await confirm()).toMatchObject({ created: 1, linked: 1 });
+    const previous = structuredClone(records);
+    expect(await confirm()).toMatchObject({ created: 0, linked: 0, unchanged: 1 });
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(records).toEqual(previous);
+  });
+  it("duas confirmações simultâneas contam uma única gravação", async () => {
+    const { run, writes, records } = simulation({ create: true });
+    const preview = await run();
+    const results = await Promise.all([run(preview.revision), run(preview.revision)]);
+    expect(results.reduce((n, r) => n + r.created, 0)).toBe(1);
+    expect(results.reduce((n, r) => n + r.linked, 0)).toBe(1);
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(records).toHaveLength(1);
+  });
+  it("rejeita confirmação de outro ator ou de uma versão obsoleta da ficha", async () => {
+    const projects = [{ ...project }];
+    const { run, writes } = simulation({ projects });
+    const preview = await run();
+    await expect(run(preview.revision, "outro")).rejects.toThrow(/carteira mudou/);
+    projects[0]!.updated_at = "2026-02-02T12:00:00Z";
+    await expect(run(preview.revision)).rejects.toThrow(/carteira mudou/);
+    expect(writes).not.toHaveBeenCalled();
+  });
+  it("falha de leitura na última ficha não deixa a primeira gravada", async () => {
+    const { run, readRecords, writes } = simulation({ projects: twoProjects, rows: portfolio });
+    const preview = await run();
+    readRecords
+      .mockReturnValueOnce({ data: [record], count: 1, error: null })
+      .mockReturnValueOnce({ data: [], count: 0, error: {} });
+    await expect(run(preview.revision)).rejects.toThrow(/cadastros/);
+    expect(writes).not.toHaveBeenCalled();
+  });
+  it("sem RPC não usa as antigas escritas separadas nem devolve detalhes internos", async () => {
+    const { run, writes } = simulation({ create: true });
+    admin.rpc.mockResolvedValueOnce({
+      data: null,
+      error: { code: "PGRST202", message: "interno" },
+    });
+    await expect(run()).rejects.toThrow(/^Importação indisponível/);
+    expect(writes).not.toHaveBeenCalled();
+  });
+  it("falha parcial interrompe o lote sem repetir a gravação já confirmada", async () => {
+    const { run, confirm, writes } = simulation({ projects: twoProjects, rows: portfolio });
+    const preview = await run();
+    const rpc = admin.rpc.getMockImplementation()!;
+    let count = 0;
+    admin.rpc.mockImplementation(async (name, params) => {
+      if (!params.p_preview && ++count === 2) throw new Error("falha de rede");
+      return rpc(name, params);
+    });
+    await expect(run(preview.revision)).rejects.toThrow(/indisponível/);
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(await confirm()).toMatchObject({ created: 0, linked: 1, unchanged: 1 });
+    expect(writes).toHaveBeenCalledTimes(2);
   });
 });

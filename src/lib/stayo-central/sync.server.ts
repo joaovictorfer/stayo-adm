@@ -1,3 +1,4 @@
+import { OWNER_IMPORT_ROLES } from "../../config/owner-actions";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Enums } from "@/integrations/supabase/types";
 import { z } from "zod";
@@ -13,10 +14,8 @@ export async function gate(
   ctx: { supabase: Pick<SupabaseClient<Database>, "rpc"> },
   resource: "reservations" | "owners" = "reservations",
 ) {
-  // As reservas exigem leitura de repasses. A importação de proprietários
-  // exige também permissão de escrita em owner_records.
-  const roles: Enums<"admin_role">[] = ["super_admin", "admin"];
-  if (resource === "reservations") roles.push("finance");
+  const roles: Enums<"admin_role">[] =
+    resource === "owners" ? [...OWNER_IMPORT_ROLES] : ["super_admin", "admin", "finance"];
   const { data, error } = await ctx.supabase.rpc("has_admin_role", { roles });
   if (error || data !== true) {
     throw new Error(
