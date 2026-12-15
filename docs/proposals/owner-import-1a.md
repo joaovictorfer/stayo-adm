@@ -1,5 +1,7 @@
 # PR #50 · Importação administrativa de titulares · Etapa 1A
 
+> **Atualização de homologação · 14/12/2026 · 1A BLOQUEADA.** O preflight do Stayo Adm foi realizado na homologação posterior à revisão. Foram identificadas duas referências de imóvel cruzadas entre IMP-00023 e IMP-00015. IMP-00024 estava sem vínculo. O E2E completo foi repetido em `d5cdd641` e `main@e1018490`, com 4/12 aprovados em cada versão. A auditoria posterior não conseguiu obter nova leitura dos bancos. Permanecem pendentes a conferência das outras 20 identidades e a apuração dos impactos. Ver [matriz, evidências, consultas e proposta](audit-1a/README.md). As anotações iniciais abaixo são mantidas como histórico.
+
 **14/12/2026 · Proposta em revisão. Aplicação bloqueada.** Sem alteração em banco conectado, produção, Core, autenticação de proprietários ou financeiro. Os arquivos SQL aqui ficam fora dos diretórios de migrations e dos registros automáticos. Não há autorização para aplicá-los.
 
 ## O que está confirmado
@@ -37,7 +39,7 @@ As duas últimas colunas refletem as políticas administrativas de [0002](../../
 - Há uma transação por ficha. O índice parcial inclui cadastros inativos com UUID e aceita vários nulos. Duas fichas podem disputar a mesma pessoa. A segunda reutiliza o UUID local sem alterar a pessoa. Na mesma ficha, a repetição é inócua. Falha ou veto da atualização após criar o cadastro reverte os dois passos. Se o lote parar, vínculos já confirmados em outras fichas persistem. Em falha de transporte, conferir a nova prévia antes de repetir.
 - A construção do índice lê a tabela e pode esperar ou bloquear escritas. Cada confirmação usa locks de linha e `SHARE` em partes, contas e convites para cobrir relações legadas sem FK comprovada. Isso pode atrasar alterações concorrentes nessas três tabelas. O limite de espera por lock é 2 s. Medir impacto e duração antes de autorizar. A proposta não corrige cadastros antigos nem elimina órfãos preexistentes.
 
-## Banco real e condições de revisão
+## Banco real e condições de revisão · registro histórico anterior ao preflight
 
 **Não verificado.** O acesso ao Lovable Cloud Stayo Adm, projeto `696b2125-0bf9-4538-8458-05d88fc5e8a2`, falhou ao consultar o estado do banco. O projeto de mesmo nome listado pelo conector Supabase separado tem outro identificador técnico e não foi consultado. Ver [baseline do Admin](../STAYO_ADMIN_SCHEMA_BASELINE.md).
 
