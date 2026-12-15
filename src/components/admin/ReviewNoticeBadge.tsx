@@ -19,3 +19,30 @@ export function ReviewNotice({ compact = false }: { compact?: boolean }) {
     </div>
   );
 }
+
+type ReviewState = {
+  isPending: boolean;
+  isError: boolean;
+  refetch: () => unknown;
+};
+
+export function ReviewStatus({ review }: { review: ReviewState }) {
+  if (review.isPending)
+    return (
+      <span role="status" className="block min-w-0 text-sm text-muted-foreground">
+        Conferindo vínculos… Alterações temporariamente indisponíveis.
+      </span>
+    );
+  if (!review.isError) return null;
+  return (
+    <span
+      role="alert"
+      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-destructive"
+    >
+      <span>Não foi possível conferir os vínculos. Alterações indisponíveis.</span>
+      <button type="button" className="min-h-10 underline" onClick={() => void review.refetch()}>
+        Tentar novamente
+      </button>
+    </span>
+  );
+}

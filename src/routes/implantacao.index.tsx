@@ -1,4 +1,4 @@
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -136,6 +136,7 @@ const surface = {
 type CommercialLoadState = "loading" | "ready" | "error";
 
 function ImplementationsPage() {
+  const review = useReviewScope();
   const auth = useAuthSession();
   const query = useQuery(implementationsListQuery());
   const commercialQuery = useQuery({
@@ -275,6 +276,7 @@ function ImplementationsPage() {
 
       <NewOpportunityDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
 
+      <ReviewStatus review={review} />
       {query.isPending ? (
         <Panel>
           <ListSkeleton />
@@ -404,7 +406,9 @@ function OpportunityCards({ rows }: { rows: ImplementationProject[] }) {
                 </div>
               )}
               <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold shadow-sm" style={{ backgroundColor: "var(--stayo-surface)", color: "var(--stayo-ink)" }}>
-                {held ? (
+                {review.unavailable ? (
+                  <span>A conferir</span>
+                ) : held ? (
                   <ReviewNotice compact />
                 ) : (
                   <>
@@ -440,10 +444,10 @@ function OpportunityCards({ rows }: { rows: ImplementationProject[] }) {
               <div className="mt-auto flex items-center gap-2">
                 <CardPrimaryAction
                   item={item}
-                  isDraft={!held && label === "Rascunho"}
-                  label={held ? "Ver ficha" : next}
+                  isDraft={!review.unavailable && !held && label === "Rascunho"}
+                  label={review.unavailable || held ? "Ver ficha" : next}
                 />
-                {!held && <ImplementationRowActions item={item} />}
+                {!review.unavailable && !held && <ImplementationRowActions item={item} />}
               </div>
             </div>
           </li>
@@ -554,7 +558,9 @@ function OpportunityList({
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                      {held ? (
+                      {review.unavailable ? (
+                        <span>A conferir</span>
+                      ) : held ? (
                         <ReviewNotice compact />
                       ) : (
                         <AdminStatusBadge tone={tone}>{labelFor(item)}</AdminStatusBadge>
@@ -611,7 +617,9 @@ function OpportunityList({
                   </p>
                 </div>
                 <div className="hidden sm:block">
-                  {held ? (
+                  {review.unavailable ? (
+                    <span>A conferir</span>
+                  ) : held ? (
                     <ReviewNotice compact />
                   ) : (
                     <AdminStatusBadge tone={tone}>{labelFor(item)}</AdminStatusBadge>
@@ -631,9 +639,12 @@ function OpportunityList({
                   />
                 </div>
               </Link>
-              <RowPrimaryActions item={item} isDraft={!held && labelFor(item) === "Rascunho"} />
+              <RowPrimaryActions
+                item={item}
+                isDraft={!review.unavailable && !held && labelFor(item) === "Rascunho"}
+              />
               <div className="absolute right-3 top-3 sm:top-6">
-                {!held && <ImplementationRowActions item={item} />}
+                {!review.unavailable && !held && <ImplementationRowActions item={item} />}
               </div>
             </li>
           );

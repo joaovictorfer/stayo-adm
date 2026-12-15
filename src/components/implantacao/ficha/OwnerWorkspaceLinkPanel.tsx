@@ -6,16 +6,14 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { prepareOwnerWorkspace, publishOwnerWorkspace, listOwnerWorkspaceLinks, revokeOwnerWorkspace } from '@/lib/api/core-client';
 import { OwnerWorkspace } from '@/components/portal/OwnerWorkspace';
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isReviewError, isUnderReview } from "@/lib/c1-review";
 import { checkReviewSelection } from "@/lib/c1-review-client";
 import type { OwnerWorkspaceSnapshot } from '@/types/core';
 
 export function OwnerWorkspaceLinkPanel({ implementationId }: { implementationId:string }) {
   const scope = useReviewScope();
-  if (scope.isPending) return <p role="status">Conferindo vínculo…</p>;
-  if (scope.isError)
-    return <p role="alert">Não foi possível conferir o vínculo. Tente novamente.</p>;
+  if (scope.unavailable) return <ReviewStatus review={scope} />;
   if (isUnderReview(scope.data, { implementationId })) return <ReviewNotice />;
   // Desmontar a prévia também descarta o link local quando o imóvel muda ou entra em revisão.
   return <WorkspaceEditor key={implementationId} implementationId={implementationId} />;
@@ -64,8 +62,41 @@ function WorkspaceEditor({ implementationId }: { implementationId: string }) {
       );
     }
   }
-  return <div className="space-y-5"><div className="flex items-start gap-3 rounded-lg bg-muted/40 p-4"><ShieldCheck className="size-5 shrink-0 text-primary"/><p className="text-sm text-muted-foreground">Link de leitura válido por 90 dias. Nome, reservas e valores ficam disponíveis a quem receber o link. CPF completo somente após login autorizado. Notas internas e comprovantes não são publicados.</p></div>
-    {active&&<div className="flex items-center justify-between gap-3 border-b pb-4"><div className="text-sm"><strong className="block text-primary">Portal publicado</strong><span className="text-xs text-muted-foreground">Válido até {new Date(active.expires_at).toLocaleDateString('pt-BR')}</span></div><Button variant="outline" onClick={async()=>{try{await revoke({data:{id:active.id}});setToken('');await links.refetch();toast.success('Acesso revogado');}catch{toast.error('Não foi possível revogar');}}}><Ban className="size-4"/>Revogar</Button></div>}
+  return (
+    <div className="space-y-5">
+      <div className="flex items-start gap-3 rounded-lg bg-muted/40 p-4">
+        <ShieldCheck className="size-5 shrink-0 text-primary" />
+        <p className="text-sm text-muted-foreground">
+          Link de leitura válido por 90 dias. Quem receber o link poderá ver períodos e valores.
+          Confira o histórico antes de publicar. Não inclua nomes nem documentos de hóspedes.
+        </p>
+      </div>
+      {active && (
+        <div className="flex items-center justify-between gap-3 border-b pb-4">
+          <div className="text-sm">
+            <strong className="block text-primary">Portal publicado</strong>
+            <span className="text-xs text-muted-foreground">
+              Válido até {new Date(active.expires_at).toLocaleDateString("pt-BR")}
+            </span>
+          </div>
+          <Button
+            variant="outline"
+            onClick={async () => {
+              try {
+                await revoke({ data: { id: active.id } });
+                setToken("");
+                await links.refetch();
+                toast.success("Acesso revogado");
+              } catch {
+                toast.error("Não foi possível revogar");
+              }
+            }}
+          >
+            <Ban className="size-4" />
+            Revogar
+          </Button>
+        </div>
+      )}
       {token && (
         <div className="space-y-3">
           <p className="break-all rounded-lg border p-3 text-xs">{url}</p>
@@ -81,7 +112,43 @@ function WorkspaceEditor({ implementationId }: { implementationId: string }) {
           </div>
         </div>
       )}
-    <Button variant="outline" disabled={busy} onClick={()=>void review()}><RefreshCw className="size-4"/>{busy?'Preparando…':snapshot?'Atualizar prévia':'Preparar e revisar portal'}</Button>
-    {snapshot&&<><div className="border-y py-4"><h3 className="font-semibold text-primary">{snapshot.propertyName}</h3><p className="mt-1 text-sm text-muted-foreground">{snapshot.months.length} meses · {snapshot.history.length} atualizações</p>{snapshot.history.length>0&&<div className="mt-4 space-y-2">{snapshot.history.map(e=><label key={e.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked onChange={()=>setSnapshot(s=>s?{...s,history:s.history.filter(h=>h.id!==e.id)}:s)}/>{e.title}</label>)}</div>}</div><OwnerWorkspace snapshot={snapshot}/><Button className="w-full" disabled={busy} onClick={()=>void release()}><ShieldCheck className="size-4"/>Publicar e gerar link dedicado</Button></>}
-  </div>;
+      <Button variant="outline" disabled={busy} onClick={() => void review()}>
+        <RefreshCw className="size-4" />
+        {busy ? "Preparando…" : snapshot ? "Atualizar prévia" : "Preparar e revisar portal"}
+      </Button>
+      {snapshot && (
+        <>
+          <div className="border-y py-4">
+            <h3 className="font-semibold text-primary">{snapshot.propertyName}</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {snapshot.months.length} meses · {snapshot.history.length} atualizações
+            </p>
+            {snapshot.history.length > 0 && (
+              <div className="mt-4 space-y-2">
+                {snapshot.history.map((e) => (
+                  <label key={e.id} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked
+                      onChange={() =>
+                        setSnapshot((s) =>
+                          s ? { ...s, history: s.history.filter((h) => h.id !== e.id) } : s,
+                        )
+                      }
+                    />
+                    {e.title}
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+          <OwnerWorkspace snapshot={snapshot} />
+          <Button className="w-full" disabled={busy} onClick={() => void release()}>
+            <ShieldCheck className="size-4" />
+            Publicar e gerar link dedicado
+          </Button>
+        </>
+      )}
+    </div>
+  );
 }

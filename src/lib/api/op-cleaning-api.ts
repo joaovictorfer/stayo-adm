@@ -5,7 +5,7 @@ import { supabase } from "../../integrations/supabase/client";
 import { addDaysISO } from "../local-date";
 import { cleaningStatus, type CleaningStatus } from "../op-cleaning";
 import { propertyLabel } from "../property-label";
-import { saveTeam } from "./op-execution";
+import { atomicOperation } from "./c1-operations";
 
 export type CleaningRoutine = { id: string; implementationId: string; property: string; dueDate: string; status: string; amount: number | null; staffId: string | null; staffName: string | null; fromReservation: boolean };
 export type CleaningRow = { id: string; code: string; property: string; status: CleaningStatus; next: CleaningRoutine | null };
@@ -49,18 +49,14 @@ export async function markClean(input: { implementationId: string; staffId: stri
   if (!input.staffId) throw new Error("Informe quem limpou.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new Error("Informe a data da limpeza.");
   if (!Number.isFinite(input.amount) || input.amount < 0) throw new Error("Informe um valor válido.");
-  const { data: pending, error: e1 } = await supabase.from("op_tasks").select("id").eq("implementation_id", input.implementationId).eq("kind", "limpeza")
-    .in("status", ["pendente", "em_andamento"]).lte("due_date", input.date).order("due_date", { ascending: false }).limit(1);
-  fail(e1);
-  const patch = { status: "concluida", due_date: input.date, amount: input.amount, responsible_name: input.staffName };
-  let id = pending?.[0]?.id as string | undefined;
-  await checkReviewSelection([{ implementationId: input.implementationId, taskId: id }]);
-  if (id) { const { error } = await supabase.from("op_tasks").update(patch).eq("id", id); fail(error); }
-  else {
-    const { data, error } = await supabase.from("op_tasks").insert({ ...patch, title: "Limpeza", kind: "limpeza", implementation_id: input.implementationId, priority: "media" }).select("id").single();
-    fail(error); id = data!.id;
-  }
-  await saveTeam(id!, [{ staff_id: input.staffId, share: 100, is_lead: true }]);
+  await checkReviewSelection([{ implementationId: input.implementationId }]);
+  const error = await atomicOperation("c1_mark_clean", {
+    p_project: input.implementationId,
+    p_staff: input.staffId,
+    p_date: input.date,
+    p_amount: input.amount,
+  });
+  fail(error);
 }
 
 /** Marca o imóvel como sujo: cria uma limpeza pendente para hoje. */
@@ -71,8 +67,12 @@ export async function markDirty(implementationId: string, date: string) {
 }
 
 /** Vincula o profissional a uma rotina de limpeza. */
-export async function assignRoutine(taskId: string, staffId: string, staffName: string) {
-  await saveTeam(taskId, staffId ? [{ staff_id: staffId, share: 100, is_lead: true }] : []);
-  const { error } = await supabase.from("op_tasks").update({ responsible_name: staffId ? staffName : null }).eq("id", taskId);
+export async function assignRoutine(taskId: string, staffId: string, _staffName: string) {
+  await checkReviewSelection([{ taskId }]);
+  const error = await atomicOperation("c1_save_team", {
+    p_task: taskId,
+    p_team: staffId ? [{ staff_id: staffId, share: 100, is_lead: true }] : [],
+    p_assign: true,
+  });
   fail(error);
 }

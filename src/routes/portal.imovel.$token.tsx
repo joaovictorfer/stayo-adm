@@ -26,5 +26,42 @@ function Page(){
         <PortalSkeleton />
       </PortalShell>
     );
-  return <PortalShell showBrand={false} framed={false} footer="Portal do Proprietário · STAYO Gramado">{q.isPending?<PortalSkeleton/>:q.isError||!q.data?<PortalEmptyState icon={<LockKeyhole/>} title="Acesso indisponível" description="Este link expirou, foi revogado ou não está disponível. Solicite um novo link à equipe STAYO."/>:<><header className="owner-workspace-header"><img src={q.data.coverUrl??fallback} alt={q.data.propertyName} className="owner-workspace-cover"/><div className="owner-workspace-header-copy"><StayoLogo variant="white" className="w-28"/><p className="mt-6 text-xs">Portal do Proprietário · {q.data.code}</p><h1 className="mt-2 text-3xl font-semibold">{q.data.propertyName}</h1><span className="mt-3 inline-block text-sm">{q.data.situation==='operacao'?'Em operação':q.data.situation==='implantacao'?'Em implantação':'Acompanhamento do imóvel'}</span></div></header><div className="mt-6"><OwnerWorkspace snapshot={q.data} token={token}/></div></>}</PortalShell>;
+  return (
+    <PortalShell showBrand={false} framed={false} footer="Portal do Proprietário · STAYO Gramado">
+      {q.isPending ? (
+        <PortalSkeleton />
+      ) : q.isError || !q.data ? (
+        <PortalEmptyState
+          icon={<LockKeyhole />}
+          title="Acesso indisponível"
+          description="Este link expirou, foi revogado ou não está disponível. Solicite um novo link à equipe STAYO."
+        />
+      ) : (
+        <>
+          <header className="owner-workspace-header">
+            <img
+              src={q.data.coverUrl ?? fallback}
+              alt={q.data.propertyName}
+              className="owner-workspace-cover"
+            />
+            <div className="owner-workspace-header-copy">
+              <StayoLogo variant="white" className="w-28" />
+              <p className="mt-6 text-xs">Portal do Proprietário · {q.data.code}</p>
+              <h1 className="mt-2 text-3xl font-semibold">{q.data.propertyName}</h1>
+              <span className="mt-3 inline-block text-sm">
+                {q.data.situation === "operacao"
+                  ? "Em operação"
+                  : q.data.situation === "implantacao"
+                    ? "Em implantação"
+                    : "Acompanhamento do imóvel"}
+              </span>
+            </div>
+          </header>
+          <div className="mt-6">
+            <OwnerWorkspace snapshot={q.data} />
+          </div>
+        </>
+      )}
+    </PortalShell>
+  );
 }

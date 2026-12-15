@@ -2,7 +2,7 @@ import { checkReviewSelection } from "../c1-review-client";
 import { queryOptions } from "@tanstack/react-query";
 
 import { supabase } from "../../integrations/supabase/client";
-import { base64ToBlob } from "../image-compress";
+import { saveExpenseReceipt } from "../c1-assets.functions";
 import type { CostExpense, CostTask } from "../op-costs";
 
 const label = (p: { code: string; nickname: string | null; condominium_name: string | null; unit: string | null } | null) =>
@@ -43,15 +43,20 @@ const fail = (e: { code?: string } | null, msg: string) => { if (e) throw new Er
 export async function createExpense(input: { date: string; implementationId: string | null; staffId: string | null; category: string; description: string; amount: number; receiptBase64: string | null }) {
   if (!input.description.trim()) throw new Error("Descreva o gasto.");
   if (!(input.amount > 0)) throw new Error("Informe um valor maior que zero.");
-  let receipt_path: string | null = null;
-  if (input.receiptBase64) {
-    await checkReviewSelection([{ implementationId: input.implementationId }]);
-    receipt_path = `expenses/${input.implementationId ?? "unassigned"}/${crypto.randomUUID()}.jpg`;
-    const up = await supabase.storage.from("op-task-photos").upload(receipt_path, base64ToBlob(input.receiptBase64), { contentType: "image/jpeg" });
-    if (up.error) throw new Error("Não foi possível enviar o comprovante.");
-  }
   await checkReviewSelection([{ implementationId: input.implementationId }]);
-  const { error } = await supabase.from("op_expenses").insert({ expense_date: input.date, implementation_id: input.implementationId, staff_id: input.staffId, category: input.category, description: input.description.trim(), amount: input.amount, receipt_path });
+  if (input.receiptBase64) {
+    await saveExpenseReceipt({ data: { ...input, receiptBase64: input.receiptBase64 } });
+    return;
+  }
+  const { error } = await supabase.from("op_expenses").insert({
+    expense_date: input.date,
+    implementation_id: input.implementationId,
+    staff_id: input.staffId,
+    category: input.category,
+    description: input.description.trim(),
+    amount: input.amount,
+    receipt_path: null,
+  });
   fail(error, "Não foi possível registrar o gasto.");
 }
 

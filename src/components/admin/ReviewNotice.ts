@@ -1,19 +1,43 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAuthSession } from "@/lib/auth/session";
-export { ReviewNotice } from "./ReviewNoticeBadge";
 import { getCurrentReviewScope } from "@/lib/c1-review-client";
+import type { ReviewScope } from "@/lib/c1-review";
+export { ReviewNotice, ReviewStatus } from "./ReviewNoticeBadge";
 
-// Shared by all badges. The alert is a display aid, not the write guard.
+type ReviewQuery = {
+  data: ReviewScope | undefined;
+  isPending: boolean;
+  isFetching: boolean;
+  isError: boolean;
+  isPaused: boolean;
+};
+
+// A failed refresh can still contain the last successful response.
+// Never present that cached result as current confirmation.
+export function currentReview(query: ReviewQuery, enabled: boolean, authenticating: boolean) {
+  const isPending =
+    authenticating || (enabled && !query.isPaused && (query.isPending || query.isFetching));
+  const isError = !isPending && (!enabled || query.isPaused || query.isError || !query.data);
+  const unavailable = isPending || isError;
+  return { isPending, isError, unavailable, data: unavailable ? undefined : query.data };
+}
+
+// Display state only. Mutations still recheck at the API and database.
 export function useReviewScope() {
   const { status, profile } = useAuthSession();
-  return useQuery({
-    queryKey: ["c1-review", profile?.id],
+  const enabled = status === "not_required" || (status === "authenticated" && !!profile?.active);
+  const query = useQuery({
+    queryKey: ["c1-review", profile?.id, status],
     queryFn: getCurrentReviewScope,
-    enabled: status === "not_required" || (status === "authenticated" && !!profile?.active),
+    enabled,
     refetchInterval: 30_000,
     refetchOnWindowFocus: "always",
     staleTime: 10_000,
     retry: 1,
     gcTime: 0,
   });
+  return {
+    ...currentReview(query, enabled, status === "loading"),
+    refetch: () => (enabled ? query.refetch() : window.location.reload()),
+  };
 }

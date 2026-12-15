@@ -44,18 +44,42 @@ export function isReviewError(error: unknown) {
 
 // The query result helps present the scope and skip items in a batch.
 // Only Postgres can serialize the final decision with the actual mutation.
-export async function readReviewScope(db: { rpc: unknown }): Promise<ReviewScope> {
+export function readReviewScope(db: { rpc: unknown }): Promise<ReviewScope> {
+  return readScope(db, "c1_review_scope");
+}
+
+// The operational release does not release legacy links, accounts or provider screens.
+export function readExternalScope(db: { rpc: unknown }): Promise<ReviewScope> {
+  return readScope(db, "c1_external_scope");
+}
+
+function hasExactPair(ids: string[]) {
+  return ids.length === 2 && ids[0] !== ids[1];
+}
+
+async function readScope(
+  db: { rpc: unknown },
+  name: "c1_review_scope" | "c1_external_scope",
+): Promise<ReviewScope> {
   const client = db as {
-    rpc(name: "c1_review_scope"): PromiseLike<{ data: unknown; error: unknown }>;
+    rpc(
+      name: "c1_review_scope" | "c1_external_scope",
+    ): PromiseLike<{ data: unknown; error: unknown }>;
   };
+  let denied = false;
   try {
-    const { data, error } = await client.rpc("c1_review_scope");
+    const { data, error } = await client.rpc(name);
+    denied =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      ["42501", "PGRST301", "PGRST302", "PGRST303"].includes(String(error.code));
     const result = scopeSchema.safeParse(data);
     if (!error && result.success) {
       const s = result.data;
       if (
         s.active
-          ? new Set(s.implementation_ids).size >= 2 && new Set(s.core_property_ids).size === 2
+          ? hasExactPair(s.implementation_ids) && hasExactPair(s.core_property_ids)
           : !s.implementation_ids.length &&
             !s.core_property_ids.length &&
             !s.reservation_ids.length &&
@@ -67,6 +91,8 @@ export async function readReviewScope(db: { rpc: unknown }): Promise<ReviewScope
   } catch {
     // Never log upstream response bodies or infer "inactive" from an error.
   }
+  // Preserve only the authorization category, never a provider payload.
+  if (denied) throw Object.assign(new Error(REVIEW_UNAVAILABLE), { code: "42501" });
   throw new Error(REVIEW_UNAVAILABLE);
 }
 

@@ -9,20 +9,14 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { readPropertyHistory } from '@/lib/api/core-client';
 import { checkReviewSelection } from "@/lib/c1-review-client";
 import { isUnderReview } from "@/lib/c1-review";
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { historyStatuses } from '@/lib/property-history';
 import { ownerHistoryRows, type OwnerHistoryRow } from '@/lib/pdf/property-history-report';
 import type { PropertyHistoryEntry } from '@/types/core';
 
 export function PropertyHistoryExport({ implementationId, property, code, from, to }: { implementationId: string; property: string; code: string; from: string; to: string }) {
   const review = useReviewScope();
-  if (review.isPending)
-    return (
-      <Button variant="outline" disabled>
-        Conferindo vínculo…
-      </Button>
-    );
-  if (review.isError) return <span role="alert">Exportação indisponível</span>;
+  if (review.unavailable) return <ReviewStatus review={review} />;
   if (isUnderReview(review.data, { implementationId })) return <ReviewNotice compact />;
   return (
     <HistoryExportDialog

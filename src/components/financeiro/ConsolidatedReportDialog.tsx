@@ -1,4 +1,4 @@
-import { useReviewScope, ReviewNotice } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, useReviewScope, ReviewNotice } from "@/components/admin/ReviewNotice";
 import { isReviewError, isUnderReview } from "@/lib/c1-review";
 import { checkReviewSelection } from "@/lib/c1-review-client";
 import {
@@ -217,7 +217,12 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
           <h3 className="self-end text-sm font-semibold">1. Imóveis</h3>
           <label className="grid gap-1 text-xs font-semibold text-muted-foreground">Mês de referência<MonthPicker aria-label="Mês do relatório conjunto" value={month} disabled={busy} onValueChange={value => { setMonth(value); setImportRows([]); }} /></label>
         </div>
-        <div className="grid gap-2 sm:grid-cols-3">{properties.map(p => <label key={p.id} className="flex min-w-0 items-center gap-2 rounded-md border p-2 text-sm">
+          <div className="grid gap-2 sm:grid-cols-3">
+            {properties.map((p) => (
+              <label
+                key={p.id}
+                className="flex min-w-0 items-center gap-2 rounded-md border p-2 text-sm"
+              >
                 <Checkbox
                   checked={ids.includes(p.id)}
                   disabled={busy}
@@ -225,7 +230,10 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
                   aria-label={`Incluir ${propertyLabel(p)}`}
                 />
                 <span className="min-w-0 truncate">{propertyLabel(p)}</span>
-          {isUnderReview(review.data, payoutTarget(p)) && <ReviewNotice compact />}</label>)}</div>
+                {isUnderReview(review.data, payoutTarget(p)) && <ReviewNotice compact />}
+              </label>
+            ))}
+          </div>
         <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="outline"
@@ -246,23 +254,20 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
               {importing ? "Importando reservas…" : `Importar reservas do mês (${ids.length})`}
             </Button>
         </div>
-          {review.isError && (
-            <p role="alert" className="text-sm text-destructive">
-              Não foi possível verificar os vínculos.{" "}
-              <Button variant="link" onClick={() => void review.refetch()}>
-                Tentar novamente
-              </Button>
-            </p>
-          )}
+          <ReviewStatus review={review} />
           {ids.length !== selected.length && (
             <p role="alert">A lista de imóveis mudou. Confira a seleção antes de emitir.</p>
           )}
-        {(blocked.length > 0 || skipped.length > 0) && <p role="alert" className="text-sm text-amber-900">
+          {(blocked.length > 0 || skipped.length > 0) && (
+            <p role="alert" className="text-sm text-amber-900">
               Vínculo em revisão. Para emitir os relatórios ou registrar um abatimento, remova da
               seleção{" "}
-          {" "}{[...new Set([...blocked.map(propertyLabel), ...skipped.map(row => row.name)])].join(", ")}.
-          A importação continua para os demais imóveis.
-        </p>}
+              {[
+                ...new Set([...blocked.map(propertyLabel), ...skipped.map((row) => row.name)]),
+              ].join(", ")}
+              . A importação continua para os demais imóveis.
+            </p>
+          )}
         {importRows.length > 0 && <div className="grid gap-3 border-y py-4" aria-label="Andamento da importação" aria-live="polite">
               <div className="flex items-center justify-between gap-2 text-sm">
                 <span className="font-semibold">
@@ -287,11 +292,23 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
                   Para emitir, repita a consulta ou retire os imóveis com falha da seleção.
                 </p>
               )}
-          {!importing && failedImports > 0 && <Button variant="outline" size="sm" className="justify-self-start" disabled={busy} onClick={() => void importAll(true)}><RefreshCw />Repetir imóveis com falha</Button>}
+              {!importing && failedImports > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="justify-self-start"
+                  disabled={busy || checkUnavailable}
+                  onClick={() => void importAll(true)}
+                >
+                  <RefreshCw />
+                  Repetir imóveis com falha
+                </Button>
+              )}
         </div>}
       </section>
 
-      {ids.length > 0 && !issuingBlocked && <>
+        {ids.length > 0 && !issuingBlocked && (
+          <>
         <section className="grid gap-3 border-y py-4">
           <h3 className="text-sm font-semibold">2. Abatimento (reduz o saldo e o Pix)</h3>
           <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_180px_auto]">
@@ -348,7 +365,8 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
           {result.extrasTotal !== 0 && <p>Linhas extras do documento: <b>{brl(result.extrasTotal)}</b></p>}
           <p>Total no PDF: <b>{brl(result.totals.documentBalance)}</b>{result.partial ? " · preliminar, há pendências" : ""}</p>
         </section>}
-      </>}
+          </>
+        )}
 
       <section className="grid gap-3 border-t pt-4"><h3 className="text-sm font-semibold">Formato dos relatórios</h3>
         <RadioGroup value={format} onValueChange={value => { if (value === "unified" || value === "separate") setFormat(value); }} disabled={busy} className="grid gap-2 sm:grid-cols-2">

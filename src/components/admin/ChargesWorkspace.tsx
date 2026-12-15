@@ -1,4 +1,4 @@
-import { useReviewScope, ReviewNotice } from "./ReviewNotice";
+import { ReviewStatus, useReviewScope, ReviewNotice } from "./ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
 import { checkReviewSelection } from "@/lib/c1-review-client";
 import { MonthPicker } from "@/components/ui/month-picker";
@@ -110,17 +110,23 @@ export function ChargesWorkspace({ mode = "list", id }: { mode?: "list" | "new" 
   const mixed = rows.some((c) => underReview(c.implementationId));
  const total=(p:(c:StayoCharge)=>boolean)=>rows.filter(p).reduce((s,c)=>s+chargeTotals(c.items).subtotal,0);
  return <div className="charge-workspace"><AdminPageHeader eyebrow="Financeiro" title={mode==="list"?"Cobranças":editing?"Cadastro da cobrança":current?.code||"Cobrança"} actions={mode==="list"?<Button asChild><Link to="/financeiro/cobrancas/nova"><Plus/>Nova cobrança</Link></Button>:<Button asChild variant="outline"><Link to="/financeiro/cobrancas"><ArrowLeft/>Voltar às cobranças</Link></Button>}/><div className="charge-demo-bar"><Receipt size={16}/><span>Demonstrativos de serviços · pagamento aguardando conexão Pagar.me.</span></div>
-      {review.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          Não foi possível verificar os vínculos.{" "}
-          <Button variant="link" onClick={() => void review.refetch()}>
-            Tentar novamente
-          </Button>
-        </p>
-      )}
+      <ReviewStatus review={review} />
       {current && locked && !review.isPending && !review.isError && <ReviewNotice />}
  {error&&<p role="alert" className="text-destructive text-sm mb-4">{error}</p>}
- {q.isPending?<div className="charge-skeleton" aria-label="Carregando cobranças"><div/><div/><div/></div>:q.isError?<AdminEmptyState title="Acesso restrito ou consulta indisponível" description="Apenas a equipe financeira autorizada pode acessar estas cobranças." action={<Button onClick={()=>q.refetch()}>Tentar novamente</Button>}/>:mode==="list"?<>
+      {q.isPending ? (
+        <div className="charge-skeleton" aria-label="Carregando cobranças">
+          <div />
+          <div />
+          <div />
+        </div>
+      ) : q.isError ? (
+        <AdminEmptyState
+          title="Acesso restrito ou consulta indisponível"
+          description="Apenas a equipe financeira autorizada pode acessar estas cobranças."
+          action={<Button onClick={() => q.refetch()}>Tentar novamente</Button>}
+        />
+      ) : mode === "list" ? (
+        <>
           {mixed && (
             <p role="status" className="text-sm text-muted-foreground">
               Totais indisponíveis. Retire as cobranças em revisão usando o filtro de imóvel.
@@ -184,7 +190,16 @@ export function ChargesWorkspace({ mode = "list", id }: { mode?: "list" | "new" 
               ))}
             </div>
           )}
- </>:mode==="new"&&!draft?<Button onClick={start}><Plus/>Iniciar cadastro avulso</Button>:!current?<AdminEmptyState title="Cobrança não encontrada"/>:editing?<>
+        </>
+      ) : mode === "new" && !draft ? (
+        <Button onClick={start}>
+          <Plus />
+          Iniciar cadastro avulso
+        </Button>
+      ) : !current ? (
+        <AdminEmptyState title="Cobrança não encontrada" />
+      ) : editing ? (
+        <>
  <div className="charge-steps">{["Destinatário","Itens","Revisão"].map((s,i)=><div key={s} className={step===i?"is-active":""}><span>{i+1}</span>{s}</div>)}</div><div className="charge-editor"><main><section className="charge-form-section">
  {step===0?<><h2>Dados da cobrança</h2><Field label="Título"><Input aria-label="Título" maxLength={160} value={current.title} onChange={e=>patch({title:e.target.value})}/></Field><Field label="Proprietário cadastrado · opcional"><select aria-label="Proprietário cadastrado" className="admin-input h-11 px-3" value={current.ownerId||""} onChange={e=>{const owner=o.data?.owners.find(v=>v.id===e.target.value);patch({ownerId:owner?.id||null,...(owner?{recipient:owner.name,email:owner.email||""}:{})});}}><option value="">Destinatário avulso</option>{o.data?.owners.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></Field><Field label="Destinatário"><Input aria-label="Destinatário" maxLength={160} value={current.recipient} onChange={e=>patch({recipient:e.target.value,ownerId:null})}/></Field><Field label="E-mail · opcional"><Input type="email" aria-label="E-mail" value={current.email} onChange={e=>patch({email:e.target.value})}/></Field><PropertySelect label="Vincular imóvel · opcional" properties={properties} value={current.implementationId||""} onChange={v=>patch({implementationId:v||null,property:properties.find(p=>p.id===v)?.name||null})}/><div className="grid grid-cols-2 gap-3"><Field label="Vencimento"><Input type="date" aria-label="Vencimento" value={current.due} onChange={e=>patch({due:e.target.value})}/></Field><Field label="Competência"><MonthPicker aria-label="Competência da cobrança" value={current.competence} onValueChange={competence=>patch({competence})} required/></Field></div></>:step===1?<><h2>Serviços e valores</h2><div className="flex flex-wrap gap-2" aria-label="Serviços padrão">{CHARGE_SERVICE_PRESETS.map((sv,k)=><Button key={k} type="button" variant="outline" size="sm" disabled={current.items.length>=50} onClick={()=>{const empty=current.items.find(it=>!it.description.trim()&&it.unitCents===0);patch({items:empty?current.items.map(it=>it.id===empty.id?{...it,description:sv.description,unitCents:sv.unitCents}:it):[...current.items,{id:crypto.randomUUID(),description:sv.description,quantity:1,unitCents:sv.unitCents}]});}}><Plus/>{sv.description} · {money(sv.unitCents)}</Button>)}</div>{current.items.map((item,i)=><div key={item.id} className="charge-item-editor"><Field label={`Descrição do item ${i+1}`}><Input aria-label={`Descrição do item ${i+1}`} value={item.description} maxLength={250} onChange={e=>patch({items:current.items.map(it=>it.id===item.id?{...it,description:e.target.value}:it)})}/></Field><Field label="Qtd."><Input aria-label={`Quantidade do item ${i+1}`} type="number" min={1} max={999} value={item.quantity} onChange={e=>patch({items:current.items.map(it=>it.id===item.id?{...it,quantity:Math.max(1,Math.min(999,Math.round(Number(e.target.value)||1)))}:it)})}/></Field><Field label="Unitário · R$"><MoneyCentsInput aria-label={`Valor do item ${i+1}`} cents={item.unitCents} onCentsChange={c=>patch({items:current.items.map(it=>it.id===item.id?{...it,unitCents:Math.min(100000000,c)}:it)})}/></Field><Button variant="ghost" size="icon" title="Remover item" aria-label={`Remover item ${i+1}`} disabled={current.items.length===1} onClick={()=>patch({items:current.items.filter(it=>it.id!==item.id)})}><Trash2/></Button></div>)}<Button variant="outline" disabled={current.items.length>=50} onClick={()=>patch({items:[...current.items,{id:crypto.randomUUID(),description:"",quantity:1,unitCents:0}]})}><Plus/>Adicionar item</Button><Field label="Observação ao cliente"><Textarea aria-label="Observação ao cliente" maxLength={1000} value={current.notes} onChange={e=>patch({notes:e.target.value})}/></Field><Field label="Nota interna · somente equipe"><Textarea aria-label="Nota interna" maxLength={1000} value={current.internalNotes} onChange={e=>patch({internalNotes:e.target.value})}/></Field></>:<><h2>Revisar cobrança</h2><dl className="charge-detail-fields"><div><dt>Destinatário</dt><dd>{current.recipient}</dd></div><div><dt>Imóvel</dt><dd>{current.property||"Avulsa"}</dd></div></dl>{current.items.map(i=><div className="charge-review-item" key={i.id}><span>{i.quantity} × {i.description}</span><strong>{money(i.quantity*i.unitCents)}</strong></div>)}</>}
               </section>
@@ -241,7 +256,155 @@ export function ChargesWorkspace({ mode = "list", id }: { mode?: "list" | "new" 
               </div>
             </aside>
           </div>
- </>:<div className="charge-detail-layout"><main><Badge c={current}/><h2 className="text-2xl mt-4">{current.title}</h2><strong className="charge-detail-value">{money(chargeTotals(current.items).subtotal)}</strong><dl className="charge-detail-fields"><div><dt>Destinatário</dt><dd>{current.recipient}</dd></div><div><dt>Vínculo administrativo</dt><dd>{current.property||"Avulsa · sem imóvel"}</dd></div><div><dt>Vencimento</dt><dd>{current.due.split("-").reverse().join("/")}</dd></div></dl><section className="charge-form-section"><h2>Itens</h2>{current.items.map(i=><div key={i.id} className="charge-review-item"><span>{i.quantity} × {i.description}</span><strong>{money(i.quantity*i.unitCents)}</strong></div>)}</section>{current.internalNotes&&<section className="charge-form-section"><h2>Nota interna</h2><p>{current.internalNotes}</p></section>}<section className="charge-form-section"><h2>Histórico</h2><ol className="charge-history">{current.history.map((e,i)=><li key={i}><span/>{e}</li>)}</ol></section></main><aside className="charge-detail-actions">{!locked && <><Button onClick={()=>setPreview(true)}><Eye/>Pré-visualizar página</Button>{current.status==="draft"&&<><Button variant="outline" onClick={()=>{setDraft(current);setEditing(true);setStep(0);}}>Editar rascunho</Button><Button disabled={busy} onClick={()=>setConfirm("publish")}>Publicar demonstrativo</Button></>}<Button variant="outline" onClick={()=>{setLinkProperty(current.implementationId||"");setConfirm("link");}}><Link2/>Vincular imóvel</Button>{current.status==="open"&&<><Button variant="outline" onClick={()=>setConfirm("renew")}>Gerar novo link</Button><Button variant="outline" disabled={current.linkRevoked} onClick={()=>setConfirm("revoke")}>Revogar link</Button></>}{current.status!=="cancelled"&&<Button variant="ghost" onClick={()=>setConfirm("cancel")}>Cancelar cobrança</Button>}{share?.id===current.id&&<><Field label="Link de consulta"><Input aria-label="Link de consulta" readOnly value={share.url}/></Field><Button variant="outline" onClick={async()=>{try{await checkReviewSelection([{implementationId:current.implementationId}]);await navigator.clipboard.writeText(share.url);toast.success("Link copiado");}catch{toast.error("Confira o vínculo antes de copiar o link.");}}}><Copy/>Copiar link</Button><a className="admin-inline-link" href={share.url} target="_blank" rel="noreferrer">Abrir demonstrativo</a></>}<p className="text-sm text-muted-foreground">{current.linkRevoked?"Link revogado.":current.linkExpiresAt?`Link válido até ${new Date(current.linkExpiresAt).toLocaleDateString("pt-BR")}.`:"Nenhum link publicado."}</p></>}</aside></div>}
+        </>
+      ) : (
+        <div className="charge-detail-layout">
+          <main>
+            <Badge c={current} />
+            <h2 className="text-2xl mt-4">{current.title}</h2>
+            <strong className="charge-detail-value">
+              {money(chargeTotals(current.items).subtotal)}
+            </strong>
+            <dl className="charge-detail-fields">
+              <div>
+                <dt>Destinatário</dt>
+                <dd>{current.recipient}</dd>
+              </div>
+              <div>
+                <dt>Vínculo administrativo</dt>
+                <dd>{current.property || "Avulsa · sem imóvel"}</dd>
+              </div>
+              <div>
+                <dt>Vencimento</dt>
+                <dd>{current.due.split("-").reverse().join("/")}</dd>
+              </div>
+            </dl>
+            <section className="charge-form-section">
+              <h2>Itens</h2>
+              {current.items.map((i) => (
+                <div key={i.id} className="charge-review-item">
+                  <span>
+                    {i.quantity} × {i.description}
+                  </span>
+                  <strong>{money(i.quantity * i.unitCents)}</strong>
+                </div>
+              ))}
+            </section>
+            {current.internalNotes && (
+              <section className="charge-form-section">
+                <h2>Nota interna</h2>
+                <p>{current.internalNotes}</p>
+              </section>
+            )}
+            <section className="charge-form-section">
+              <h2>Histórico</h2>
+              <ol className="charge-history">
+                {current.history.map((e, i) => (
+                  <li key={i}>
+                    <span />
+                    {e}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          </main>
+          <aside className="charge-detail-actions">
+            {!locked && (
+              <>
+                <Button onClick={() => setPreview(true)}>
+                  <Eye />
+                  Pré-visualizar página
+                </Button>
+                {current.status === "draft" && (
+                  <>
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setDraft(current);
+                        setEditing(true);
+                        setStep(0);
+                      }}
+                    >
+                      Editar rascunho
+                    </Button>
+                    <Button disabled={busy} onClick={() => setConfirm("publish")}>
+                      Publicar demonstrativo
+                    </Button>
+                  </>
+                )}
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setLinkProperty(current.implementationId || "");
+                    setConfirm("link");
+                  }}
+                >
+                  <Link2 />
+                  Vincular imóvel
+                </Button>
+                {current.status === "open" && (
+                  <>
+                    <Button variant="outline" onClick={() => setConfirm("renew")}>
+                      Gerar novo link
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={current.linkRevoked}
+                      onClick={() => setConfirm("revoke")}
+                    >
+                      Revogar link
+                    </Button>
+                  </>
+                )}
+                {current.status !== "cancelled" && (
+                  <Button variant="ghost" onClick={() => setConfirm("cancel")}>
+                    Cancelar cobrança
+                  </Button>
+                )}
+                {share?.id === current.id && (
+                  <>
+                    <Field label="Link de consulta">
+                      <Input aria-label="Link de consulta" readOnly value={share.url} />
+                    </Field>
+                    <Button
+                      variant="outline"
+                      onClick={async () => {
+                        try {
+                          await checkReviewSelection([
+                            { implementationId: current.implementationId },
+                          ]);
+                          await navigator.clipboard.writeText(share.url);
+                          toast.success("Link copiado");
+                        } catch {
+                          toast.error("Confira o vínculo antes de copiar o link.");
+                        }
+                      }}
+                    >
+                      <Copy />
+                      Copiar link
+                    </Button>
+                    <a
+                      className="admin-inline-link"
+                      href={share.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Abrir demonstrativo
+                    </a>
+                  </>
+                )}
+                <p className="text-sm text-muted-foreground">
+                  {current.linkRevoked
+                    ? "Link revogado."
+                    : current.linkExpiresAt
+                      ? `Link válido até ${new Date(current.linkExpiresAt).toLocaleDateString("pt-BR")}.`
+                      : "Nenhum link publicado."}
+                </p>
+              </>
+            )}
+          </aside>
+        </div>
+      )}
       <Dialog
         open={confirm !== null}
         onOpenChange={(v) => {

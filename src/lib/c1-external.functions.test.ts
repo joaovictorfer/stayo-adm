@@ -105,7 +105,7 @@ beforeEach(() => {
   });
   admin.rpc.mockImplementation((name: string) => {
     if (name === "op_staff_link_ctx") return reply(id(10));
-    if (name === "c1_review_scope") return reply(active);
+    if (name === "c1_external_scope") return reply(active);
     throw new Error("RPC fora da simulação");
   });
 });
@@ -173,13 +173,93 @@ describe("C1 no portal de repasses", () => {
     ).toHaveLength(1);
   });
 
-  it("revalida acesso por conta e consulta de documento após a autorização original", async () => {
+  it("nega a ficha em revisão pela conta e mantém o acesso a documento desabilitado", async () => {
     auth.supabase.from.mockReturnValue(records({ role: "titular" }));
-    auth.supabase.rpc
-      .mockReturnValueOnce(reply(snapshot(id(2))))
-      .mockReturnValueOnce(reply("simulado"));
+    auth.supabase.rpc.mockReturnValueOnce(reply(snapshot(id(2))));
     await expect(call(readAccountOwnerWorkspace, { implementationId: id(2) })).resolves.toBeNull();
-    await expect(call(revealOwnerGuestCpf, { token, reservationId: id(5) })).resolves.toBeNull();
+    for (const reservationId of [id(5), id(12)]) {
+      await expect(call(revealOwnerGuestCpf, { token, reservationId })).resolves.toBeNull();
+    }
+    expect(auth.supabase.rpc.mock.calls.map(([name]) => name)).toEqual([
+      "owner_workspace_for_account",
+    ]);
+    expect(admin.rpc).toHaveBeenCalledWith("c1_external_scope");
+  });
+
+  it("projeta os mesmos valores por conta e link sem transportar campos pessoais legados", async () => {
+    const old = {
+      ...snapshot(free),
+      history: [
+        {
+          id: id(42),
+          date: "2026-12-01",
+          title: "PRIVATE-MARKER",
+          category: "Atualização",
+          status: "PRIVATE-MARKER",
+        },
+      ],
+      months: [
+        {
+          competence: "2026-12",
+          total: 100,
+          ownerTotal: 80,
+          airbnbReceived: 0,
+          expenses: 0,
+          transferred: 0,
+          closingAmount: 80,
+          balance: 80,
+          reservations: [
+            {
+              id: id(99),
+              code: "PRIVATE-MARKER",
+              channel: "direta",
+              guestName: "PRIVATE-MARKER",
+              cpfMasked: "PRIVATE-MARKER",
+              guest_document: "PRIVATE-MARKER",
+              checkin: "2026-12-01",
+              checkout: "2026-12-02",
+              total: 100,
+              stayo: 20,
+              owner: 80,
+              directReceipt: null,
+              directConfirmed: false,
+            },
+          ],
+        },
+      ],
+    };
+    resolveLink.mockReturnValue(reply(old));
+    admin.rpc.mockImplementation((name: string) => {
+      if (name === "implementation_effective_cover") return reply(null);
+      if (name === "c1_external_scope") return reply(active);
+      throw new Error("RPC fora da simulação");
+    });
+    auth.supabase.from.mockReturnValue(records({ role: "coproprietario" }));
+    auth.supabase.rpc.mockReturnValue(reply(old));
+    const fromAccount = await call(readAccountOwnerWorkspace, { implementationId: free });
+    const fromLink = await call(readOwnerWorkspace, { token });
+    expect(fromAccount).toMatchObject({
+      months: [{ reservations: [{ total: 100, stayo: 20, owner: 80 }] }],
+      history: [{ title: "Atualização", status: "registrado" }],
+    });
+    expect(fromLink).toEqual({ ...(fromAccount as object), coverUrl: null });
+    expect(JSON.stringify(fromLink)).not.toContain("PRIVATE-MARKER");
+    expect(JSON.stringify(fromLink)).not.toMatch(/guestName|cpfMasked|guest_document/);
+  });
+
+  it("mantém os acessos externos em espera durante a retomada operacional", async () => {
+    auth.supabase.from.mockReturnValue(records({ role: "titular" }));
+    auth.supabase.rpc.mockReturnValue(reply(snapshot(id(2))));
+    resolveLink.mockReturnValue(reply(snapshot(id(2))));
+    admin.rpc.mockImplementation((name: string) => {
+      if (name === "c1_review_scope") return reply(inactiveScope);
+      if (name === "c1_external_scope") return reply(active);
+      throw new Error("Não deve assinar ou servir a capa");
+    });
+    await expect(call(readAccountOwnerWorkspace, { implementationId: id(2) })).resolves.toBeNull();
+    await expect(call(readOwnerWorkspace, { token })).resolves.toBeNull();
+    expect(admin.rpc).not.toHaveBeenCalledWith("c1_review_scope");
+    expect(admin.storage.from).not.toHaveBeenCalled();
   });
 
   it("evita assinar capa por link em revisão e falha fechado com escopo ilegível", async () => {
@@ -190,7 +270,7 @@ describe("C1 no portal de repasses", () => {
     expect(admin.storage.from).not.toHaveBeenCalled();
   });
 
-  it("reconfere ao liberar o resultado e permite retomada após reversão", async () => {
+  it("reconfere o estado externo antes de liberar e só permite acesso quando livre", async () => {
     resolveLink.mockReturnValue(reply(snapshot(id(1))));
     const off = reply(inactiveScope);
     admin.rpc
@@ -232,6 +312,20 @@ describe("C1 no link do prestador", () => {
       REVIEW_MESSAGE,
     );
     await expect(call(uploadMyPhoto, { token, itemId: item })).rejects.toThrow(REVIEW_MESSAGE);
+    expect(admin.rpc).toHaveBeenCalledWith("c1_external_scope");
+    expect(admin.rpc).not.toHaveBeenCalledWith("c1_review_scope");
+    expect(admin.storage.from).not.toHaveBeenCalled();
+  });
+
+  it("a liberação operacional não devolve acesso à tarefa pelo link do prestador", async () => {
+    admin.from.mockReturnValue(records({ id: item, task_id: id(7) }));
+    admin.rpc.mockImplementation((name: string) => {
+      if (name === "op_staff_link_ctx") return reply(id(10));
+      if (name === "c1_review_scope") return reply(inactiveScope);
+      if (name === "c1_external_scope") return reply(active);
+      throw new Error("Não deve começar o envio");
+    });
+    await expect(call(uploadMyPhoto, { token, itemId: item })).rejects.toThrow(REVIEW_MESSAGE);
     expect(admin.storage.from).not.toHaveBeenCalled();
   });
 
@@ -239,7 +333,7 @@ describe("C1 no link do prestador", () => {
     admin.from.mockReturnValue(records({ id: item, task_id: id(7), status: "em_andamento" }));
     admin.rpc.mockImplementation((name: string) => {
       if (name === "op_staff_link_ctx") return reply(id(10));
-      if (name === "c1_review_scope") return reply(inactiveScope);
+      if (name === "c1_external_scope") return reply(inactiveScope);
       if (name === "c1_begin_upload") return { data: null, error: { message: REVIEW_MESSAGE } };
       throw new Error("RPC fora da simulação");
     });

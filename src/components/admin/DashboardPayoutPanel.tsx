@@ -1,4 +1,4 @@
-import { useReviewScope } from "./ReviewNotice";
+import { ReviewStatus, useReviewScope } from "./ReviewNotice";
 import { payoutReviewBlockers } from "@/lib/payout-review";
 import { propertyLabel } from "@/lib/property-label";
 import { useQuery } from "@tanstack/react-query";
@@ -105,10 +105,8 @@ export function DashboardPayoutPanel({ properties, covers }: { properties: Dashb
           Fora dos totais por vínculo em revisão — {excluded.map((p) => p.code).join(", ")}.
         </p>
       )}
-      {scope.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          Não foi possível verificar os vínculos.
-        </p>
+      {scope.unavailable ? (
+        <ReviewStatus review={scope} />
       ) : !ids.length && excluded.length ? null : q.isError ? (
         <p role="alert" className="text-sm text-destructive">Não foi possível carregar os repasses.</p>
       ) : q.isPending || scope.isPending ? (

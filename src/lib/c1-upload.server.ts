@@ -2,7 +2,8 @@ import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { isReviewError, REVIEW_MESSAGE, REVIEW_UNAVAILABLE } from "./c1-review";
 
-type Effect = "receipt" | "charge" | "checklist" | "project" | "vf";
+type Effect =
+  "receipt" | "charge" | "checklist" | "project" | "vf" | "attachment" | "owner" | "owner_task";
 type Result = PromiseLike<{ data: unknown; error: unknown }>;
 interface LeaseClient {
   rpc(name: "c1_begin_upload", params: { p_kind: Effect; p_id: string | null }): Result;

@@ -1,19 +1,20 @@
 import type { OwnerWorkspaceMonth, OwnerWorkspaceReservation } from '@/types/core';
 import { payoutPdfBalance, payoutPdfSplit, type PayoutPdfReservation } from './pdf/payout-pdf';
 import type { StatementExpense, StatementTransfer } from './payout-statement';
-import { hasPendingIdentity } from "./payout-identity";
+export const publicReservationCode = (code: string | null) =>
+  code && /^RSV-[0-9]{1,9}$/.test(code) ? code : "Reserva";
+export const publicChannel = (channel: string) =>
+  ["direta", "airbnb", "booking", "decolar"].includes(channel) ? channel : "outro";
 
 export function ownerReservationProjection(row: PayoutPdfReservation & { id: string }, fee: number): OwnerWorkspaceReservation {
   const split = payoutPdfSplit(row, fee);
   const complete = !row.missing_amounts?.some(k => ['gross', 'cleaning', 'platform_fee'].includes(k));
-  const digits = row.guest_cpf?.replace(/\D/g, '') ?? '';
-  const identityPending = hasPendingIdentity(row);
   const automatic = row.payout_flow === 'platform_auto';
   const confirmed = automatic && !row.missing_amounts?.includes('owner_direct');
   return {
-    id: row.id, code: row.reservation_code ?? 'Sem código', channel: row.channel,
-    guestName: row.guest_name, cpfMasked: !identityPending && digits.length === 11 ? `${digits.slice(0, 3)}.•••.•••-${digits.slice(-2)}` : null,
-    identityPending,
+    id: row.id,
+    code: publicReservationCode(row.reservation_code),
+    channel: publicChannel(row.channel),
     checkin: row.checkin_date, checkout: row.checkout_date,
     total: complete ? split.base : null, stayo: complete ? split.stayo : null, owner: complete ? split.owner : null,
     directReceipt: confirmed ? row.owner_direct_cents : null,
@@ -33,8 +34,4 @@ export function ownerMonthProjection(competence: string, fee: number, rows: (Pay
     expenses: b.statement.expenseTotal, transferred: b.statement.transferred,
     closingAmount: b.statement.complete ? b.closingAmount : null,
     balance: b.statement.complete ? b.statement.balance : null };
-}
-
-export function canRevealOwnerGuestCpf(role: string | undefined, linked: boolean): boolean {
-  return linked && (role === 'titular' || role === 'coproprietario');
 }

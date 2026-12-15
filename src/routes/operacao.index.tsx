@@ -1,4 +1,4 @@
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -85,7 +85,27 @@ function OperationOverview() {
   const activeStaff = (staff.data ?? []).filter((s) => s.active);
 
   return <div className="space-y-6">
-    <AdminPageHeader eyebrow="Operação · STAYO" title="Painel operacional" description={longDayLabel(today)} actions={<div className="flex flex-wrap gap-2"><SyncUpcomingButton /><Button onClick={() => { setEditing(null); setOpen(true); }}><Plus className="size-4" />Nova tarefa</Button></div>} />
+      <ReviewStatus review={review} />
+      <AdminPageHeader
+        eyebrow="Operação · STAYO"
+        title="Painel operacional"
+        description={longDayLabel(today)}
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <SyncUpcomingButton />
+            <Button
+              disabled={review.unavailable}
+              onClick={() => {
+                setEditing(null);
+                setOpen(true);
+              }}
+            >
+              <Plus className="size-4" />
+              Nova tarefa
+            </Button>
+          </div>
+        }
+      />
     <nav aria-label="Atalhos da operação" className="flex flex-wrap gap-2 border-b border-border pb-4">
       {([{ to: "/operacao/agenda", label: "Agenda", icon: CalendarDays }, { to: "/operacao/limpeza", label: "Limpeza dos imóveis", icon: Brush }, { to: "/operacao/equipe", label: "Equipe e Meu Dia", icon: Users }, { to: "/operacao/tarefas", label: "Todas as tarefas", icon: ListChecks }] as const).map((l) => <Button key={l.to} asChild variant="outline" size="sm"><Link to={l.to}><l.icon className="size-4" />{l.label}</Link></Button>)}
     </nav>
@@ -93,7 +113,7 @@ function OperationOverview() {
         <PortfolioMetric
           icon={Sparkles}
           value={
-            board.isPending
+            board.isPending || review.unavailable
               ? "—"
               : properties.filter((p) => !held(p.id) && p.status.state === "pronto").length
           }
@@ -103,17 +123,45 @@ function OperationOverview() {
         <PortfolioMetric
           icon={Brush}
           value={
-            board.isPending
+            board.isPending || review.unavailable
               ? "—"
               : properties.filter((p) => !held(p.id) && p.status.state === "sujo").length
           }
           label="Imóveis sujos"
           tone="warning"
         />
-      <PortfolioMetric icon={LogOut} value={moves.isPending ? "—" : dayMoves.filter((m) => m.type === "checkout").length} label={`Saídas · ${dm(date)}`} tone="info" />
-      <PortfolioMetric icon={LogIn} value={moves.isPending ? "—" : dayMoves.filter((m) => m.type === "checkin").length} label={`Entradas · ${dm(date)}`} tone="info" />
-      <PortfolioMetric icon={Users} value={board.isPending ? "—" : noTeam.length} label="Limpezas sem profissional" tone={noTeam.length ? "warning" : "success"} />
-      <PortfolioMetric icon={Clock3} value={pending ? "—" : late.length} label="Tarefas atrasadas" tone={late.length ? "warning" : "success"} />
+        <PortfolioMetric
+          icon={LogOut}
+          value={
+            review.unavailable || moves.isPending
+              ? "—"
+              : dayMoves.filter((m) => m.type === "checkout").length
+          }
+          label={`Saídas · ${dm(date)}`}
+          tone="info"
+        />
+        <PortfolioMetric
+          icon={LogIn}
+          value={
+            review.unavailable || moves.isPending
+              ? "—"
+              : dayMoves.filter((m) => m.type === "checkin").length
+          }
+          label={`Entradas · ${dm(date)}`}
+          tone="info"
+        />
+        <PortfolioMetric
+          icon={Users}
+          value={review.unavailable || board.isPending ? "—" : noTeam.length}
+          label="Limpezas sem profissional"
+          tone={noTeam.length ? "warning" : "success"}
+        />
+        <PortfolioMetric
+          icon={Clock3}
+          value={review.unavailable || pending ? "—" : late.length}
+          label="Tarefas atrasadas"
+          tone={late.length ? "warning" : "success"}
+        />
     </div>
     <div className="flex flex-wrap items-center justify-between gap-3 border-y border-border py-3 text-xs text-muted-foreground">
       <span className="inline-flex items-center gap-2"><CalendarDays className="size-4" />Reservas do Guia · mês atual + 2 meses · atualização programada a cada 15 min</span>
@@ -141,7 +189,9 @@ function OperationOverview() {
                       </h3>
                       <span className="text-xs text-muted-foreground">{p.code}</span>
                     </div>
-                    {held(p.id) ? (
+                    {review.unavailable ? (
+                      <span>A conferir</span>
+                    ) : held(p.id) ? (
                       <ReviewNotice compact />
                     ) : (
                       <AdminStatusBadge tone={status.tone}>{status.label}</AdminStatusBadge>
@@ -153,7 +203,7 @@ function OperationOverview() {
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={held(p.id)}
+                      disabled={review.unavailable || held(p.id)}
                       onClick={() => setCleaning(p)}
                     >
                       <CheckCircle2 className="size-4" />
@@ -181,7 +231,7 @@ function OperationOverview() {
     <section className="space-y-4 border-t border-border pt-6" aria-label="Reservas e rotinas">
       <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-[var(--stayo-font-display)] text-xl font-semibold">Reservas e rotinas</h2><div className="flex flex-wrap items-center gap-1"><Button variant="ghost" size="icon" aria-label="Semana anterior" onClick={() => setDate(addDaysISO(date, -7))}><ChevronLeft className="size-4" /></Button><BrazilianDateInput aria-label="Data do painel" value={date} onValueChange={(value) => { if (value) setDate(value); }} className="h-9 w-40 rounded-md border border-input bg-background px-2 text-sm" /><Button variant="ghost" size="icon" aria-label="Próxima semana" onClick={() => setDate(addDaysISO(date, 7))}><ChevronRight className="size-4" /></Button>{date !== today && <Button variant="outline" size="sm" onClick={() => setDate(today)}>Hoje</Button>}</div></div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">{week.map((w) => <Button key={w.day} variant={date === w.day ? "secondary" : "outline"} className="h-auto min-h-20 flex-col items-start gap-1 p-3" onClick={() => setDate(w.day)}><strong className="capitalize">{w.day === today ? "Hoje" : shortDay(w.day)}</strong><span className="text-xs font-normal text-muted-foreground">{w.ins} entradas · {w.outs} saídas</span><span className="text-xs">{w.tasks} tarefas</span></Button>)}</div>
-      <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div>
             <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold">
               <CalendarDays className="size-4 text-primary" />

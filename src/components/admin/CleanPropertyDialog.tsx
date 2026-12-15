@@ -1,4 +1,4 @@
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -30,13 +30,14 @@ export function CleanPropertyDialog({ row, staff, today, onClose, onDone }: { ro
   return <Dialog open={!!row} onOpenChange={(v) => { if (!v && !save.isPending) onClose(); }}>
     <DialogContent className="max-w-md">
       <DialogHeader><DialogTitle>Marcar {row?.property} como limpo</DialogTitle></DialogHeader>
+        <ReviewStatus review={review} />
         {held && <ReviewNotice />}
         <form
           id="mark-property-clean"
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!held && !save.isPending) save.mutate();
+            if (!review.unavailable && !held && !save.isPending) save.mutate();
           }}
         >
         <label className="block space-y-1.5 text-sm font-medium">Quem limpou
@@ -57,7 +58,7 @@ export function CleanPropertyDialog({ row, staff, today, onClose, onDone }: { ro
           <Button
             type="submit"
             form="mark-property-clean"
-            disabled={held || !staffId || save.isPending}
+            disabled={review.unavailable || held || !staffId || save.isPending}
           >
             {save.isPending ? "Salvando…" : "Confirmar limpeza"}
           </Button>

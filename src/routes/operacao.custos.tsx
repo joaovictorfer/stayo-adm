@@ -1,4 +1,4 @@
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
 import { BrazilianDateInput } from "@/components/ui/brazilian-date-input";
 import { formatCalendarDate, localISODate } from "@/lib/local-date";
@@ -60,7 +60,17 @@ function CustosPage() {
 
   return <div className="space-y-5">
     <AdminPageHeader eyebrow="Operação" title="Custos operacionais" description="Serviços concluídos pela equipe e reembolsos do mês. Registro interno: não altera repasses nem o financeiro."
-      actions={<div className="flex flex-wrap gap-2"><MonthPicker value={month} onValueChange={setMonth} aria-label="Mês de competência" /><Button onClick={() => setOpen(true)}><Plus className="size-4" />Reembolso</Button></div>} />
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <MonthPicker value={month} onValueChange={setMonth} aria-label="Mês de competência" />
+            <Button disabled={review.unavailable} onClick={() => setOpen(true)}>
+              <Plus className="size-4" />
+              Reembolso
+            </Button>
+          </div>
+        }
+      />
+      <ReviewStatus review={review} />
       {preliminary && (
         <p role="status" className="text-sm text-[var(--admin-warning)]">
           Totais provisórios. Há registros de imóveis em revisão. Os lançamentos dessas fichas estão
@@ -76,8 +86,8 @@ function CustosPage() {
             <PortfolioMetric
               icon={Wallet}
               value={brl(r.total)}
-              label={preliminary ? "Custo provisório" : "Custo total"}
-              tone={preliminary ? "warning" : "success"}
+              label={review.unavailable || preliminary ? "Custo provisório" : "Custo total"}
+              tone={review.unavailable || preliminary ? "warning" : "success"}
             />
           <PortfolioMetric icon={AlertTriangle} value={brl(r.pendingApproval)} label="A aprovar" tone={r.pendingApproval ? "warning" : "success"} />
         </div>
@@ -89,15 +99,52 @@ function CustosPage() {
               {(p.reimbPending > 0 || p.reimbPaid > 0) && <small className="text-[var(--admin-muted)]">Pendente {brl(p.reimbPending)} · já pago {brl(p.reimbPaid)}</small>}<Button variant="outline" size="sm" className="mt-2" onClick={() => setSelectedPerson(p.key)}>Conferir serviços</Button></div>)}</div>
             <div className="admin-panel hidden overflow-x-auto sm:block"><table className="w-full min-w-[40rem]"><thead className="border-b border-[var(--admin-border)]"><tr><th className={th}>Pessoa</th><th className={th}>Serviços</th><th className={th}>Reembolso aprovado</th><th className={th}>Pendente</th><th className={th}>Já pago</th><th className={th}>A pagar</th></tr></thead>
             <tbody className="divide-y divide-[var(--admin-border)]">{r.people.map((p) => <tr key={p.key} className="transition-colors hover:bg-muted/30"><td className={td}><Button variant="link" className="h-auto p-0 font-semibold" onClick={() => setSelectedPerson(p.key)}>{p.name}</Button><small className="block text-[var(--admin-muted)]">{p.tasks} {p.tasks === 1 ? "tarefa" : "tarefas"}</small></td><td className={td}>{brl(p.services)}</td><td className={td}>{brl(p.reimbApproved)}</td><td className={td}>{brl(p.reimbPending)}</td><td className={td}>{brl(p.reimbPaid)}</td><td className={`${td} font-semibold`}>{brl(p.toPay)}</td></tr>)}</tbody></table></div></>)}
-        {tab === "imoveis" && (r.properties.length === 0 ? <div className="admin-panel"><AdminEmptyState title="Sem custos neste mês" description="Nenhum imóvel teve custo operacional no período." /></div>
-          : <div className="admin-panel overflow-x-auto"><table className="w-full min-w-[32rem]"><thead className="border-b border-[var(--admin-border)]"><tr><th className={th}>Imóvel</th><th className={th}>Serviços</th><th className={th}>Gastos</th><th className={th}>Total</th></tr></thead>
-            <tbody className="divide-y divide-[var(--admin-border)]">{r.properties.map((p) => <tr key={p.key}><td className={td}><b>{p.name}</b>{held(p.key) && <ReviewNotice compact />}<small className="block text-[var(--admin-muted)]">{p.tasks} {p.tasks === 1 ? "tarefa concluída" : "tarefas concluídas"}</small></td><td className={td}>{brl(p.services)}</td><td className={td}>{brl(p.expenses)}</td><td className={`${td} font-semibold`}>{brl(p.total)}</td></tr>)}</tbody></table></div>)}
+          {tab === "imoveis" &&
+            (r.properties.length === 0 ? (
+              <div className="admin-panel">
+                <AdminEmptyState
+                  title="Sem custos neste mês"
+                  description="Nenhum imóvel teve custo operacional no período."
+                />
+              </div>
+            ) : (
+              <div className="admin-panel overflow-x-auto">
+                <table className="w-full min-w-[32rem]">
+                  <thead className="border-b border-[var(--admin-border)]">
+                    <tr>
+                      <th className={th}>Imóvel</th>
+                      <th className={th}>Serviços</th>
+                      <th className={th}>Gastos</th>
+                      <th className={th}>Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--admin-border)]">
+                    {r.properties.map((p) => (
+                      <tr key={p.key}>
+                        <td className={td}>
+                          <b>{p.name}</b>
+                          {held(p.key) && <ReviewNotice compact />}
+                          <small className="block text-[var(--admin-muted)]">
+                            {p.tasks} {p.tasks === 1 ? "tarefa concluída" : "tarefas concluídas"}
+                          </small>
+                        </td>
+                        <td className={td}>{brl(p.services)}</td>
+                        <td className={td}>{brl(p.expenses)}</td>
+                        <td className={`${td} font-semibold`}>{brl(p.total)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
         {tab === "reembolsos" && (q.data.expenses.length === 0 ? <div className="admin-panel"><AdminEmptyState icon={Receipt} title="Nenhum reembolso neste mês" description="Use o botão Reembolso para lançar materiais, transporte ou serviços extras." /></div>
           : <div className="admin-panel divide-y divide-[var(--admin-border)]">{q.data.expenses.map((e) => <div key={e.id} className="grid gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
               <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><b className="text-sm">{e.description}</b><AdminStatusBadge tone={statusTone[e.status]}>{statusLabel[e.status]}</AdminStatusBadge></div>
                 <small className="block text-[var(--admin-muted)]">{formatCalendarDate(e.date)} · {catLabel[e.category] ?? e.category} · {e.staffName ?? "Sem pessoa"} · {e.propertyName ?? "Sem imóvel"}{e.receiptUrl && <> · <a className="underline" href={e.receiptUrl} target="_blank" rel="noreferrer">comprovante</a></>}</small></div>
               <div className="flex flex-wrap items-center gap-2"><strong className="mr-2 text-sm">{brl(e.amount)}</strong>
-                      {held(e.propertyId, e.taskId) ? (
+                      {review.unavailable ? (
+                        <span>A conferir</span>
+                      ) : held(e.propertyId, e.taskId) ? (
                         <ReviewNotice compact />
                       ) : (
                         <>
@@ -142,13 +189,14 @@ function ExpenseDialog({ open, onOpenChange, defaultDate }: { open: boolean; onO
   });
   return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="sm:max-w-md">
     <DialogHeader><DialogTitle>Novo reembolso ou gasto</DialogTitle></DialogHeader>
+        <ReviewStatus review={review} />
         {held && <ReviewNotice />}
         <form
           id="exp-form"
           className="grid gap-3"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!held && !save.isPending) save.mutate();
+            if (!review.unavailable && !held && !save.isPending) save.mutate();
           }}
         >
       <label className={lbl}>Descrição<input required className={field} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Ex.: Produtos de limpeza" /></label>
@@ -183,7 +231,11 @@ function ExpenseDialog({ open, onOpenChange, defaultDate }: { open: boolean; onO
       <div className={lbl}>Comprovante (opcional)<label className="flex h-10 cursor-pointer items-center gap-2 rounded-md border border-dashed border-input px-3 text-sm text-foreground hover:bg-muted"><Receipt className="size-4 text-muted-foreground" /><span className="truncate">{file ? file.name : "Escolher foto do comprovante"}</span><input type="file" accept="image/*" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label></div>
     </form>
         <DialogFooter>
-          <Button type="submit" form="exp-form" disabled={held || save.isPending}>
+          <Button
+            type="submit"
+            form="exp-form"
+            disabled={review.unavailable || held || save.isPending}
+          >
             {save.isPending ? "Salvando…" : "Lançar"}
           </Button>
         </DialogFooter>

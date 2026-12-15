@@ -1,4 +1,4 @@
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -51,7 +51,7 @@ function CleaningPage() {
   const held = (implementationId: string, taskId?: string) =>
     isUnderReview(review.data, { implementationId, taskId });
   const count = (s: CleaningState) =>
-    rows.filter((r) => !held(r.id) && r.status.state === s).length;
+    review.unavailable ? "—" : rows.filter((r) => !held(r.id) && r.status.state === s).length;
   const shown = useMemo(
     () =>
       [
@@ -74,11 +74,17 @@ function CleaningPage() {
 
   return <div className="space-y-5">
     <AdminPageHeader eyebrow="Operação" title="Limpeza dos imóveis" description="Marque o que está limpo ou sujo. Cada saída de hóspede gera uma limpeza; sem nova reserva, o imóvel segue pronto." actions={<SyncUpcomingButton />} />
-    <div className="portfolio-metrics">
+      <ReviewStatus review={review} />
+      <div className="portfolio-metrics">
       <PortfolioMetric icon={Sparkles} value={count("pronto")} label="Prontos" tone="success" />
       <PortfolioMetric icon={Brush} value={count("sujo")} label="Sujos" tone={count("sujo") ? "warning" : "success"} />
       <PortfolioMetric icon={BedDouble} value={count("ocupado")} label="Ocupados" tone="info" />
-      <PortfolioMetric icon={UserRound} value={unassigned} label="Rotinas sem profissional" tone={unassigned ? "warning" : "success"} />
+        <PortfolioMetric
+          icon={UserRound}
+          value={review.unavailable ? "—" : unassigned}
+          label="Rotinas sem profissional"
+          tone={unassigned ? "warning" : "success"}
+        />
     </div>
       {rows.some((row) => held(row.id)) && (
         <p role="status" className="text-sm text-[var(--admin-warning)]">
@@ -96,11 +102,13 @@ function CleaningPage() {
       : shown.length === 0 ? <div className="admin-panel"><AdminEmptyState icon={Sparkles} title="Nenhum imóvel nesta situação" description="Troque o filtro para ver os demais." /></div>
       : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{shown.map((r) => {
           const info = stateInfo[r.status.state];
-            const readOnly = held(r.id, r.next?.id);
+            const readOnly = review.unavailable || held(r.id, r.next?.id);
           return <article key={r.id} className="admin-panel flex flex-col gap-3 p-4">
             <header className="flex items-start justify-between gap-2">
               <div className="min-w-0"><h2 className="truncate font-[var(--stayo-font-display)] text-base">{r.property}</h2><small className="text-xs text-[var(--admin-muted)]">{r.code}</small></div>
-                  {readOnly ? (
+                  {review.unavailable ? (
+                    <span>A conferir</span>
+                  ) : readOnly ? (
                     <ReviewNotice compact />
                   ) : (
                     <AdminStatusBadge tone={info.tone}>{info.label}</AdminStatusBadge>
@@ -160,7 +168,9 @@ function CleaningPage() {
                   aria-label={`Profissional da limpeza de ${t.property} em ${dm(t.dueDate)}`}
                   className="admin-input col-span-2 h-10 px-3 text-sm sm:col-span-1"
                   value={t.staffId ?? ""}
-                  disabled={assign.isPending || held(t.implementationId, t.id)}
+                  disabled={
+                    review.unavailable || assign.isPending || held(t.implementationId, t.id)
+                  }
               onChange={(e) => assign.mutate({ id: t.id, staffId: e.target.value })}>
               <option value="">Sem profissional</option>
               {activeStaff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}

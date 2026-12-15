@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { assertNotUnderReview, isUnderReview, readReviewScope } from "./c1-review";
+import { assertNotUnderReview, isUnderReview, readExternalScope } from "./c1-review";
 
 /**
  * Meu Dia (link do prestador, sem login). O token é validado no banco a cada chamada
@@ -19,7 +19,7 @@ async function ctx(token: string) {
 async function assertTask(admin: Awaited<ReturnType<typeof ctx>>["admin"], staffId: string, taskId: string) {
   const { data } = await admin.from("op_task_team").select("id").eq("task_id", taskId).eq("staff_id", staffId).maybeSingle();
   if (!data) throw new Error("Tarefa não encontrada");
-  assertNotUnderReview(await readReviewScope(admin), { taskId });
+  assertNotUnderReview(await readExternalScope(admin), { taskId });
 }
 
 function taskPhotoPath(item: { task_id: string; id: string; photo_path: string | null }) {
@@ -67,7 +67,7 @@ export const getMyDay = createServerFn({ method: "POST" })
       .order("scheduled_time");
     if (error) throw new Error("Não foi possível consultar as tarefas.");
     const visibleTasks = async () => {
-      const scope = await readReviewScope(admin);
+      const scope = await readExternalScope(admin);
       return tasks.filter(
         (t) =>
           !isUnderReview(scope, {
@@ -169,7 +169,7 @@ export const checkMyItem = createServerFn({ method: "POST" })
     const { admin, staffId } = await ctx(data.token);
     const taskId = await itemTask(admin, staffId, data.itemId);
     const { data: staff } = await admin.from("op_staff").select("name").eq("id", staffId).single();
-    assertNotUnderReview(await readReviewScope(admin), { taskId });
+    assertNotUnderReview(await readExternalScope(admin), { taskId });
     const { error } = await admin
       .from("op_task_checklist")
       .update({
@@ -193,12 +193,12 @@ export const uploadMyPhoto = createServerFn({ method: "POST" })
     const path = `${taskId}/${data.itemId}/${crypto.randomUUID()}.jpg`;
     const { withReviewLease } = await import("./c1-upload.server");
     return withReviewLease("checklist", data.itemId, async () => {
-      assertNotUnderReview(await readReviewScope(admin), { taskId });
+      assertNotUnderReview(await readExternalScope(admin), { taskId });
       const up = await admin.storage
         .from("op-task-photos")
         .upload(path, bin, { contentType: "image/jpeg" });
       if (up.error) throw new Error("Não foi possível enviar a foto");
-      assertNotUnderReview(await readReviewScope(admin), { taskId });
+      assertNotUnderReview(await readExternalScope(admin), { taskId });
       const { error } = await admin
         .from("op_task_checklist")
         .update({ photo_path: path })

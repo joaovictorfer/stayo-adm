@@ -1,4 +1,4 @@
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Brush, Check, ClipboardCheck, DoorOpen, PackageCheck, BedDouble } from "lucide-react";
@@ -37,7 +37,7 @@ export function ReservationPreparation({
               variant="outline"
               aria-label={i.label}
               aria-pressed={checked}
-              disabled={held || save.isPending || data.isPending}
+              disabled={review.unavailable || held || save.isPending || data.isPending}
               onClick={() => save.mutate(i.key)}
               className={`h-auto min-h-16 flex-col gap-2 px-1 py-3 text-[10px] sm:text-xs ${checked ? "border-[var(--admin-success)] bg-[var(--admin-success-soft)] text-[var(--admin-success)]" : "text-muted-foreground"}`}
             >
@@ -46,7 +46,9 @@ export function ReservationPreparation({
             </Button>
           );
     })}</div>
-      {held ? (
+      {review.unavailable ? (
+        <ReviewStatus review={review} />
+      ) : held ? (
         <ReviewNotice compact />
       ) : (
         <p

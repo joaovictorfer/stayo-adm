@@ -1,4 +1,4 @@
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -92,16 +92,20 @@ export function OpTaskDialog({ open, onOpenChange, task, defaultDate }: { open: 
     <SheetContent onInteractOutside={(e) => { if (discardOpen) e.preventDefault(); }} onEscapeKeyDown={(e) => { if (discardOpen) e.preventDefault(); }} className="flex w-full flex-col gap-0 p-0 sm:w-[600px] sm:max-w-[600px] [&>button]:text-primary-foreground">
       <SheetHeader className="shrink-0 space-y-1 border-b border-border bg-primary px-5 py-4 pr-12 text-left text-primary-foreground [&_h2]:text-primary-foreground"><p className="text-xs font-semibold uppercase">Rotina operacional</p><SheetTitle className="break-words">{task ? task.title : "Nova rotina"}</SheetTitle><p className="break-words text-sm">{task?.propertyName || "Selecione o imóvel"}</p>{task && <div className="space-y-1 pt-1"><RoutineSheetIndicators task={task} priority={form.priority} /><p className="text-xs">{form.dueDate ? formatCalendarDate(form.dueDate) : "Sem data"} {form.scheduledTime || ""}</p></div>}</SheetHeader>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+          <ReviewStatus review={review} />
           {held && <ReviewNotice />}
           <form
             id="op-task-form"
             className="grid gap-3"
             onSubmit={(e) => {
               e.preventDefault();
-              if (!busy && !held) save.mutate();
+              if (!review.unavailable && !busy && !held) save.mutate();
             }}
           >
-            <fieldset disabled={held || save.isPending} className="grid min-w-0 gap-3">
+            <fieldset
+              disabled={review.unavailable || held || save.isPending}
+              className="grid min-w-0 gap-3"
+            >
         <p role="status" aria-live="polite" className={routineDirty ? "text-xs font-medium text-destructive" : "text-xs text-muted-foreground"}>{save.isPending ? "Salvando rotina…" : routineDirty ? "Rotina com alterações não salvas" : task ? "Rotina salva" : "Nova rotina ainda não salva"}</p>
         <h3 className="flex items-center gap-2 text-sm font-semibold"><CalendarDays className="size-4 text-primary" />Agendamento</h3>
               <label className={label}>
@@ -166,7 +170,7 @@ export function OpTaskDialog({ open, onOpenChange, task, defaultDate }: { open: 
             type="submit"
             form="op-task-form"
             className="min-h-11 w-full sm:min-h-10 sm:w-auto"
-            disabled={held || busy || (!!task && !routineDirty)}
+            disabled={review.unavailable || held || busy || (!!task && !routineDirty)}
           >
             {save.isPending ? "Salvando rotina…" : "Salvar rotina"}
           </Button>

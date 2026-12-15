@@ -35,7 +35,8 @@ const project = (n: number, core: number | null = 100 + n) => ({
   code: "IMP-" + String(n).padStart(5, "0"),
   core_property_id: core === null ? null : id(core),
   core_owner_id: null as string | null,
-  operational_status: "operacao",
+  operational_status: n === 7 ? "nao_classificado" : n === 24 ? "implantacao" : "operacao",
+  status: n === 7 ? "prospect" : "ativo",
 });
 const pilot = [project(15, 123), project(23, 115)];
 const active: ReviewScope = {
@@ -77,19 +78,24 @@ function fixture(projects: Project[]) {
     scope: active as ReviewScope | null,
     role: "admin",
     rows: Array.from({ length: 7 }, (_, n) => row(300 + n, n < 3 ? 15 : 23)),
-    owners: [] as { id: string; full_name: string; properties: { property_id: string }[] }[],
     remote: [] as ReturnType<typeof remote>[],
     triggerError: false,
+    writeError: null as string | null,
+    scopeDenied: false,
+    unknownPopulation: false,
   };
-  const saveOwner = vi.fn(() => ({ data: { created: true, linked: true }, error: null }));
   const rpc = vi.fn(async (name: string, args: { roles: string[] }) => {
     if (name === "has_admin_role") return { data: args.roles.includes(state.role), error: null };
-    if (name === "c1_review_scope") return { data: structuredClone(state.scope), error: null };
-    if (name === "c1_import_owner") return saveOwner();
+    if (name === "c1_review_scope")
+      return state.scopeDenied
+        ? { data: null, error: { code: "42501", message: "conteúdo privado" } }
+        : { data: structuredClone(state.scope), error: null };
     throw new Error("RPC inesperada");
   });
   // Apenas registra a mutação solicitada. O ensaio de triggers reais é separado.
   const write = vi.fn((action: string, keys: Record<string, string>) => {
+    if (state.writeError && keys["implementation_id"] === id(8))
+      return { error: { code: state.writeError, message: "conteúdo privado" } };
     if (state.triggerError) return { error: { code: "42501", message: "Vínculo em revisão" } };
     if (action === "insert") return { data: { id: id(500) }, error: null };
     const existing = state.rows.find(
@@ -108,9 +114,12 @@ function fixture(projects: Project[]) {
     if (table === "implementation_projects")
       return {
         select: () => ({
-          not: async () => ({ data: linked }),
+          not: async () => ({ data: linked, count: linked.length }),
           eq: (key: keyof Project, value: string) => ({
-            not: async () => ({ data: linked.filter((p) => p[key] === value) }),
+            not: async () =>
+              state.unknownPopulation
+                ? { data: null, error: { code: "08006" } }
+                : { data: linked.filter((p) => p[key] === value) },
             maybeSingle: async () => ({ data: projects.find((p) => p[key] === value) }),
           }),
         }),
@@ -143,7 +152,6 @@ function fixture(projects: Project[]) {
   Object.assign(mocks.admin, supabase);
   mocks.get.mockImplementation(
     async (path: string, _schema: unknown, query?: { property_id: string }) => {
-      if (path === "/admin/owners") return page(state.owners);
       if (path === "/admin/reservations")
         return page(state.remote.filter((r) => r.property_id === query?.property_id));
       if (path.endsWith("/statement")) return send({});
@@ -165,9 +173,27 @@ function fixture(projects: Project[]) {
     (fn as (args: unknown) => Promise<unknown>)({ context: { supabase, userId: id(700) }, data });
   const month = (n: number, fresh = false) =>
     invoke(syncCentralReservations, { implementationId: id(n), month: "2026-12", fresh });
-  return { state, saveOwner, write, rpc, invoke, month };
+  return { state, write, rpc, invoke, month };
 }
 
+const others = [project(8), ...Array.from({ length: 18 }, (_, n) => project(31 + n))];
+const population = [...pilot, project(24, null), project(7), ...others];
+const post = (
+  Route as unknown as {
+    server: { handlers: { POST(input: { request: Request }): Promise<Response> } };
+  }
+).server.handlers.POST;
+const request = (secret: string) =>
+  new Request("https://fixture.invalid", {
+    method: "POST",
+    headers: { authorization: "Bearer " + secret },
+  });
+
+async function scheduled() {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-15T12:00:00Z"));
+  return post({ request: request("test") });
+}
 describe("C1 · sincronização com fontes isoladas", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -190,30 +216,27 @@ describe("C1 · sincronização com fontes isoladas", () => {
   it("job e abertura automática selecionam 21, pulam duas fichas e processam as outras 19", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-15T12:00:00Z"));
-    const others = [project(7), ...Array.from({ length: 18 }, (_, n) => project(31 + n))];
-    const f = fixture([
-      ...pilot,
-      project(24, null),
-      ...others,
-      { ...project(99), operational_status: "implantacao" },
-    ]);
+    const f = fixture(population);
     const before = structuredClone(f.state.rows);
-    f.state.remote = [remote(501, 107), remote(502, 115)];
-    const post = (
-      Route as unknown as {
-        server: { handlers: { POST(input: { request: Request }): Promise<Response> } };
-      }
-    ).server.handlers.POST;
-    const request = (secret: string) =>
-      new Request("https://fixture.invalid", {
-        method: "POST",
-        headers: { authorization: "Bearer " + secret },
-      });
-    expect((await post({ request: request("rejeitar") })).status).toBe(401);
+    f.state.remote = [remote(501, 108), remote(502, 115), remote(503, 107)];
+    const rejected = await post({ request: request("rejeitar") });
+    expect(rejected.status).toBe(401);
+    expect(await rejected.json()).toMatchObject({
+      status: "unauthorized",
+      authorizationFailures: 1,
+    });
     expect(f.rpc).not.toHaveBeenCalled();
 
     const expected = {
+      status: "contained",
+      eligibleProjects: 21,
       properties: 19,
+      completedProjects: others.map((p) => p.code),
+      failedProjects: [],
+      partialProjects: [],
+      readFailures: 0,
+      writeFailures: 0,
+      authorizationFailures: 0,
       failedProperties: 0,
       skippedProjects: ["IMP-00015", "IMP-00023"],
       imported: 1,
@@ -229,8 +252,132 @@ describe("C1 · sincronização com fontes isoladas", () => {
       .map((call) => call[2].property_id);
     expect(listed).toEqual([...others, ...others].map((p) => p.core_property_id));
     expect(f.write).toHaveBeenCalledTimes(2);
-    expect(f.write.mock.calls.every(([, keys]) => keys["implementation_id"] === id(7))).toBe(true);
+    expect(f.write.mock.calls.every(([, keys]) => keys["implementation_id"] === id(8))).toBe(true);
     expect(f.state.rows).toEqual(before);
+  });
+
+  it.each([
+    ["23514", 1, 0],
+    ["42501", 0, 1],
+  ] as const)(
+    "distingue erro %s em uma das 19 e mantém as outras 18",
+    async (error, writes, denied) => {
+      const f = fixture(population);
+      f.state.remote = [remote(501, 108), remote(502, 131)];
+      f.state.writeError = error;
+      const response = await scheduled();
+      const result = await response.json();
+      expect(result).toMatchObject({
+        status: "degraded",
+        ok: false,
+        partial: true,
+        eligibleProjects: 21,
+        properties: 18,
+        imported: 1,
+        completedProjects: others.slice(1).map((p) => p.code),
+        partialProjects: ["IMP-00008"],
+        failedProjects: [],
+        skippedProjects: ["IMP-00015", "IMP-00023"],
+        readFailures: 0,
+        writeFailures: writes,
+        authorizationFailures: denied,
+        failedProperties: 1,
+      });
+      expect(result).not.toHaveProperty("issues");
+      expect(JSON.stringify(result)).not.toContain("conteúdo privado");
+    },
+  );
+  it.each([
+    ["unavailable", 1, 0],
+    ["forbidden", 0, 1],
+  ] as const)(
+    "distingue falha de leitura do Core %s de uma omissão seletiva",
+    async (kind, reads, denied) => {
+      fixture(population);
+      mocks.get.mockResolvedValueOnce({ ok: false, kind });
+      expect(await (await scheduled()).json()).toMatchObject({
+        status: "degraded",
+        properties: 18,
+        failedProjects: ["IMP-00008"],
+        partialProjects: [],
+        readFailures: reads,
+        writeFailures: 0,
+        authorizationFailures: denied,
+        failedProperties: 1,
+      });
+    },
+  );
+  it("não informa lote vazio quando a seleção de fichas falha", async () => {
+    const f = fixture(population);
+    f.state.unknownPopulation = true;
+    const response = await scheduled();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({
+      status: "unavailable",
+      eligibleProjects: null,
+      properties: 0,
+      readFailures: 1,
+      authorizationFailures: 0,
+    });
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+  it("recusa a ampliação do escopo antes de consultar o Core", async () => {
+    const f = fixture(population);
+    f.state.scope = { ...active, implementation_ids: [...active.implementation_ids, id(8)] };
+    const response = await scheduled();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({
+      status: "unavailable",
+      eligibleProjects: 21,
+      properties: 0,
+      skippedProjects: [],
+      readFailures: 1,
+    });
+    expect(mocks.get).not.toHaveBeenCalled();
+    expect(f.write).not.toHaveBeenCalled();
+  });
+
+  it("não classifica escopo indisponível como contenção bem-sucedida", async () => {
+    const f = fixture(population);
+    f.state.scopeDenied = true;
+    const response = await scheduled();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({
+      status: "unauthorized",
+      eligibleProjects: 21,
+      properties: 0,
+      failedProperties: 21,
+      skippedProjects: [],
+      readFailures: 0,
+      authorizationFailures: 1,
+    });
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+  it("contabiliza a reserva protegida por competência invisível sem anunciar gravação", async () => {
+    const f = fixture([project(8)]);
+    f.state.writeError = "PT409";
+    f.state.remote = [remote(501, 108)];
+    f.state.role = "operations";
+    expect(await f.month(8, true)).toMatchObject({
+      imported: 0,
+      updated: 0,
+      protected: 1,
+      failed: 0,
+    });
+  });
+  it("identifica processamento parcial pela chave de reserva mesmo sem falha técnica", async () => {
+    const f = fixture([project(8)]);
+    f.state.remote = [remote(300, 108), remote(555, 108)];
+    expect(await (await scheduled()).json()).toMatchObject({
+      eligibleProjects: 1,
+      properties: 0,
+      completedProjects: [],
+      partialProjects: ["IMP-00008"],
+      skippedReservations: 1,
+      skippedProjects: [],
+      failed: 0,
+      status: "contained",
+    });
   });
 
   it.each([
@@ -254,23 +401,31 @@ describe("C1 · sincronização com fontes isoladas", () => {
     expect(
       await f.invoke(syncCentralReservationsYear, { implementationId: project.id, year: 2026 }),
     ).toMatchObject(blocked);
-    expect(await f.invoke(importCentralOwners)).toMatchObject({ created: 0, linked: 0 });
+    expect(await f.invoke(importCentralOwners, { mode: "preview" })).toMatchObject({
+      created: 0,
+      linked: 0,
+    });
     expect(mocks.get).not.toHaveBeenCalled();
     expect(f.write).not.toHaveBeenCalled();
-    expect(f.saveOwner).not.toHaveBeenCalled();
+    expect(
+      f.rpc.mock.calls.every(([name]) => ["c1_review_scope", "has_admin_role"].includes(name)),
+    ).toBe(true);
   });
 
   it("não vincula a ficha sem imóvel e não inclui IMP-00007 na contenção", async () => {
     const f = fixture([project(24, null), project(7)]);
     expect(await f.month(24)).toMatchObject({ ok: false, reason: "not_linked" });
-    expect(await f.month(7)).toMatchObject({ ok: true, skippedProjects: [] });
+    expect(
+      await f.invoke(syncUpcomingReservations, { today: "2026-12-15", months: 3 }),
+    ).toMatchObject({ eligibleProjects: 0, skippedProjects: [] });
     expect(f.write).not.toHaveBeenCalled();
+    expect(mocks.get).not.toHaveBeenCalled();
   });
 
   it("ignora a chave global protegida solicitada por outra ficha e mantém as demais", async () => {
-    const f = fixture([project(7)]);
-    f.state.remote = [remote(300, 107), remote(555, 107)];
-    expect(await f.month(7, true)).toMatchObject({
+    const f = fixture([project(8)]);
+    f.state.remote = [remote(300, 108), remote(555, 108)];
+    expect(await f.month(8, true)).toMatchObject({
       skippedReservations: 1,
       imported: 1,
       issues: expect.arrayContaining([expect.objectContaining({ kind: "review" })]),
@@ -304,103 +459,43 @@ describe("C1 · sincronização com fontes isoladas", () => {
   );
 
   it("não atualiza reserva movida após a leitura nem anuncia sucesso no conflito", async () => {
-    const f = fixture([project(7)]);
-    f.state.rows = [row(555, 7)];
+    const f = fixture([project(8)]);
+    f.state.rows = [row(555, 8)];
     mocks.get
-      .mockImplementationOnce(async () => page([remote(555, 107)]))
+      .mockImplementationOnce(async () => page([remote(555, 108)]))
       .mockImplementationOnce(async () => {
         f.state.rows[0]!.implementation_id = id(15);
         return send({});
       });
-    expect(await f.month(7)).toMatchObject({ updated: 0, failed: 1 });
+    expect(await f.month(8)).toMatchObject({ updated: 0, failed: 1 });
     expect(f.write).toHaveBeenCalledWith("update", {
       id: id(455),
-      implementation_id: id(7),
+      implementation_id: id(8),
       central_reservation_id: id(555),
     });
   });
 
-  it("trata veto do trigger na janela final e permite retomada após reversão", async () => {
+  it("trata veto do trigger na janela final e mantém a espera pela reconciliação", async () => {
     const f = fixture([pilot[0]!]);
     f.state.scope = inactive;
     f.state.triggerError = true;
     expect(await f.month(15)).toMatchObject({ ok: false, reason: "under_review", removed: 0 });
     f.state.triggerError = false;
-    expect(await f.month(15)).toMatchObject({ ok: true, removed: 3 });
-  });
-
-  it("o lote global de proprietários não grava nem cria órfãos nas fichas em revisão", async () => {
-    const f = fixture([...pilot, project(7), project(24, null)]);
-    f.state.owners = [
-      {
-        id: id(830),
-        full_name: "Pessoa de teste",
-        properties: [{ property_id: id(115) }, { property_id: id(123) }, { property_id: id(107) }],
-      },
-    ];
-    expect(await f.invoke(importCentralOwners)).toMatchObject({
-      linkedProperties: 3,
-      skippedProjects: ["IMP-00015", "IMP-00023"],
-      created: 1,
-      linked: 1,
-    });
-    expect(f.saveOwner).toHaveBeenCalledOnce();
-    expect(f.rpc).toHaveBeenCalledWith(
-      "c1_import_owner",
-      expect.objectContaining({ p_implementation_id: id(7), p_core_property_id: id(107) }),
-    );
-  });
-
-  it("separa titular ausente, múltiplo e divergente, sem travar a ficha seguinte", async () => {
-    const f = fixture([
-      project(1),
-      project(2),
-      { ...project(3), core_owner_id: id(831) },
-      project(4),
-    ]);
-    f.state.owners = [
-      {
-        id: id(830),
-        full_name: "A",
-        properties: [102, 103, 104].map((n) => ({ property_id: id(n) })),
-      },
-      { id: id(831), full_name: "B", properties: [102, 115].map((n) => ({ property_id: id(n) })) },
-    ];
-    expect(await f.invoke(importCentralOwners)).toMatchObject({
-      unresolvedOwners: ["IMP-00001", "IMP-00002", "IMP-00003"],
-      skippedProjects: [],
-      linked: 1,
-    });
-    expect(f.saveOwner).toHaveBeenCalledOnce();
-    expect(f.rpc).toHaveBeenCalledWith(
-      "c1_import_owner",
-      expect.objectContaining({ p_implementation_id: id(4) }),
-    );
-  });
-
-  it("a ativação durante a leitura de proprietários impede o comando de associação", async () => {
-    const f = fixture([pilot[0]!]);
-    f.state.scope = inactive;
-    mocks.get.mockImplementationOnce(async () => {
-      f.state.scope = active;
-      return page([
-        { id: id(830), full_name: "Pessoa de teste", properties: [{ property_id: id(123) }] },
-      ]);
-    });
-    expect(await f.invoke(importCentralOwners)).toMatchObject({
-      skippedProjects: ["IMP-00015"],
-      created: 0,
-      linked: 0,
-    });
-    expect(f.saveOwner).not.toHaveBeenCalled();
+    // Mesmo após desligar, a RPC mantém o escopo enquanto a retomada estiver pendente.
+    f.state.scope = active;
+    expect(await f.month(15)).toMatchObject({ ok: false, reason: "under_review", removed: 0 });
+    expect(f.write).toHaveBeenCalledTimes(1);
+    expect(f.state.rows).toHaveLength(7);
   });
 
   it.each(["finance", "operations", "commercial", "viewer", "sem_perfil", "anon"])(
     "nega a importação de proprietários antes do Core · %s",
     async (role) => {
-      const f = fixture([project(7)]);
+      const f = fixture([project(8)]);
       f.state.role = role;
-      await expect(f.invoke(importCentralOwners)).rejects.toThrow("Acesso restrito");
+      await expect(f.invoke(importCentralOwners, { mode: "preview" })).rejects.toThrow(
+        "Acesso restrito",
+      );
       expect(mocks.get).not.toHaveBeenCalled();
     },
   );

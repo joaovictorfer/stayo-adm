@@ -68,6 +68,10 @@ describe("C1 · identidade e disponibilidade", () => {
     ok({ ...active, task_ids: null }),
     ok({ ...active, core_property_ids: [id(3), id(3)] }),
     ok({ ...active, implementation_ids: [] }),
+    ok({ ...active, implementation_ids: [id(1), id(1)] }),
+    ok({ ...active, implementation_ids: [id(1), id(2), id(3)] }),
+    ok({ ...active, implementation_ids: [id(1), id(2), id(3), id(4)] }),
+    ok({ ...active, core_property_ids: [id(3), id(4), id(3)] }),
   ])("recusa resultado indisponível ou inválido %#", async (answer) => {
     rpc.mockResolvedValue(answer);
     await expect(readReviewScope({ rpc })).rejects.toThrow(REVIEW_UNAVAILABLE);

@@ -1,4 +1,4 @@
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -72,8 +72,27 @@ function AgendaPage() {
   const shift = (n: number) => setDate((d) => view === "mes" ? addDaysISO(d.slice(0, 8) + "01", n > 0 ? 32 : -1).slice(0, 8) + "01" : addDaysISO(d, n));
 
   return <div className="space-y-5">
-    <AdminPageHeader eyebrow="Operação" title="Agenda operacional" description="Serviços, entradas e saídas de hóspedes organizados por dia e imóvel."
-      actions={<div className="flex flex-wrap gap-2"><SyncUpcomingButton /><Button onClick={() => { setEditing(null); setOpen(true); }}><Plus className="size-4" />Nova tarefa</Button></div>} />
+      <ReviewStatus review={review} />
+      <AdminPageHeader
+        eyebrow="Operação"
+        title="Agenda operacional"
+        description="Serviços, entradas e saídas de hóspedes organizados por dia e imóvel."
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <SyncUpcomingButton />
+            <Button
+              disabled={review.unavailable}
+              onClick={() => {
+                setEditing(null);
+                setOpen(true);
+              }}
+            >
+              <Plus className="size-4" />
+              Nova tarefa
+            </Button>
+          </div>
+        }
+      />
 
     {view !== "imovel" && <div className="flex flex-wrap items-center gap-2">
       <div className="flex items-center rounded-[var(--admin-radius)] border border-[var(--admin-border)] bg-[var(--admin-surface)]">
@@ -107,9 +126,38 @@ function AgendaPage() {
             <h2 className="font-[var(--stayo-font-display)] text-base">{view === "imovel" ? group : longDayLabel(group)}</h2>
             <small className="text-xs text-[var(--admin-muted)]">{items.length} {items.length === 1 ? "item" : "itens"}</small>
           </header>
-          <div className="max-h-[460px] overflow-y-auto divide-y divide-[var(--admin-border)]">{!items.length && <p className="p-5 text-xs text-muted-foreground">Nada previsto</p>}{sortItems(items).map((it) => it.kind === "move"
-            ? <MoveRow held={isUnderReview(review.data, { implementationId: it.move.implementationId })} key={it.move.id} m={it.move} onOpen={() => setArrival(it.move)} />
-            : <TaskRow held={isUnderReview(review.data, { implementationId: it.task.implementationId, corePropertyId: it.task.propertyId, taskId: it.task.id })} key={it.task.id} task={it.task} showDate={view === "imovel"} onEdit={() => { setEditing(it.task); setOpen(true); }} />)}</div>
+              <div className="max-h-[460px] overflow-y-auto divide-y divide-[var(--admin-border)]">
+                {!items.length && (
+                  <p className="p-5 text-xs text-muted-foreground">Nada previsto</p>
+                )}
+                {sortItems(items).map((it) =>
+                  it.kind === "move" ? (
+                    <MoveRow
+                      held={isUnderReview(review.data, {
+                        implementationId: it.move.implementationId,
+                      })}
+                      key={it.move.id}
+                      m={it.move}
+                      onOpen={() => setArrival(it.move)}
+                    />
+                  ) : (
+                    <TaskRow
+                      held={isUnderReview(review.data, {
+                        implementationId: it.task.implementationId,
+                        corePropertyId: it.task.propertyId,
+                        taskId: it.task.id,
+                      })}
+                      key={it.task.id}
+                      task={it.task}
+                      showDate={view === "imovel"}
+                      onEdit={() => {
+                        setEditing(it.task);
+                        setOpen(true);
+                      }}
+                    />
+                  ),
+                )}
+              </div>
         </section>)}</div>}
 
     <p className="text-xs text-[var(--admin-muted)]">Entradas e saídas vêm das reservas já importadas. Tarefas do Admin são editáveis; as do STAYO APP seguem em leitura até o corte.</p>
@@ -127,9 +175,17 @@ function MoveRow({ m, onOpen, held }: { m: Movement; held: boolean; onOpen: () =
   return <Button variant="ghost" onClick={onOpen} className={`${rowCls} h-auto whitespace-normal rounded-none`}>
     <span className={`grid size-9 place-items-center rounded-full ${out ? "bg-[var(--admin-warning-soft)] text-[var(--admin-warning)]" : "bg-[var(--admin-info-soft)] text-[var(--admin-primary)]"}`}><Icon className="size-4" aria-hidden /></span>
     <span className="min-w-0"><b className="block break-words text-sm">{out ? "Check-out" : "Check-in"} · {m.property}</b><small className="block break-words text-[var(--admin-muted)]">{m.guest ?? "Hóspede não informado"}</small></span>
-    <span>{held ? <ReviewNotice compact /> : m.turnover === "mesmo_dia" ? <AdminStatusBadge tone="danger">Virada no mesmo dia</AdminStatusBadge>
-      : m.turnover === "dia_seguinte" ? <AdminStatusBadge tone="warning">Entrada amanhã</AdminStatusBadge>
-      : <AdminStatusBadge tone="neutral">{out ? "Limpar" : "Receber"}</AdminStatusBadge>}</span>
+      <span>
+        {held ? (
+          <ReviewNotice compact />
+        ) : m.turnover === "mesmo_dia" ? (
+          <AdminStatusBadge tone="danger">Virada no mesmo dia</AdminStatusBadge>
+        ) : m.turnover === "dia_seguinte" ? (
+          <AdminStatusBadge tone="warning">Entrada amanhã</AdminStatusBadge>
+        ) : (
+          <AdminStatusBadge tone="neutral">{out ? "Limpar" : "Receber"}</AdminStatusBadge>
+        )}
+      </span>
   </Button>;
 }
 

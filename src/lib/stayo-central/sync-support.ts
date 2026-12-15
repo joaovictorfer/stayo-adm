@@ -13,6 +13,9 @@ export const emptySyncTotals = () => ({
   failed: 0,
   preserved: 0,
   protected: 0,
+  readFailures: 0,
+  writeFailures: 0,
+  authorizationFailures: 0,
   skippedProjects: [] as string[],
   skippedReservations: 0,
   issues: [] as SyncIssue[],
@@ -48,7 +51,20 @@ export const monthsFrom = (today: string, n: number) => Array.from({ length: n }
 
 export function addSyncTotals(target: SyncTotals, result: SyncTotals) {
   for (const key of ["imported", "updated", "found", "removed", "kept", "legacy", "failed", "preserved", "protected"] as const) target[key] += result[key];
+  target.readFailures += result.readFailures;
+  target.writeFailures += result.writeFailures;
+  target.authorizationFailures += result.authorizationFailures;
   target.skippedProjects.push(...result.skippedProjects);
   target.skippedReservations += result.skippedReservations;
   target.issues.push(...result.issues);
+}
+
+export function syncAccessDenied(error: unknown) {
+  if (!error || typeof error !== "object") return false;
+  return (
+    ("code" in error &&
+      ["42501", "PGRST301", "PGRST302", "PGRST303"].includes(String(error.code))) ||
+    ("kind" in error && (error.kind === "unauthorized" || error.kind === "forbidden")) ||
+    ("status" in error && (error.status === 401 || error.status === 403))
+  );
 }

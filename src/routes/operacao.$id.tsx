@@ -1,4 +1,4 @@
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
@@ -108,7 +108,9 @@ function OperationTaskDetailPage() {
           <Field
             label="Status"
             value={
-              held ? (
+              review.unavailable ? (
+                <ReviewStatus review={review} />
+              ) : held ? (
                 <ReviewNotice compact />
               ) : (
                 <StatusField

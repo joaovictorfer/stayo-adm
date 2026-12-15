@@ -1,4 +1,4 @@
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
 import { PayoutAdjustmentsHistory } from "../components/implantacao/ficha/PayoutAdjustmentsHistory";
 import { isPropertyOperating } from '@/lib/property-operation';
@@ -463,7 +463,7 @@ function ImplementationDetailPage() {
       ) : !implementation ? (
         <NotFoundPanel message="Implantação não encontrada" />
       ) : wizardStep && review.isPending ? (
-        <DetailSkeleton />
+        <ReviewStatus review={review} />
       ) : wizardStep && !registrationLocked ? (
         <OpportunityJourney
           implementation={implementation}
@@ -592,14 +592,7 @@ function ImplementationDetailPage() {
           </header>
 
           {underReview && <ReviewNotice />}
-          {review.isError && (
-            <p role="alert" className="text-sm">
-              Não foi possível conferir o vínculo.{" "}
-              <Button variant="link" onClick={() => void review.refetch()}>
-                Tentar novamente
-              </Button>
-            </p>
-          )}
+          <ReviewStatus review={review} />
           <FichaNav
             current={section}
             onChange={goSection}
@@ -622,12 +615,15 @@ function ImplementationDetailPage() {
                     {
                       section: "imovel",
                       label: "Imóvel",
-                      status: underReview
-                        ? "Vínculo em revisão"
-                        : propertyPendencyCount
-                          ? `${propertyPendencyCount} ${propertyPendencyCount === 1 ? "pendência" : "pendências"} em aberto`
-                          : "Dados principais completos",
-                      tone: underReview || propertyPendencyCount ? "warn" : "ok",
+                      status: review.unavailable
+                        ? "Vínculo a conferir"
+                        : underReview
+                          ? "Vínculo em revisão"
+                          : propertyPendencyCount
+                            ? `${propertyPendencyCount} ${propertyPendencyCount === 1 ? "pendência" : "pendências"} em aberto`
+                            : "Dados principais completos",
+                      tone:
+                        review.unavailable || underReview || propertyPendencyCount ? "warn" : "ok",
                     },
                     { section: "implantacao", label: "Implantação", status: itemsQuery.isPending || inventoryQ.isPending ? "—" : items.length ? `${done} de ${items.length} ${items.length === 1 ? "item concluído" : "itens concluídos"}` : inventoryTotal ? `Inventário: ${inventoryAnswered} de ${inventoryTotal} respondidos` : "Sem itens", tone: items.length ? (readiness.pendingBlockers ? "danger" : done === items.length ? "ok" : "progress") : inventoryTotal ? (inventoryAnswered === inventoryTotal ? "ok" : "progress") : "muted" },
                     { section: "proprietario", label: "Proprietário", status: !implementation.ownerName ? "Não informado" : intakeSubmitted ? "Cadastro recebido" : "Cadastro aguardando", tone: !implementation.ownerName ? "warn" : intakeSubmitted ? "ok" : "warn" },
@@ -759,7 +755,9 @@ function ImplementationDetailPage() {
                 <div className="flex flex-col gap-4">
                   <PropertyHistory implementationId={implementation.id} property={propertyName} code={implementation.code} defaultPhase={implementation.status === 'ativo' ? 'operacao' : 'implantacao'} />
                   <Collapsible title="Etapas da implantação" summary="Preparação e conclusão das etapas">
-                    <ImplementationTimeline implementationId={implementation.id} />
+                    <fieldset disabled={registrationLocked} className="min-w-0">
+                      <ImplementationTimeline implementationId={implementation.id} />
+                    </fieldset>
                   </Collapsible>
                   <Collapsible
                     title="Avançado"

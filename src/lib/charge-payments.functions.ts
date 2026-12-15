@@ -148,28 +148,34 @@ export const checkChargePayment = createServerFn({ method: "POST" })
           paidAmount === p.amount_cents &&
           order.metadata?.stayo_charge_id === charge.id
         ) {
-          const { error: paidError } = await db
-            .from("stayo_charge_payments")
-            .update({ status: "paid", updated_at: new Date().toISOString() })
-            .eq("id", p.id);
+          // Uma única transação trava o pedido e a cobrança, valida a identidade
+          // persistida do provedor e registra os dois lados da confirmação.
+          const pendingClient = db as unknown as {
+            rpc(
+              name: "c1_confirm_charge",
+              args: { p_charge: string; p_payment: string; p_order: string; p_amount: number },
+            ): PromiseLike<{ error: unknown }>;
+          };
+          const { error: paidError } = await pendingClient.rpc("c1_confirm_charge", {
+            p_charge: charge.id,
+            p_payment: p.id,
+            p_order: p.provider_order_id,
+            p_amount: paidAmount,
+          });
           if (paidError) throw new Error("Não foi possível confirmar o pagamento.");
-          const { error: chargeError } = await db
-            .from("stayo_charges")
-            .update({
-              paid_at: new Date().toISOString(),
-              paid_method: p.method,
-              paid_amount_cents: p.amount_cents,
-            })
-            .eq("id", charge.id)
-            .is("paid_at", null);
-          if (chargeError) throw new Error("Não foi possível confirmar o pagamento.");
           return { paid: true, payment: null as PaymentView };
         }
-        if (order.status === "canceled" || order.status === "failed")
-          await db
+        if (order.status === "canceled" || order.status === "failed") {
+          const { error: statusError } = await db
             .from("stayo_charge_payments")
             .update({ status: order.status, updated_at: new Date().toISOString() })
-            .eq("id", p.id);
+            .eq("id", p.id)
+            .eq("charge_id", charge.id)
+            .eq("status", "pending")
+            .select("id")
+            .single();
+          if (statusError) throw new Error("Não foi possível verificar o pagamento.");
+        }
       }
       await recheckCharge(data.token, charge);
       return { paid: false, payment: view(pending[0]) };

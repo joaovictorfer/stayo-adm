@@ -1,0 +1,263 @@
+// Isolated transport for the exact cron handler. No external URL, key, account or fixture is read.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { runInNewContext } from "node:vm";
+import { randomUUID } from "node:crypto";
+import ts from "typescript";
+import { createClient } from "@supabase/supabase-js";
+
+export const main = "e10184905c807ee7f941e59423ba8c401e231cc9";
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const deps = createRequire(import.meta.url);
+const host = "https://job.invalid";
+const tables = new Set([
+  "implementation_projects",
+  "implementation_contract_conditions",
+  "payout_reservations",
+  "payout_transfers",
+  "op_tasks",
+]);
+
+// The Supabase client builds the real PostgREST request. Translate only the subset used by
+// sync.server into parameterized SQL. Each call commits independently, with the actual role.
+// SQL errors go back to the handler. An unexpected protocol change fails the test.
+async function execute(tx, url, method, body) {
+  if (url.pathname === "/rest/v1/rpc/c1_review_scope" && method === "POST") {
+    return (await tx`select public.c1_review_scope() as scope`)[0].scope;
+  }
+  const table = url.pathname.slice("/rest/v1/".length);
+  assert.ok(tables.has(table), "unexpected database request " + table);
+  const where = [tx`true`];
+  const fields = url.searchParams.get("select") ?? "*";
+  const limit = Number(url.searchParams.get("limit") ?? 1000);
+  for (const [key, value] of url.searchParams) {
+    if (["select", "limit"].includes(key)) continue;
+    if (value === "not.is.null") where.push(tx`${tx(key)} is not null`);
+    else {
+      assert.ok(value.startsWith("eq."));
+      where.push(tx`${tx(key)} = ${value.slice(3)}`);
+    }
+  }
+  const filter = where.reduce((a, b) => tx`${a} and ${b}`);
+  if (method === "GET") {
+    const rows = await tx`select to_jsonb(r) as row from (
+      select ${fields === "*" ? tx`*` : tx(fields.split(","))} from ${tx(table)}
+       where ${filter} order by 1 limit ${limit}
+    ) r`;
+    return rows.map((r) => r.row);
+  }
+  assert.equal(table, "payout_reservations");
+  // An accidental table-wide change in the handler must not look like a successful test.
+  if (method !== "POST") assert.ok(where.length > 1);
+  if (method === "DELETE") return tx`delete from payout_reservations where ${filter} returning id`;
+  const value = JSON.parse(body);
+  if (Array.isArray(value.missing_amounts))
+    value.missing_amounts = tx.array(value.missing_amounts, 25);
+  if (method === "POST") return tx`insert into payout_reservations ${tx(value)} returning id`;
+  assert.equal(method, "PATCH");
+  return tx`update payout_reservations set ${tx(value)} where ${filter} returning id`;
+}
+
+function supabase(db, counters, operations = false) {
+  return createClient(host, "synthetic", {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: {
+      fetch: async (input, init) => {
+        const url = new URL(input);
+        counters.calls++;
+        try {
+          assert.equal(url.origin, host);
+          assert.ok(url.pathname.startsWith("/rest/v1/"));
+          if (url.pathname.endsWith("c1_review_scope")) counters.scopes++;
+          if (url.pathname.endsWith("payout_reservations") && init.method !== "GET")
+            counters.writes++;
+          const rows = await db.begin(async (tx) => {
+            if (operations) {
+              await tx`set local role authenticated`;
+              await tx`select set_config('request.jwt.claim.sub',fixture_id('operations')::text,true)`;
+            } else await tx`set local role service_role`;
+            return execute(tx, url, init.method, init.body);
+          });
+          const single = new Headers(init.headers).get("accept")?.includes("vnd.pgrst.object");
+          if (single) assert.equal(rows.length, 1);
+          return Response.json(single ? rows[0] : rows);
+        } catch (error) {
+          if (!error.severity) counters.protocol.push(error.message);
+          else counters.pgErrors.push(error.code);
+          return Response.json({ message: error.message, code: error.code }, { status: 400 });
+        }
+      },
+    },
+  });
+}
+
+// Use TypeScript as the loader so main is read straight from its reviewed Git object.
+// The only integration seams are the database transport above, synthetic Core and the clock.
+// All modules reachable from the entry point must be local or explicitly permitted.
+function loadHandler(baseline, client, core, secret) {
+  class JobDate extends Date {
+    constructor(...params) {
+      super(...(params.length ? params : ["2026-12-15T15:00:00Z"]));
+    }
+  }
+  const modules = new Map([
+    ["src/lib/stayo-central/http.server", { createCentralHttp: () => core }],
+    ["src/integrations/supabase/client.server", { supabaseAdmin: client }],
+  ]);
+  const sandbox = {
+    Date: JobDate,
+    Request,
+    Response,
+    Buffer,
+    URL,
+    Intl,
+    process: { env: { LOVABLE_CRON_SECRET: secret, STAYO_API_TOKEN: "synthetic" } },
+  };
+  function load(name) {
+    if (modules.has(name)) return modules.get(name);
+    if (["zod", "node:crypto", "@tanstack/react-router"].includes(name)) return deps(name);
+    assert.match(name, /^src\/[a-zA-Z0-9.\/-]+$/);
+    const file = name + ".ts";
+    const source = baseline
+      ? execFileSync("git", ["show", main + ":" + file], { cwd: root, encoding: "utf8" })
+      : readFileSync(join(root, file), "utf8");
+    const js = ts.transpileModule(source, {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+      },
+    }).outputText;
+    const out = {};
+    modules.set(name, out);
+    const requireLocal = (path) =>
+      load(
+        path.startsWith(".") ? normalize(join(dirname(name), path)) : path.replace(/^@\//, "src/"),
+      );
+    runInNewContext(js, { ...sandbox, exports: out, require: requireLocal }, { filename: file });
+    return out;
+  }
+  // Do not charge Git or compilation time to either variant.
+  const { syncProjectMonth } = load("src/lib/stayo-central/sync.server");
+  const post = load("src/routes/api/public/jobs/sync-reservations").Route.options.server.handlers
+    .POST;
+  return { syncProjectMonth, post };
+}
+
+function syntheticCore(stays, counters) {
+  const byID = new Map(stays.map((row) => [row.id, row]));
+  const reply = (data) => ({ ok: true, data: { data } });
+  return {
+    get: async (path, _schema, params) => {
+      counters.core++;
+      if (path === "/admin/reservations") {
+        const property = params.property_id;
+        counters.projects.push(property);
+        return reply({
+          items: stays.filter((r) => r.property_id === property),
+          page: { has_more: false },
+        });
+      }
+      const match = path.match(/^\/admin\/reservations\/([a-f\d-]+)\/statement$/);
+      const row = byID.get(match?.[1] ?? path.replace(/^\/finance\/receivables\//, ""));
+      if (!row) {
+        counters.protocol.push("unexpected Core request");
+        return { ok: false, kind: "not_found" };
+      }
+      if (match)
+        return reply({
+          reservation: { id: row.id },
+          property: { id: row.property_id },
+          titular_guest: {
+            status: "resolved",
+            name: "Sintético",
+            document_visibility: "sensitive_scope",
+            document_status: "non_cpf_document",
+            cpf: null,
+            document: "SYNTHETIC",
+            identity: { version: 1, source: "reservation", source_id: row.id },
+          },
+        });
+      return reply({
+        reservation_id: row.id,
+        financial_completeness: "complete",
+        field_status: {
+          gross: "known",
+          cleaning: "confirmed_zero",
+          channel_commission: "confirmed_zero",
+        },
+        values: {
+          gross: { cents: row.amount },
+          cleaning: { cents: 0 },
+          channel_commission: { cents: 0 },
+        },
+        missing_fields: [],
+        direct_payout: { payout_status: "not_applicable" },
+      });
+    },
+  };
+}
+
+export function job(db, baseline, stays) {
+  const counters = {};
+  const secret = randomUUID();
+  const { post } = loadHandler(
+    baseline,
+    supabase(db, counters),
+    syntheticCore(stays, counters),
+    secret,
+  );
+  const path = host + "/api/public/jobs/sync-reservations";
+  return async () => {
+    Object.assign(counters, {
+      calls: 0,
+      scopes: 0,
+      writes: 0,
+      core: 0,
+      projects: [],
+      protocol: [],
+      pgErrors: [],
+    });
+    assert.equal((await post({ request: new Request(path, { method: "POST" }) })).status, 401);
+    assert.equal(counters.calls + counters.core, 0);
+    const request = new Request(path, {
+      method: "POST",
+      headers: { authorization: "Bearer " + secret },
+    });
+    const start = performance.now();
+    const response = await post({ request });
+    const ms = Math.round((performance.now() - start) * 10) / 10;
+    assert.deepEqual(counters.protocol, []);
+    return { ms, status: response.status, ...counters, result: await response.json() };
+  };
+}
+
+/** Exercise the monthly writer as operations. Run only inside the harness transaction. */
+export async function operationsMonth(db, baseline, stays, project) {
+  const counters = {
+    calls: 0,
+    scopes: 0,
+    writes: 0,
+    core: 0,
+    projects: [],
+    protocol: [],
+    pgErrors: [],
+  };
+  const client = supabase(db, counters, true);
+  const core = syntheticCore(stays, counters);
+  const { syncProjectMonth } = loadHandler(baseline, client, core, randomUUID());
+  const visibility = await client
+    .from("payout_transfers")
+    .select("competence")
+    .eq("implementation_id", project.id);
+  assert.equal(visibility.error, null);
+  assert.deepEqual(visibility.data, []);
+  const result = await syncProjectMonth({ supabase: client }, core, project, "2027-01");
+  assert.deepEqual(counters.protocol, []);
+  assert.deepEqual(counters.pgErrors, baseline ? [] : ["PT409"]);
+  assert.equal(result.updated, baseline ? 1 : 0);
+  assert.equal(result.protected, baseline ? 0 : 1);
+}

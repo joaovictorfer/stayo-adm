@@ -1,4 +1,4 @@
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -36,7 +36,7 @@ export function AppPropertyLinkCard({ implementation }: { implementation: Implem
     queryKey: ["app-link-availability"],
     queryFn: () => availFn(),
     staleTime: 60_000,
-    enabled: !held && !implementation.corePropertyId,
+    enabled: !review.unavailable && !held && !implementation.corePropertyId,
   });
   const [query, setQuery] = useState(`${implementation.condominiumName ?? ""} ${implementation.unit ?? ""}`.trim());
   const [state, setState] = useState<{ phase: "idle" | "searching" | "results" | "error"; items: AppPropertyCandidate[]; error?: string }>({ phase: "idle", items: [] });
@@ -48,21 +48,7 @@ export function AppPropertyLinkCard({ implementation }: { implementation: Implem
   const box = "rounded-[var(--radius-card)] border bg-white p-4 sm:p-5";
   const border = { borderColor: "var(--stayo-border)" };
 
-  if (review.isError)
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        Não foi possível conferir o vínculo.{" "}
-        <Button variant="link" onClick={() => void review.refetch()}>
-          Tentar novamente
-        </Button>
-      </p>
-    );
-  if (review.isPending)
-    return (
-      <p role="status" className="text-sm text-muted-foreground">
-        Conferindo vínculo…
-      </p>
-    );
+  if (review.unavailable) return <ReviewStatus review={review} />;
   if (held)
     return (
       <section className={box} style={border}>

@@ -1,4 +1,4 @@
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
 import { localISODate } from "@/lib/local-date";
 import { useQuery } from "@tanstack/react-query";
@@ -68,7 +68,14 @@ export function TaskBoard({ mode }: { mode: "tarefas" | "manutencao" }) {
     <div className="space-y-5">
       <AdminPageHeader eyebrow="Operação" title={mode === "tarefas" ? "Tarefas" : "Manutenção"}
         description={mode === "tarefas" ? "Rotinas de limpeza, vistoria e apoio por imóvel. Tarefas do Admin são editáveis; as do STAYO APP seguem em leitura." : "Chamados e reparos dos imóveis."}
-        actions={<Button onClick={() => openTask(null)}><Plus className="size-4" />Nova tarefa</Button>} />
+        actions={
+          <Button disabled={review.unavailable} onClick={() => openTask(null)}>
+            <Plus className="size-4" />
+            Nova tarefa
+          </Button>
+        }
+      />
+      <ReviewStatus review={review} />
       <div className="portfolio-metrics">
         <PortfolioMetric icon={ListChecks} value={pending ? "—" : base.filter((t) => !taskDone(t)).length} label="Em aberto" tone="info" />
         <PortfolioMetric icon={AlertTriangle} value={pending ? "—" : base.filter(late).length} label="Atrasadas" tone="warning" />

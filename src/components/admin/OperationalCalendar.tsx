@@ -1,4 +1,4 @@
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Brush, CalendarDays, Check, ChevronLeft, ChevronRight, Users, Building2 } from "lucide-react";
@@ -68,7 +68,8 @@ export function OperationalCalendar() {
   const month = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(dateValue(start));
   return <div className="space-y-5">
     <AdminPageHeader eyebrow="Operação" title="Calendário operacional" actions={<SyncUpcomingButton />} />
-    <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+      <ReviewStatus review={review} />
+      <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         <Button variant="outline" size="icon" aria-label="Período anterior" onClick={() => setStart(addDaysISO(start, -14))}><ChevronLeft className="size-4" /></Button>
         <Popover open={periodPicker} onOpenChange={setPeriodPicker}><PopoverTrigger asChild><Button variant="outline" className="capitalize"><CalendarDays className="size-4" />{month}</Button></PopoverTrigger><PopoverContent className="w-auto p-0"><Calendar locale={ptBR} mode="single" selected={dateValue(start)} onSelect={(d) => { if (d) { setStart(toISO(d)); setPeriodPicker(false); } }} className="pointer-events-auto" /></PopoverContent></Popover>
@@ -90,7 +91,9 @@ export function OperationalCalendar() {
                       <div className="op-calendar-property" style={{ gridRow: row, gridColumn: 1 }}>
                         <strong className="break-words">{p.property}</strong>
                         <small>{p.code}</small>
-                        {isUnderReview(review.data, { implementationId: p.id }) ? (
+                        {review.unavailable ? (
+                          <small>A conferir</small>
+                        ) : isUnderReview(review.data, { implementationId: p.id }) ? (
                           <ReviewNotice compact />
                         ) : (
                           <AdminStatusBadge
@@ -143,42 +146,45 @@ export function OperationalCalendar() {
               />
       <div className="space-y-2"><AdminStatusBadge tone={window.kind === "out_in" ? "danger" : "info"}>{window.kind === "out_in" ? "Out-in" : window.kind === "flexivel" ? "Limpeza flexível" : "Sem próxima entrada"}</AdminStatusBadge><p className="text-sm">{window.kind === "out_in" ? `Saída e próxima entrada em ${dm(window.start)}. Limpeza obrigatória no intervalo entre hóspedes.` : window.end ? `Limpeza entre ${dm(window.start)} e ${dm(window.end)}. Próxima reserva: ${window.next?.guest}.` : `Limpeza a partir de ${dm(window.start)}. Não há outra entrada nas reservas importadas.`}</p></div>
       {task ? <div className="space-y-3 border-t border-border pt-4"><h3 className="flex items-center gap-2 text-sm font-semibold"><Brush className="size-4" />Rotina de limpeza</h3><p className="text-xs text-muted-foreground">{task.staff.length ? task.staff.join(", ") : "Sem profissional vinculado"}</p>
-                  {!held && task.status !== "concluida" && task.status !== "cancelada" && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Popover open={picker} onOpenChange={setPicker}>
-                        <PopoverTrigger asChild>
-                          <Button variant="outline">
-                            <CalendarDays className="size-4" />
-                            {dm(cleaningDate)}
-                          </Button>
-                        </PopoverTrigger>
-                        <PopoverContent className="pointer-events-auto w-auto p-0">
-                          <Calendar
-                            locale={ptBR}
-                            mode="single"
-                            selected={dateValue(cleaningDate)}
-                            defaultMonth={dateValue(cleaningDate)}
-                            disabled={(d) => !validCleaningDate(window, toISO(d))}
-                            onSelect={(d) => {
-                              if (d) {
-                                setCleaningDate(toISO(d));
-                                setPicker(false);
-                              }
-                            }}
-                            className="pointer-events-auto"
-                          />
-                        </PopoverContent>
-                      </Popover>
-                      <Button
-                        disabled={save.isPending || !validCleaningDate(window, cleaningDate)}
-                        onClick={() => save.mutate()}
-                      >
-                        {save.isPending ? "Salvando…" : "Salvar dia da limpeza"}
-                      </Button>
-                    </div>
-                  )}
+                  {!review.unavailable &&
+                    !held &&
+                    task.status !== "concluida" &&
+                    task.status !== "cancelada" && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Popover open={picker} onOpenChange={setPicker}>
+                          <PopoverTrigger asChild>
+                            <Button variant="outline">
+                              <CalendarDays className="size-4" />
+                              {dm(cleaningDate)}
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent className="pointer-events-auto w-auto p-0">
+                            <Calendar
+                              locale={ptBR}
+                              mode="single"
+                              selected={dateValue(cleaningDate)}
+                              defaultMonth={dateValue(cleaningDate)}
+                              disabled={(d) => !validCleaningDate(window, toISO(d))}
+                              onSelect={(d) => {
+                                if (d) {
+                                  setCleaningDate(toISO(d));
+                                  setPicker(false);
+                                }
+                              }}
+                              className="pointer-events-auto"
+                            />
+                          </PopoverContent>
+                        </Popover>
+                        <Button
+                          disabled={save.isPending || !validCleaningDate(window, cleaningDate)}
+                          onClick={() => save.mutate()}
+                        >
+                          {save.isPending ? "Salvando…" : "Salvar dia da limpeza"}
+                        </Button>
+                      </div>
+                    )}
         {!validCleaningDate(window, task.date) && <p className="text-sm text-destructive">A data da limpeza precisa ser revista: está fora do intervalo disponível.</p>}
-                  <fieldset disabled={held} className="min-w-0">
+                  <fieldset disabled={review.unavailable || held} className="min-w-0">
                     <OpTaskExecution taskId={task.id} />
                   </fieldset>
       </div> : <p className="flex items-center gap-2 text-sm text-muted-foreground"><Users className="size-4" />Não há rotina vinculada a esta saída.</p>}

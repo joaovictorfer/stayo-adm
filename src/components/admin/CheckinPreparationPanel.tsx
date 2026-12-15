@@ -1,4 +1,4 @@
-import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -62,6 +62,7 @@ export function CheckinPreparationPanel() {
   const stays = (data.data?.stays ?? []).filter((s) => properties.has(s.implementationId));
   const counts = { chegadas: staysForDay(stays, date, "chegadas").length, saidas: staysForDay(stays, date, "saidas").length, em_casa: staysForDay(stays, date, "em_casa").length,
     pronto: [...properties.values()].filter(p => p.status.state === "pronto").length, sujo: [...properties.values()].filter(p => p.status.state === "sujo").length, todos: properties.size };
+  const count = (n: number) => (review.unavailable ? {} : { count: n });
   const propertyTab = tab === "pronto" || tab === "sujo" || tab === "todos";
   const term = search.trim().toLocaleLowerCase("pt-BR");
   const matches = (value: string) => value.toLocaleLowerCase("pt-BR").includes(term);
@@ -82,16 +83,42 @@ export function CheckinPreparationPanel() {
   };
   return <div className="space-y-5">
     <AdminPageHeader eyebrow="Operação · STAYO" title="Resumo operacional" description={longDayLabel(date)} actions={<SyncUpcomingButton />} />
-    <div className="flex flex-wrap items-center justify-between gap-3 border-y border-border py-3">
+      <ReviewStatus review={review} />
+      <div className="flex flex-wrap items-center justify-between gap-3 border-y border-border py-3">
       <div className="flex flex-wrap items-center gap-2"><div className="flex gap-1 rounded-md bg-muted p-1"><Button size="sm" variant={date === today ? "default" : "ghost"} onClick={() => setDate(today)}>Hoje</Button><Button size="sm" variant={date === tomorrow ? "default" : "ghost"} onClick={() => setDate(tomorrow)}>Amanhã</Button></div><BrazilianDateInput aria-label="Dia da preparação" className="admin-input h-9 w-36 px-2 text-sm" value={date} onValueChange={(value) => { if (value) setDate(value); }} /></div>
       <div className="flex w-full items-center gap-2 sm:w-auto"><div className="min-w-0 flex-1 sm:w-64"><CompactSearch value={search} onChange={setSearch} placeholder="Buscar imóvel ou hóspede" /></div><div className="flex shrink-0 gap-1"><Button size="icon" variant={layout === "grid" ? "secondary" : "ghost"} aria-label="Visualização em cartões" aria-pressed={layout === "grid"} title="Cartões" onClick={() => setLayout("grid")}><LayoutGrid className="size-4" /></Button><Button size="icon" variant={layout === "list" ? "secondary" : "ghost"} aria-label="Visualização em lista" aria-pressed={layout === "list"} title="Lista" onClick={() => setLayout("list")}><List className="size-4" /></Button></div></div>
     </div>
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-      <PortfolioMetric icon={LogIn} value={loading || failed ? "—" : counts.chegadas} label="Chegadas no dia" tone="success" />
-      <PortfolioMetric icon={LogOut} value={loading || failed ? "—" : counts.saidas} label="Saídas no dia" tone="warning" />
-      <PortfolioMetric icon={BedDouble} value={loading || failed ? "—" : counts.em_casa} label="Hospedagens no dia" tone="info" />
-      <PortfolioMetric icon={Sparkles} value={board.isPending || board.isError ? "—" : counts.pronto} label="Limpos · hoje" tone="success" />
-      <PortfolioMetric icon={Brush} value={board.isPending || board.isError ? "—" : counts.sujo} label="Sujos · hoje" tone="warning" />
+        <PortfolioMetric
+          icon={LogIn}
+          value={review.unavailable || loading || failed ? "—" : counts.chegadas}
+          label="Chegadas no dia"
+          tone="success"
+        />
+        <PortfolioMetric
+          icon={LogOut}
+          value={review.unavailable || loading || failed ? "—" : counts.saidas}
+          label="Saídas no dia"
+          tone="warning"
+        />
+        <PortfolioMetric
+          icon={BedDouble}
+          value={review.unavailable || loading || failed ? "—" : counts.em_casa}
+          label="Hospedagens no dia"
+          tone="info"
+        />
+        <PortfolioMetric
+          icon={Sparkles}
+          value={review.unavailable || board.isPending || board.isError ? "—" : counts.pronto}
+          label="Limpos · hoje"
+          tone="success"
+        />
+        <PortfolioMetric
+          icon={Brush}
+          value={review.unavailable || board.isPending || board.isError ? "—" : counts.sujo}
+          label="Sujos · hoje"
+          tone="warning"
+        />
     </div>
       {[...properties.keys()].some(held) && (
         <p role="status" className="text-sm text-[var(--admin-warning)]">
@@ -99,7 +126,38 @@ export function CheckinPreparationPanel() {
           rotinas.
         </p>
       )}
-    <ModuleTabs value={tab} onChange={setTab} options={[{ value: "chegadas", label: "Chegadas", count: counts.chegadas }, { value: "saidas", label: "Saídas", count: counts.saidas }, { value: "em_casa", label: "Em casa", count: counts.em_casa }, { value: "pronto", label: "Limpos", count: counts.pronto }, { value: "sujo", label: "Sujos", count: counts.sujo }, { value: "todos", label: "Todos os imóveis", count: counts.todos }]} />
+      <ModuleTabs
+        value={tab}
+        onChange={setTab}
+        options={[
+          {
+            value: "chegadas",
+            label: "Chegadas",
+            ...count(counts.chegadas),
+          },
+          {
+            value: "saidas",
+            label: "Saídas",
+            ...count(counts.saidas),
+          },
+          {
+            value: "em_casa",
+            label: "Em casa",
+            ...count(counts.em_casa),
+          },
+          {
+            value: "pronto",
+            label: "Limpos",
+            ...count(counts.pronto),
+          },
+          { value: "sujo", label: "Sujos", ...count(counts.sujo) },
+          {
+            value: "todos",
+            label: "Todos os imóveis",
+            ...count(counts.todos),
+          },
+        ]}
+      />
     <p className="text-xs text-muted-foreground">{propertyTab ? `Situação de limpeza em ${dm(today)} · ${shownProperties.length} imóveis` : `Hospedagens previstas · ${shownStays.length} reservas · chegadas e saídas incluídas em “Em casa”`}</p>
     {loading ? <p role="status" className="py-10 text-sm text-muted-foreground">Carregando operação…</p> : failed ? <p role="alert" className="text-sm text-destructive">Não foi possível carregar a operação.<Button variant="link" onClick={() => { void data.refetch(); void board.refetch(); }}>Tentar novamente</Button></p> : (propertyTab ? !shownProperties.length : !shownStays.length) ? <AdminEmptyState icon={propertyTab ? Brush : BedDouble} title={propertyTab ? "Nenhum imóvel neste filtro" : "Nenhuma reserva neste dia"} description="" /> : <div className={layout === "grid" ? "grid items-start gap-4 xl:grid-cols-2" : "grid gap-3"}>
       {layout === "list" ? (propertyTab ? shownProperties.map(p => ({ p, stay: null as CalendarStay | null })) : shownStays.flatMap(stay => { const p = properties.get(stay.implementationId); return p ? [{ p, stay }] : []; })).map(({ p, stay }) => {
@@ -107,7 +165,9 @@ export function CheckinPreparationPanel() {
         return <article key={stay?.id ?? p.id} data-reservation-id={stay?.id} className="grid items-center gap-3 border-b border-border py-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
           <div className="min-w-0"><h2 className="break-words font-[var(--stayo-font-display)] text-base font-semibold">{p.property}</h2><div className="mt-2">{facts(p.id)}</div></div>
                     <div className="space-y-2">
-                      {held(p.id) ? (
+                      {review.unavailable ? (
+                        <span>A conferir</span>
+                      ) : held(p.id) ? (
                         <ReviewNotice compact />
                       ) : (
                         <AdminStatusBadge tone={stateInfo[p.status.state].tone}>
@@ -135,7 +195,7 @@ export function CheckinPreparationPanel() {
                       <Button
                         size="sm"
                         variant="ghost"
-                        disabled={held(p.id)}
+                        disabled={review.unavailable || held(p.id)}
                         onClick={() => setCleaning(p)}
                       >
                         <Sparkles className="size-4" />
@@ -163,7 +223,9 @@ export function CheckinPreparationPanel() {
                           {p.property}
                         </h2>
                         <p className="mb-2 text-xs text-muted-foreground">{p.code}</p>
-                        {held(p.id) ? (
+                        {review.unavailable ? (
+                          <span>A conferir</span>
+                        ) : held(p.id) ? (
                           <ReviewNotice compact />
                         ) : (
                           <AdminStatusBadge tone={stateInfo[p.status.state].tone}>
@@ -179,7 +241,7 @@ export function CheckinPreparationPanel() {
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={held(p.id)}
+                        disabled={review.unavailable || held(p.id)}
                         onClick={() => setCleaning(p)}
                       >
                         <Sparkles className="size-4" />
@@ -231,7 +293,9 @@ export function CheckinPreparationPanel() {
                             <AdminStatusBadge tone="neutral">
                               {s.channel || "Canal não informado"}
                             </AdminStatusBadge>
-                            {held(p.id) ? (
+                            {review.unavailable ? (
+                              <span>A conferir</span>
+                            ) : held(p.id) ? (
                               <ReviewNotice compact />
                             ) : (
                               <AdminStatusBadge tone={status.tone}>

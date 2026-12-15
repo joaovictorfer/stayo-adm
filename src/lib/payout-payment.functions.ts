@@ -98,22 +98,9 @@ export const finalizePayoutPayment = createServerFn({ method: "POST" }).middlewa
         },
       );
       if (saveError) {
-        // Resposta perdida ou ativação durante o upload não autoriza apagar evidência.
+        // Uma resposta perdida pode esconder uma baixa já persistida. Preservar o
+        // arquivo e a reserva de execução até conciliar, sem compensação destrutiva.
         if (isReviewError(saveError)) throw new Error("Vínculo em revisão");
-        const { data: latest, error: readError } = await context.supabase
-          .from("payout_payment_requests")
-          .select("implementation_id,transfer_id,receipt_path")
-          .eq("id", request.id)
-          .single();
-        if (
-          !readError &&
-          latest?.implementation_id === request.implementation_id &&
-          !latest.transfer_id &&
-          !latest.receipt_path
-        ) {
-          await checkPayoutScope(context.supabase, latest.implementation_id);
-          await bucket.remove([path]);
-        }
         throw new Error(saveError.message);
       }
       return { transferId };

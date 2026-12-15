@@ -15,6 +15,7 @@
  * 0015 contra o banco real) exatamente para isso.
  */
 
+import { saveOwnerFile, removeOwnerFile } from "../c1-assets.functions";
 import { getSupabaseBrowserClient, isSupabaseConfigured } from "./supabase-client";
 
 const BUCKET = "owner-attachments";
@@ -91,37 +92,13 @@ export async function uploadOwnerAttachment(params: {
   category: string;
   file: File;
 }): Promise<Attachment> {
-  const client = getSupabaseBrowserClient();
-  if (!client) throw new Error("Supabase não configurado");
-
-  const folder = params.implementationId
-    ? `${params.ownerId}/${params.implementationId}`
-    : params.ownerId;
-  const storagePath = `${folder}/${crypto.randomUUID()}-${params.file.name}`;
-  const { error: uploadError } = await client.storage.from(BUCKET).upload(storagePath, params.file);
-  if (uploadError) throw uploadError;
-
-  const {
-    data: { user },
-  } = await client.auth.getUser();
-
-  const { data, error } = await client
-    .from("attachments")
-    .insert({
-      owner_id: params.ownerId,
-      implementation_id: params.implementationId,
-      owner_task_id: params.ownerTaskId,
-      storage_path: storagePath,
-      category: params.category,
-      mime_type: params.file.type || "application/octet-stream",
-      size_bytes: params.file.size,
-      filename: params.file.name,
-      uploaded_by: user?.id ?? null,
-    })
-    .select()
-    .single<AttachmentRow>();
-  if (error) throw error;
-  return attachmentFromRow(data);
+  const body = new FormData();
+  body.set("ownerId", params.ownerId);
+  if (params.implementationId) body.set("implementationId", params.implementationId);
+  if (params.ownerTaskId) body.set("ownerTaskId", params.ownerTaskId);
+  body.set("category", params.category);
+  body.set("file", params.file);
+  return attachmentFromRow(await saveOwnerFile({ data: body }));
 }
 
 /** URL assinada e temporária — o bucket nunca é público, nunca serve um caminho direto. */
@@ -140,17 +117,5 @@ export async function getAttachmentSignedUrl(
 
 /** Sempre pela API de Storage — `delete` cru em `storage.objects` é bloqueado pelo próprio Supabase. */
 export async function deleteOwnerAttachment(id: string, storagePath: string): Promise<void> {
-  const client = getSupabaseBrowserClient();
-  if (!client) throw new Error("Supabase não configurado");
-  const { data, error: lookupError } = await client
-    .from("attachments")
-    .select("storage_path")
-    .eq("id", id)
-    .single();
-  if (lookupError || !data || data.storage_path !== storagePath)
-    throw new Error("Não foi possível confirmar o anexo.");
-  const { error: storageError } = await client.storage.from(BUCKET).remove([data.storage_path]);
-  if (storageError) throw storageError;
-  const { error } = await client.from("attachments").delete().eq("id", id);
-  if (error) throw error;
+  await removeOwnerFile({ data: { id, storagePath } });
 }

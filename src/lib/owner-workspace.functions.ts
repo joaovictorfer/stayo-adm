@@ -8,12 +8,13 @@ import {
   assertNotUnderReview,
   isUnderReview,
   isReviewError,
+  readExternalScope,
   readReviewScope,
   REVIEW_MESSAGE,
   type ReviewScope,
 } from "./c1-review";
 import type { OwnerWorkspaceSnapshot } from '@/types/core';
-import { ownerMonthProjection } from './owner-workspace';
+import { ownerMonthProjection, publicChannel, publicReservationCode } from "./owner-workspace";
 import type { PayoutPdfReservation } from './pdf/payout-pdf';
 
 const idInput = z.object({ implementationId: z.string().uuid() });
@@ -57,7 +58,16 @@ async function buildWorkspace(
     return result;
   }
   const [rows, expenses, transfers, conditions, updates, inspections, steps, cases] = await Promise.all([
-    pages((a,b) => s.from('payout_reservations').select('id,reservation_code,channel,guest_name,guest_cpf,checkin_date,checkout_date,payout_flow,gross_cents,cleaning_cents,platform_fee_cents,owner_direct_cents,missing_amounts').eq('implementation_id', data.implementationId).order('id').range(a,b)),
+      pages((a, b) =>
+        s
+          .from("payout_reservations")
+          .select(
+            "id,reservation_code,channel,checkin_date,checkout_date,payout_flow,gross_cents,cleaning_cents,platform_fee_cents,owner_direct_cents,missing_amounts",
+          )
+          .eq("implementation_id", data.implementationId)
+          .order("id")
+          .range(a, b),
+      ),
     pages((a,b) => s.from('property_expenses').select('occurred_on,amount_cents,charged_to_owner').eq('implementation_id', data.implementationId).order('id').range(a,b)),
     pages((a,b) => s.from('payout_transfers').select('competence,amount_cents').eq('implementation_id', data.implementationId).order('id').range(a,b)),
     s.from('implementation_contract_conditions').select('administration_fee').eq('implementation_id', data.implementationId).maybeSingle(),
@@ -73,11 +83,18 @@ async function buildWorkspace(
   const fee = Number(conditions.data?.administration_fee ?? 20);
   const months = [...new Set([...rows.map(r => r.checkin_date.slice(0,7)), ...expenses.map(e => e.occurred_on.slice(0,7)), ...transfers.map(t => t.competence)])].sort().reverse();
   const p = project.data;
+  // The shared PDF engine accepts identity fields. Supply no guest information.
+  const financialRows = rows.map((row) => ({
+    ...row,
+    payout_flow: row.payout_flow as PayoutPdfReservation["payout_flow"],
+    guest_name: "",
+    guest_cpf: null,
+  }));
   const scope = await readReviewScope(s);
   assertNotUnderReview(scope, { implementationId: p.id, corePropertyId: p.core_property_id });
   for (const row of rows) assertNotUnderReview(scope, { reservationId: row.id });
   return { implementationId: p.id, propertyName: p.nickname || [p.condominium_name,p.unit].filter(Boolean).join(' ') || p.code, code: p.code, situation: p.operational_status, publishedAt: new Date().toISOString(), fee,
-    months: months.map(m => ownerMonthProjection(m, fee, rows as (PayoutPdfReservation & { id: string })[], expenses, transfers)),
+    months: months.map((m) => ownerMonthProjection(m, fee, financialRows, expenses, transfers)),
     history: [...updates.map(u => ({ id: u.id, title: u.title, date: u.event_date, category: 'Atualização', status: 'registrado' })),
       ...inspections.map(i => ({ id: i.id, title: `Vistoria · ${i.type}`, date: i.completed_at ?? i.scheduled_for ?? '', category: 'Vistoria', status: i.status })),
       ...steps.map(t=>({id:t.id,title:t.title,date:t.done_at??'',category:'Implantação',status:t.status})),
@@ -95,8 +112,93 @@ export const prepareOwnerWorkspace = createServerFn({ method: "POST" })
     return buildWorkspace(context.supabase, data);
   });
 
-const reservationSchema = z.object({ id: z.string().uuid(), code: z.string(), channel: z.string(), guestName: z.string(), cpfMasked: z.string().nullable(), identityPending: z.boolean().optional(), checkin: z.string(), checkout: z.string(), total: z.number().nullable(), stayo: z.number().nullable(), owner: z.number().nullable(), directReceipt: z.number().nullable(), directConfirmed: z.boolean() }).strict();
-const snapshotSchema = z.object({ implementationId: z.string().uuid(), propertyName: z.string(), code: z.string(), situation: z.string(), publishedAt: z.string().datetime(), fee: z.number().min(0).max(100), months: z.array(z.object({ competence: z.string(), reservations: z.array(reservationSchema), total: z.number().nullable(), ownerTotal: z.number().nullable(), airbnbReceived: z.number().nullable(), expenses: z.number(), transferred: z.number(), closingAmount: z.number().nullable(), balance: z.number().nullable() }).strict()), history: z.array(z.object({ id:z.string(), title:z.string(), date:z.string(), category:z.string(), status:z.string() }).strict()) }).strict();
+// Strip unrecognized legacy reservation fields on the server, before returning to a browser.
+const reservationSchema = z.object({
+  id: z.string().uuid(),
+  code: z.string().transform(publicReservationCode),
+  channel: z.string().transform(publicChannel),
+  checkin: z.string().date(),
+  checkout: z.string().date(),
+  total: z.number().nullable(),
+  stayo: z.number().nullable(),
+  owner: z.number().nullable(),
+  directReceipt: z.number().nullable(),
+  directConfirmed: z.boolean(),
+});
+const snapshotSchema = z
+  .object({
+    implementationId: z.string().uuid(),
+    propertyName: z.string(),
+    code: z.string(),
+    situation: z.string(),
+    publishedAt: z.string().datetime(),
+    fee: z.number().min(0).max(100),
+    months: z.array(
+      z
+        .object({
+          competence: z.string(),
+          reservations: z.array(reservationSchema),
+          total: z.number().nullable(),
+          ownerTotal: z.number().nullable(),
+          airbnbReceived: z.number().nullable(),
+          expenses: z.number(),
+          transferred: z.number(),
+          closingAmount: z.number().nullable(),
+          balance: z.number().nullable(),
+        })
+        .strict(),
+    ),
+    history: z.array(
+      z
+        .object({
+          id: z.string(),
+          title: z.string(),
+          date: z.string(),
+          category: z.string(),
+          status: z.string(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+
+// Keep free-form event titles available in the internal review only.
+function publicSnapshot(value: unknown) {
+  const snapshot = snapshotSchema.parse(value);
+  const history = snapshot.history.map(({ id, date, category, status }) => {
+    const label = ["Vistoria", "Implantação", "Compra", "Manutenção", "Higienização"].includes(
+      category,
+    )
+      ? category
+      : "Atualização";
+    const publicStatus = [
+      "concluido",
+      "completed",
+      "aberta",
+      "em_andamento",
+      "scheduled",
+      "agendada",
+      "in_progress",
+      "aguardando_entrega",
+      "parcial",
+      "recebido",
+      "pendencia",
+      "cancelado",
+      "cancelled",
+      "registrado",
+    ].includes(status)
+      ? status
+      : "registrado";
+    return {
+      id: z.string().uuid().parse(id),
+      date: z.string().date().parse(date.slice(0, 10)),
+      category: label,
+      title: label,
+      status: publicStatus,
+    };
+  });
+  return { ...snapshot, history };
+}
 
 export const publishOwnerWorkspace = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -104,37 +206,24 @@ export const publishOwnerWorkspace = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     setResponseHeader("Cache-Control", "private, no-store");
     await requirePublisher(context.supabase);
-    // Reject unmasked documents even if an administrative caller bypasses the review UI.
-    if (
-      data.snapshot.months.some((m) =>
-        m.reservations.some((r) => r.cpfMasked && !r.cpfMasked.includes("•")),
-      )
-    )
-      throw new Error("Documento deve permanecer protegido");
     const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
       b.toString(16).padStart(2, "0"),
     ).join("");
     const digest = await hash(token);
     const scope = await readReviewScope(context.supabase);
     if (inReview(scope, data.snapshot)) throw new Error(REVIEW_MESSAGE);
-    let snapshot = data.snapshot;
-    if (scope.active) {
-      // A prévia pode ter sido aberta antes da contenção. Releia a ficha com a sessão do publicador.
-      // A única edição permitida é omitir itens de histórico na revisão.
-      const current = await buildWorkspace(context.supabase, snapshot);
-      const selected = new Set(snapshot.history.map((item) => item.id));
-      const checked = snapshotSchema.parse({
-        ...current,
-        publishedAt: snapshot.publishedAt,
-        history: current.history.filter((item) => selected.has(item.id)),
-      });
-      if (JSON.stringify(checked) !== JSON.stringify(snapshotSchema.parse(snapshot))) {
-        throw new Error(
-          "Os dados da ficha mudaram. Atualize e confira a prévia antes de publicar.",
-        );
-      }
-      snapshot = checked;
+    // An old preview must never reintroduce another project's rows, even while inactive.
+    const current = await buildWorkspace(context.supabase, data.snapshot);
+    const selected = new Set(data.snapshot.history.map((item) => item.id));
+    const checked = snapshotSchema.parse({
+      ...current,
+      publishedAt: data.snapshot.publishedAt,
+      history: current.history.filter((item) => selected.has(item.id)),
+    });
+    if (JSON.stringify(checked) !== JSON.stringify(snapshotSchema.parse(data.snapshot))) {
+      throw new Error("Os dados da ficha mudaram. Atualize e confira a prévia antes de publicar.");
     }
+    const snapshot = publicSnapshot(checked);
     const r = await context.supabase.rpc("admin_publish_owner_workspace", {
       p_implementation_id: snapshot.implementationId,
       p_hash: digest,
@@ -178,10 +267,10 @@ export const readOwnerWorkspace = createServerFn({ method: "POST" })
       const r = await client.rpc("owner_workspace_resolve", { p_hash: await hash(data.token) });
       if (r.error) throw new Error("Não foi possível abrir o portal");
       if (!r.data) return null;
-      const snapshot = snapshotSchema.parse(r.data);
+      const snapshot = publicSnapshot(r.data);
       // Privileged storage signing is allowed only after the dedicated capability was verified.
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-      if (inReview(await readReviewScope(supabaseAdmin), snapshot)) return null;
+      if (inReview(await readExternalScope(supabaseAdmin), snapshot)) return null;
       const cover = await supabaseAdmin.rpc("implementation_effective_cover", {
         p_implementation_id: snapshot.implementationId,
       });
@@ -189,7 +278,7 @@ export const readOwnerWorkspace = createServerFn({ method: "POST" })
       const signed = path
         ? await supabaseAdmin.storage.from("implementation-covers").createSignedUrl(path, 600)
         : null;
-      if (inReview(await readReviewScope(supabaseAdmin), snapshot)) return null;
+      if (inReview(await readExternalScope(supabaseAdmin), snapshot)) return null;
       return { ...snapshot, coverUrl: signed?.data?.signedUrl ?? null };
     },
   );
@@ -197,20 +286,10 @@ export const readOwnerWorkspace = createServerFn({ method: "POST" })
 export const revealOwnerGuestCpf = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(tokenInput.extend({ reservationId: z.string().uuid() }))
-  .handler(async ({ data, context }) => {
+  .handler(async () => {
+    // Compatibility endpoint for an old client. Do not read a reservation or call the document RPC.
     setResponseHeader("Cache-Control", "private, no-store");
-    const r = await context.supabase.rpc("owner_workspace_guest_document", {
-      p_hash: await hash(data.token),
-      p_reservation_id: data.reservationId,
-    });
-    if (r.error) throw new Error("Entre com a conta autorizada deste imóvel para consultar o CPF");
-    if (!r.data) return null;
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    if (isUnderReview(await readReviewScope(supabaseAdmin), { reservationId: data.reservationId }))
-      return null;
-    return typeof r.data === "string"
-      ? r.data.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4")
-      : null;
+    return null;
   });
 
 export const readAccountOwnerWorkspace = createServerFn({ method: "POST" })
@@ -223,14 +302,19 @@ export const readAccountOwnerWorkspace = createServerFn({ method: "POST" })
       .select("role")
       .eq("id", context.userId)
       .maybeSingle();
-    if (account.error || !account.data || account.data.role === "representante_legal") return null;
+    if (
+      account.error ||
+      !account.data ||
+      !["titular", "coproprietario"].includes(account.data.role)
+    )
+      return null;
     const r = await context.supabase.rpc("owner_workspace_for_account", {
       p_implementation_id: data.implementationId,
     });
     if (r.error) throw new Error("Não foi possível consultar o portal publicado");
     if (!r.data) return null;
-    const snapshot = snapshotSchema.parse(r.data);
+    const snapshot = publicSnapshot(r.data);
     if (snapshot.implementationId !== data.implementationId) return null;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    return inReview(await readReviewScope(supabaseAdmin), snapshot) ? null : snapshot;
+    return inReview(await readExternalScope(supabaseAdmin), snapshot) ? null : snapshot;
   });
