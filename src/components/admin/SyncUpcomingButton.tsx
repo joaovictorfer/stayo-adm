@@ -13,19 +13,43 @@ export function SyncUpcomingButton() {
   const qc = useQueryClient();
   const silent = useRef(false);
   const [warning, setWarning] = useState<string | null>(null);
+  const [skipped, setSkipped] = useState<string | null>(null);
   const sync = useServerFn(syncUpcomingReservations);
   const run = useMutation({
     mutationFn: () => sync({ data: { today: localISODate(), months: 3 } }),
     onSuccess: (r) => {
-      if (silent.current) { silent.current = false; for (const k of ["op-cleaning", "op-tasks", "op-movements"]) qc.invalidateQueries({ queryKey: [k] }); if (r.failed) { sessionStorage.removeItem("stayo-sync-upcoming-at"); setWarning("Busca automática parcial; tente puxar novamente."); } else { setWarning(null); if (r.imported) toast.success(`${r.imported} reserva(s) nova(s) do Guia.`); } return; }
+      const omissions = [
+        r.skippedProjects?.length &&
+          `Fichas ignoradas por vínculo em revisão — ${r.skippedProjects.join(", ")}.`,
+        r.skippedReservations && `${r.skippedReservations} reserva(s) protegida(s) ignorada(s).`,
+      ].filter(Boolean);
+      setSkipped(omissions.join(" ") || null);
+      if (silent.current) {
+        silent.current = false;
+        for (const k of ["op-cleaning", "op-tasks", "op-movements"])
+          qc.invalidateQueries({ queryKey: [k] });
+        if (r.failed) {
+          sessionStorage.removeItem("stayo-sync-upcoming-at");
+          setWarning("Busca automática parcial. Tente novamente.");
+        } else {
+          setWarning(null);
+          if (r.imported) toast.success(`${r.imported} reserva(s) nova(s) do Guia.`);
+        }
+        return;
+      }
       for (const k of ["op-cleaning", "op-tasks", "op-movements"]) qc.invalidateQueries({ queryKey: [k] });
       const parts = [`${r.imported} nova(s)`, `${r.updated} atualizada(s)`];
       if (r.removed) parts.push(`${r.removed} removida(s) por cancelamento`);
-      if (r.failed) setWarning(`Busca parcial: ${r.failed} falha(s); registros anteriores preservados.`);
+      if (r.failed) setWarning(`Busca parcial com ${r.failed} falha(s). Confira as reservas.`);
       else { setWarning(null); toast.success(`Reservas de ${r.properties} imóvel(is): ${parts.join(", ")}.`); }
       if (r.kept) toast.warning(`${r.kept} reserva(s) com valor ajustado não está(ão) mais no Guia; revise nos repasses.`);
     },
-    onError: (e) => { sessionStorage.removeItem("stayo-sync-upcoming-at"); silent.current = false; setWarning((e as Error).message); },
+    onError: (e) => {
+      setSkipped(null);
+      sessionStorage.removeItem("stayo-sync-upcoming-at");
+      silent.current = false;
+      setWarning((e as Error).message);
+    },
   });
   // Busca sozinha ao abrir a tela (no máximo a cada 5 min por navegador); a recorrência de 15 min cobre o resto.
   useEffect(() => {
@@ -36,5 +60,5 @@ export function SyncUpcomingButton() {
   }, []);
   return <div className="grid max-w-full gap-1"><Button variant="outline" disabled={run.isPending} onClick={() => run.mutate()}>
     <RefreshCw className={`size-4 ${run.isPending ? "animate-spin" : ""}`} />{run.isPending ? "Buscando reservas…" : "Puxar próximas reservas"}
-  </Button>{warning && <p role="status" className="max-w-72 text-xs text-destructive">{warning}</p>}</div>;
+  </Button>{skipped && <p role="status" className="max-w-72 text-xs text-[var(--admin-warning)]">{skipped}</p>}{warning && <p role="status" className="max-w-72 text-xs text-destructive">{warning}</p>}</div>;
 }

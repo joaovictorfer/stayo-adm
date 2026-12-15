@@ -1,3 +1,8 @@
+import { useAuthSession } from "@/lib/auth/session";
+import { useReviewScope, ReviewNotice } from "@/components/admin/ReviewNotice";
+import { isUnderReview } from "@/lib/c1-review";
+import { checkReviewSelection } from "@/lib/c1-review-client";
+import { payoutReviewBlockers, payoutTarget } from "@/lib/payout-review";
 import { localISODate } from "@/lib/local-date";
 import { propertyLabel } from "@/lib/property-label";
 import { MonthPicker } from "@/components/ui/month-picker";
@@ -69,7 +74,18 @@ function Page() {
     const { data, error } = await db().from("implementation_projects").select("id, code, nickname, condominium_name, unit, owner_id, status, core_property_id").order("code");
     if (error) throw error; return data.filter(isPayoutPropertyEligible);
   } });
-  const impl = props.data?.some(p => p.id === chosenImpl) ? chosenImpl : '';
+  const auth = useAuthSession();
+  const canImportOwners =
+    auth.status === "authenticated" &&
+    auth.profile?.active &&
+    (auth.profile.role === "admin" || auth.profile.role === "super_admin");
+  const review = useReviewScope();
+  const selectedProperty = props.data?.find((p) => p.id === chosenImpl);
+  const impl = selectedProperty?.id ?? "";
+  const reviewing = selectedProperty && isUnderReview(review.data, payoutTarget(selectedProperty));
+  const checking = review.isPending || review.isError;
+  const locked = checking || !!reviewing;
+  const excluded = payoutReviewBlockers(review.data, props.data ?? []);
   const propertyIds = props.data?.map(p => p.id) ?? [];
   const covers = useQuery({ queryKey: ["payout", "covers", propertyIds], enabled: propertyIds.length > 0, queryFn: () => listImplementationCoverUrls(propertyIds), staleTime: 30 * 60 * 1000 });
   const [from, to] = monthRange(month);
@@ -87,7 +103,15 @@ function Page() {
   const refresh = () => qc.invalidateQueries({ queryKey: ["payout", impl, month] });
   const s = useMemo(() => data.data ? computeStatement(month, data.data.fee, data.data.res as never, data.data.exp, data.data.tr) : null, [data.data, month]);
   const remove = async (table: "payout_reservations" | "property_expenses" | "payout_transfers", id: string) => {
-    if (!confirm("Excluir este lançamento?")) return;
+    if (locked || !confirm("Excluir este lançamento?")) return;
+    try {
+      await checkReviewSelection([
+        { implementationId: impl, reservationId: table === "payout_reservations" ? id : null },
+      ]);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível verificar o vínculo.");
+      return;
+    }
     const { error } = await db().from(table).delete().eq("id", id);
     if (error) toast.error("Não foi possível excluir."); else refresh();
   };
@@ -102,7 +126,7 @@ function Page() {
   const visibleResults = syncTarget === target ? syncResults : [];
   const [freshRun, setFreshRun] = useState(false);
   const runSync = async (retry = false, fresh = retry ? freshRun : false) => {
-    if (!impl) return;
+    if (!impl || locked) return;
     if (!retry && fresh && !confirm("Limpar e reimportar do zero? Os valores importados deste período serão apagados e trazidos de novo do STAYO APP; reservas que não vierem mais saem do relatório. Meses com repasse pago e ajustes manuais são mantidos.")) return;
     if (!retry) setFreshRun(fresh);
     const months = retry ? visibleResults.filter(r => r.status === "failed").map(r => r.month)
@@ -113,11 +137,15 @@ function Page() {
     try {
       await runSyncPeriods(months, async selectedMonth => {
         const result = await syncFn({ data: { implementationId: impl, month: selectedMonth, fresh } });
+          if (!result.ok && result.reason === "under_review") {
+            void review.refetch();
+            throw new Error("Vínculo em revisão. Competência ignorada.");
+          }
         if (!result.ok) throw new Error("Ficha não vinculada ao STAYO APP.");
         for (const key of [["payout", impl, selectedMonth], ["payout-annual", impl], ["op-movements"], ["op-tasks"], ["op-cleaning"]]) void qc.invalidateQueries({ queryKey: key });
         return result;
       }, result => setSyncResults(previous => [...previous.filter(r => r.month !== result.month), result].sort((a, b) => a.month.localeCompare(b.month))), result => ({
-        failed: result.failed > 0,
+          failed: result.failed > 0 || result.skippedReservations > 0,
         detail: `${result.found} reserva(s) · ${result.imported} nova(s), ${result.updated} atualizada(s)${result.preserved ? ` · ${result.preserved} preservada(s) por falha` : ""}${result.protected ? ` · ${result.protected} protegida(s) por pagamento ou serviço concluído` : ""}${result.kept ? ` · ${result.kept} ajuste(s) manual(is) preservado(s)` : ""}${result.removed ? ` · ${result.removed} cancelada(s)/movida(s) retirada(s)` : ""}`,
         issues: result.issues.map(i => `${i.code}: ${i.reason}`),
       }));
@@ -125,7 +153,16 @@ function Page() {
   };
   const runOwners = async () => {
     setSyncing(true);
-    try { const r = await ownersFn(); toast.success(`${r.linkedProperties} imóvel(is) vinculado(s) · ${r.created} proprietário(s) criado(s), ${r.linked} ficha(s) ligada(s).`); }
+    try {
+      const r = await ownersFn();
+      if (r.skippedProjects.length)
+        toast.message(`Vínculo em revisão. Fichas ignoradas — ${r.skippedProjects.join(", ")}.`);
+      if (r.unresolvedOwners.length)
+        toast.warning(`Titularidade pendente de conferência — ${r.unresolvedOwners.join(", ")}.`);
+      toast.message(
+        `${r.linkedProperties} ficha(s) com imóvel vinculado · ${r.created} proprietário(s) criado(s), ${r.linked} ficha(s) ligada(s).`,
+      );
+    }
     catch (e) { toast.error(e instanceof Error ? e.message : "Falha ao consultar o Guia."); } finally { setSyncing(false); }
   };
   const auto = data.data?.res.filter((r) => r.payout_flow === "platform_auto") ?? [];
@@ -136,7 +173,6 @@ function Page() {
   const flowPending = payoutHasUnresolvedFlow((data.data?.res ?? []) as PayoutPdfReservation[]);
   const displayAmount = (value: number | null) => value === null ? "Não informado" : brl(value);
 
-  const selectedProperty = props.data?.find((p) => p.id === impl);
   const propertyTitle = selectedProperty ? propertyLabel(selectedProperty) : "";
   const monthTitle = new Date(`${month}-01T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
   const [generating, setGenerating] = useState(false);
@@ -144,18 +180,38 @@ function Page() {
   const [reportIds, setReportIds] = useState<string[]>([]);
   const pdfReady = !!data.data && payoutPdfReadiness({ competence: month, reservations: data.data.res as PayoutPdfReservation[] });
   const runPdf = async () => {
-    if (!selectedProperty || !data.data) return;
+    if (locked || !selectedProperty || !data.data) return false;
     setGenerating(true);
     try {
+      await checkReviewSelection([payoutTarget(selectedProperty)]);
       const snapshot = data.data;
       const owner = selectedProperty.owner_id ? await db().from("owner_records").select("name").eq("id", selectedProperty.owner_id).maybeSingle() : null;
       if (owner?.error) throw owner.error;
       const covers = await listImplementationCoverUrls([selectedProperty.id]).catch(() => ({} as Record<string, string>));
       const { downloadPayoutPdf } = await import("@/lib/pdf/payout-download");
       const receipts = await receiptsFn({ data: { implementationId: impl, competence: month } });
-      await downloadPayoutPdf({ property: propertyTitle, propertyCode: selectedProperty.code, ownerName: owner?.data?.name, competence: month, adminFeePercent: snapshot.fee, reservations: snapshot.res as PayoutPdfReservation[], expenses: snapshot.exp, transfers: snapshot.tr }, covers[selectedProperty.id], receipts);
+      await downloadPayoutPdf(
+        impl,
+        {
+          property: propertyTitle,
+          propertyCode: selectedProperty.code,
+          ownerName: owner?.data?.name,
+          competence: month,
+          adminFeePercent: snapshot.fee,
+          reservations: snapshot.res as PayoutPdfReservation[],
+          expenses: snapshot.exp,
+          transfers: snapshot.tr,
+        },
+        covers[selectedProperty.id],
+        receipts,
+      );
       toast.success("PDF gerado com sua assinatura padrão.");
-    } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível gerar o PDF."); }
+      return true;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Não foi possível gerar o PDF.");
+      void review.refetch();
+      return false;
+    }
     finally { setGenerating(false); }
   };
 
@@ -166,15 +222,34 @@ function Page() {
       {impl ? <PayoutPeriodPicker disabled={syncing} period={period} month={month} year={period === "ano" ? year : Number(month.slice(0, 4))} years={yearOptions} onMonth={m => { setMonth(m); setPeriod("mes"); }} onYearTotal={y => { setYear(y); setPeriod("ano"); }} />
       : <label className="payout-month-field grid gap-2 text-xs font-semibold text-muted-foreground">Mês de referência
         <MonthPicker aria-label="Mês de referência" className="h-11 text-foreground" value={month} onValueChange={setMonth} required /></label>}
-      {impl && <div className="payout-filter-actions">
-        <Button variant="outline" size="icon" className="h-11 w-11" disabled={syncing} onClick={runOwners} title="Importar proprietários vinculados" aria-label="Importar proprietários vinculados"><Users /></Button>
+      {impl && !locked && <div className="payout-filter-actions">
+            {canImportOwners && (
+              <Button
+                variant="outline"
+                size="icon"
+                className="h-11 w-11"
+                disabled={syncing}
+                onClick={runOwners}
+                title="Importar proprietários vinculados"
+                aria-label="Importar proprietários vinculados"
+              >
+                <Users />
+              </Button>
+            )}
         <Button className="payout-primary h-11" disabled={!impl || syncing} onClick={() => void runSync()}><RefreshCw className={syncing ? "animate-spin" : ""} />{syncing ? "Atualizando reservas…" : "Atualizar reservas"}</Button>
         <Button variant="outline" className="h-11" disabled={!impl || syncing} onClick={() => void runSync(false, true)} title="Apaga os valores importados do período e traz tudo de novo do STAYO APP"><RotateCcw />Limpar e reimportar</Button>
         {period === "mes" && <Button variant="outline" className="h-11" disabled={!impl || data.isFetching || generating || syncing} onClick={runPdf} title={!pdfReady || !s?.isFinalBalance ? "Há pendências: o PDF sai como parcial, com a lista de registros" : "Baixar relatório mensal definitivo"}><FileDown />{generating ? "Gerando PDF…" : !pdfReady || !s?.isFinalBalance ? "Gerar PDF parcial" : "Gerar PDF"}</Button>}
       </div>}
     </div>
 
-    {visibleResults.length > 0 && <PayoutSyncProgress results={visibleResults} months={syncMonths} syncing={syncing} onRetry={() => void runSync(true)} />}
+      {!locked && visibleResults.length > 0 && (
+        <PayoutSyncProgress
+          results={visibleResults}
+          months={syncMonths}
+          syncing={syncing}
+          onRetry={() => void runSync(true)}
+        />
+      )}
 
     {selectedProperty && <div className="payout-selected-property">
       <PayoutPropertyPhoto url={covers.data?.[impl]} name={propertyTitle} large />
@@ -182,19 +257,83 @@ function Page() {
       <Link to="/implantacao/$id" params={{ id: impl }} className="admin-inline-link shrink-0" aria-label={`Abrir ficha de ${propertyTitle}`}>Ficha do imóvel <ArrowUpRight size={15} /></Link>
     </div>}
 
+      {review.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          Não foi possível verificar os vínculos.{" "}
+          <Button variant="link" onClick={() => void review.refetch()}>
+            Tentar novamente
+          </Button>
+        </p>
+      )}
+    {reviewing && <div className="space-y-1" role="status">
+          <ReviewNotice compact />
+          <p className="text-sm">
+            Apenas consulta. Sincronização, lançamentos, ajustes, relatórios e pagamentos estão
+            suspensos até a conferência do imóvel.
+          </p>
+    </div>}
     {consolidatedOpen && <ConsolidatedReportDialog open={consolidatedOpen} onOpenChange={setConsolidatedOpen} properties={props.data ?? []} initialMonth={month} initialIds={reportIds} />}
-    {!impl && <PayoutClosingReminder properties={props.data ?? []} month={month} onOpen={setImpl} />}
+    {!impl && !checking && <>
+          {excluded.length > 0 && (
+            <p role="status" className="text-sm text-muted-foreground">
+              Fora do fechamento por vínculo em revisão — {excluded.map((p) => p.code).join(", ")}.
+            </p>
+          )}
+          <PayoutClosingReminder
+            properties={props.data?.filter((p) => !excluded.includes(p)) ?? []}
+            month={month}
+            onOpen={setImpl}
+          />
+    </>}
     {!impl ? <section className="payout-property-browser">
       <div className="payout-catalog-heading"><div><span className="payout-catalog-eyebrow">FECHAMENTO MENSAL</span><h2>Imóveis em operação</h2></div><span className="payout-catalog-count">{props.data?.filter(p => matchesPayoutPropertySearch(p, q)).length ?? 0} imóveis</span></div>
       <div className="payout-catalog-search"><Search aria-hidden="true" /><Input aria-label="Pesquisar imóveis" placeholder="Buscar imóvel, unidade ou código" value={q} onChange={e => setSearch(e.target.value)} />{q && <Button variant="ghost" size="icon" aria-label="Limpar pesquisa" onClick={() => setSearch("")}><X /></Button>}</div>
       {props.isError ? <p role="alert" className="text-sm text-destructive">Não foi possível carregar os imóveis.</p> : props.isPending ? <div className="payout-property-grid">{[1, 2, 3, 4, 5, 6].map(n => <div key={n} className="h-72 animate-pulse rounded-md bg-muted" />)}</div> : !props.data?.some(p => matchesPayoutPropertySearch(p, q)) ? <div className="payout-catalog-empty"><Building2 /><h3>{q ? "Nenhum imóvel encontrado" : "Nenhum imóvel em operação"}</h3>{q && <Button variant="outline" onClick={() => setSearch("")}>Limpar pesquisa</Button>}</div> : <div className="payout-property-grid">{props.data?.filter(p => matchesPayoutPropertySearch(p, q)).map(p => <Button key={p.id} variant="outline" className="payout-property-tile" onClick={() => setImpl(p.id)} aria-label={`Abrir relatório de ${payoutPropertyName(p)}`}>
-        <span className="payout-tile-cover"><PayoutPropertyPhoto url={covers.data?.[p.id]} name={payoutPropertyName(p)} large /><span className="payout-tile-status"><span />Em operação</span></span>
+                    <span className="payout-tile-cover">
+                      <PayoutPropertyPhoto
+                        url={covers.data?.[p.id]}
+                        name={payoutPropertyName(p)}
+                        large
+                      />
+                      <span className="payout-tile-status">
+                        <span />
+                        {isUnderReview(review.data, payoutTarget(p))
+                          ? "Vínculo em revisão"
+                          : "Em operação"}
+                      </span>
+                    </span>
         <span className="payout-tile-body"><span className="payout-tile-code">{p.code}</span><span className="payout-tile-name">{payoutPropertyName(p)}</span><span className="payout-tile-footer"><span>{monthTitle}</span><span className="payout-tile-arrow"><ArrowRight size={18} /></span></span></span>
       </Button>)}</div>}
     </section>
+    : checking ? (review.isPending && <p role="status" className="text-sm">Verificando vínculo…</p>)
+    : reviewing && period === "ano" ? <p className="text-sm">Selecione um mês para conferir os registros sem consolidar valores.</p>
     : period === "ano" && selectedProperty ? <PayoutAnnualView impl={impl} year={year} property={propertyTitle} propertyCode={selectedProperty.code} ownerId={selectedProperty.owner_id} />
     : data.isError ? <p role="alert" className="text-sm text-destructive">Não foi possível carregar. Verifique se você tem acesso ao financeiro.</p>
-    : !data.data || !s ? <p className="text-sm text-muted-foreground">Carregando…</p> : <>
+    : !data.data || !s ? <p className="text-sm text-muted-foreground">Carregando…</p>
+    : reviewing ? <Section title="Registros do mês" subtitle="Valores registrados, sujeitos à reconciliação do vínculo.">
+          <ul className="divide-y text-sm">
+            {data.data.res.map((r) => (
+              <li className="py-2" key={r.id}>
+                Reserva {r.reservation_code || "sem código"} · {br(r.checkin_date)} a{" "}
+                {br(r.checkout_date)} · Bruto{" "}
+                {r.missing_amounts.includes("gross") ? "não informado" : brl(r.gross_cents)}
+              </li>
+            ))}
+            {data.data.exp.map((e) => (
+              <li className="py-2" key={e.id}>
+                Despesa · {br(e.occurred_on)} · {e.description} · {brl(e.amount_cents)}
+              </li>
+            ))}
+            {data.data.tr.map((t) => (
+              <li className="py-2" key={t.id}>
+                Repasse registrado · {br(t.paid_on)} · {brl(t.amount_cents)}
+              </li>
+            ))}
+          </ul>
+          {!data.data.res.length && !data.data.exp.length && !data.data.tr.length && (
+            <p>Nenhum registro financeiro visível nesta competência.</p>
+          )}
+      </Section> : <>
       {!data.data.payoutMode && data.data.res.some(r => r.channel === "airbnb") && <p role="alert" className="border-l-2 border-destructive bg-muted p-3 text-sm"><b>Modalidade de repasse não configurada.</b> As reservas Airbnb mantêm o fluxo anterior; atualizar valores não confirma quem recebeu nem altera a modalidade automaticamente. Confira a divisão direta no STAYO APP antes do fechamento.</p>}
       <div className="payout-metrics grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric tone="navy" icon={<CalendarDays />} label="Reservas do mês" value={String(data.data.res.filter(r => !isStatementExcluded(r as never)).length)} />
@@ -274,15 +413,34 @@ function AirbnbMark() {
   return <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M12 20c-3-3.4-5.1-6.1-4-8.7 1.4-3 6.6-3 8 0 1.1 2.6-1 5.3-4 8.7Zm0 0c-2.6 2.7-5.5 4.2-8 2.1-2.5-2.2-.7-5.4.4-7.8L9 4.2C9.8 2.5 10.5 1 12 1s2.2 1.5 3 3.2l4.6 10.1c1.1 2.4 2.9 5.6.4 7.8-2.5 2.1-5.4.6-8-2.1Z" /></svg>;
 }
 
-function useSaver(onSaved: () => void) {
+function useSaver(implementationId: string, onSaved: () => void) {
   const [busy, setBusy] = useState(false);
-  return { busy, run: async (fn: () => PromiseLike<{ error: unknown }>, reset: () => void) => { setBusy(true); const { error } = await fn(); setBusy(false); if (error) toast.error("Não foi possível salvar."); else { toast.success("Salvo"); reset(); onSaved(); } } };
+  return {
+    busy,
+    run: async (fn: () => PromiseLike<{ error: unknown }>, reset: () => void) => {
+      setBusy(true);
+      try {
+        await checkReviewSelection([{ implementationId }]);
+        const { error } = await fn();
+        if (error) throw error;
+        reset();
+        onSaved();
+        toast.success("Salvo.");
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Não foi possível salvar.");
+      } finally {
+        setBusy(false);
+      }
+    },
+  };
 }
 const F = ({ label, children }: { label: string; children: ReactNode }) => <label className="grid gap-1 text-xs">{label}{children}</label>;
 
 function ReservationForm({ impl, flow, month, onSaved }: { impl: string; flow: PayoutFlow; month: string; onSaved: () => void }) {
   const blank = { channel: flow === "platform_auto" ? "airbnb" : "booking", code: "", guest: "", cpf: "", ci: `${month}-01`, co: `${month}-02`, gross: "", cleaning: "", fee: "", direct: "" };
-  const [open, setOpen] = useState(false); const [f, setF] = useState(blank); const { busy, run } = useSaver(onSaved);
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState(blank);
+  const { busy, run } = useSaver(impl, onSaved);
   const set = (k: keyof typeof blank) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   if (!open) return <Button variant="outline" onClick={() => setOpen(true)}><Plus size={16} />{flow === "platform_auto" ? "Adicionar repasse pela plataforma" : "Adicionar reserva STAYO"}</Button>;
   const submit = (e: FormEvent) => { e.preventDefault();
@@ -307,7 +465,9 @@ function ReservationForm({ impl, flow, month, onSaved }: { impl: string; flow: P
 function ExpenseForm({ impl, month, onSaved }: { impl: string; month: string; onSaved: () => void }) {
   const today = localISODate();
   const blank = { date: competenceOf(today) === month ? today : `${month}-01`, cat: "manutencao", desc: "", value: "", owner: true };
-  const [open, setOpen] = useState(false); const [f, setF] = useState(blank); const { busy, run } = useSaver(onSaved);
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState(blank);
+  const { busy, run } = useSaver(impl, onSaved);
   if (!open) return <Button variant="outline" onClick={() => setOpen(true)}><Plus size={16} />Lançar despesa</Button>;
   return <form className="grid gap-3 rounded-lg border p-3 sm:grid-cols-4" onSubmit={(e) => { e.preventDefault(); const v = toCents(f.value); if (v <= 0) { toast.error("Informe o valor."); return; } run(() => db().from("property_expenses").insert({ implementation_id: impl, occurred_on: f.date, category: f.cat, description: f.desc.trim(), amount_cents: v, charged_to_owner: f.owner }), () => { setF(blank); setOpen(false); }); }}>
     <F label="Data"><Input type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></F>

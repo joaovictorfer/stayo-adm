@@ -1,3 +1,4 @@
+import { checkReviewSelection } from "../c1-review-client";
 import { queryOptions } from "@tanstack/react-query";
 
 import { supabase } from "../../integrations/supabase/client";
@@ -53,6 +54,7 @@ export async function markClean(input: { implementationId: string; staffId: stri
   fail(e1);
   const patch = { status: "concluida", due_date: input.date, amount: input.amount, responsible_name: input.staffName };
   let id = pending?.[0]?.id as string | undefined;
+  await checkReviewSelection([{ implementationId: input.implementationId, taskId: id }]);
   if (id) { const { error } = await supabase.from("op_tasks").update(patch).eq("id", id); fail(error); }
   else {
     const { data, error } = await supabase.from("op_tasks").insert({ ...patch, title: "Limpeza", kind: "limpeza", implementation_id: input.implementationId, priority: "media" }).select("id").single();
@@ -63,6 +65,7 @@ export async function markClean(input: { implementationId: string; staffId: stri
 
 /** Marca o imóvel como sujo: cria uma limpeza pendente para hoje. */
 export async function markDirty(implementationId: string, date: string) {
+  await checkReviewSelection([{ implementationId }]);
   const { error } = await supabase.from("op_tasks").insert({ title: "Limpeza solicitada", kind: "limpeza", implementation_id: implementationId, due_date: date, priority: "alta", status: "pendente" });
   fail(error);
 }

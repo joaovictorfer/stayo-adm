@@ -1,3 +1,4 @@
+import { checkReviewSelection } from "../c1-review-client";
 import { getSupabaseBrowserClient } from "./supabase-client";
 import type { CoreApiClient, Page } from "./core-client";
 import type {
@@ -111,6 +112,7 @@ export function createCloudImplementationApi(): ImplementationApi {
       return projectFromRow({ ...created, owner_records: owner?.data ?? null });
     },
     update: async (id, patch) => {
+      await checkReviewSelection([{ implementationId: id, corePropertyId: patch.corePropertyId }]);
       const row = {
         status: patch.status,
         operational_status: patch.operationalStatus,

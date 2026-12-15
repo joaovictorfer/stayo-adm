@@ -1,4 +1,7 @@
 import { z } from "zod";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
+import { isReviewError, isUnderReview, readReviewScope, type ReviewScope } from "../c1-review";
 import { readFinanceContract } from "./finance-contract";
 import { FINANCE_RECEIVABLE_PATH, hasCurrentFinanceContract, writeFinanceContractMarker } from "../finance-contract-version";
 import { identityPendingMarkers } from "../payout-identity";
@@ -7,8 +10,19 @@ import { createCentralHttp } from "./http.server";
 import { addSyncTotals, emptySyncTotals, mapSyncPool, monthsFrom, validateSyncPage, type SyncIssue } from "./sync-support";
 
 const loose = z.object({ data: z.any() }).passthrough();
-export async function gate(ctx: { supabase: any }) {
-  const { data, error } = await ctx.supabase.rpc("has_admin_role", { roles: ["super_admin", "admin", "finance", "operations"] });
+type SyncContext = { supabase: SupabaseClient<Database>; userId?: string };
+type Project = Pick<
+  Database["public"]["Tables"]["implementation_projects"]["Row"],
+  "id" | "code" | "core_property_id"
+>;
+
+export async function gate(ctx: SyncContext, resource: "reservations" | "owners" = "reservations") {
+  const { data, error } = await ctx.supabase.rpc("has_admin_role", {
+    roles:
+      resource === "owners"
+        ? ["super_admin", "admin"]
+        : ["super_admin", "admin", "finance", "operations"],
+  });
   if (error || data !== true) throw new Error("Acesso restrito à equipe autorizada.");
   const token = process.env["STAYO_API_TOKEN"];
   if (!token) throw new Error("Conexão com o Guia STAYO não configurada.");
@@ -34,10 +48,78 @@ const channelOf = (c: string) => {
 };
 const cents = (m: any): number | null => (typeof m?.cents === "number" && m.cents >= 0 ? m.cents : null);
 
+export function projectInReview(scope: ReviewScope, project: Project) {
+  return isUnderReview(scope, {
+    implementationId: project.id,
+    corePropertyId: project.core_property_id,
+  });
+}
+
+type Reservation = Database["public"]["Tables"]["payout_reservations"];
+type Change =
+  | { action: "insert"; patch: Reservation["Insert"] }
+  | { action: "update"; id: string; patch: Reservation["Update"] }
+  | { action: "remove"; id: string };
+
+// A leitura inicial serve para pular trabalho. Antes de cada mutação, consultar
+// novamente o banco e limitar a escrita à linha original da mesma ficha.
+// O trigger decide eventuais corridas entre esta leitura e a escrita.
+async function writeReservation(
+  db: SyncContext["supabase"],
+  project: Project,
+  centralReservationId: string,
+  change: Change,
+) {
+  const scope = await readReviewScope(db);
+  if (projectInReview(scope, project)) return "project";
+  if (
+    isUnderReview(scope, {
+      reservationId: change.action === "insert" ? null : change.id,
+      centralReservationId,
+    })
+  )
+    return "reservation";
+
+  const table = db.from("payout_reservations");
+  const mutation =
+    change.action === "insert"
+      ? table.insert(change.patch)
+      : (change.action === "update" ? table.update(change.patch) : table.delete()).match({
+          id: change.id,
+          implementation_id: project.id,
+          central_reservation_id: centralReservationId,
+        });
+  const { data, error } = await mutation.select("id").maybeSingle();
+  if (isReviewError(error)) return "project";
+  if (error || !data || (change.action !== "insert" && data.id !== change.id)) return "failed";
+  return "written";
+}
+
 /** Importa (sem duplicar, por central_reservation_id) as reservas de um imóvel num mês; preserva valores ajustados manualmente. */
-export async function syncProjectMonth(context: any, http: any, proj: { id: string; core_property_id: string | null }, month: string, cache?: any[], options: { fresh?: boolean } = {}) {
+export async function syncProjectMonth(
+  context: SyncContext,
+  http: Awaited<ReturnType<typeof gate>>,
+  proj: Project,
+  month: string,
+  cache?: Awaited<ReturnType<typeof listAll>>,
+  options: { fresh?: boolean; scope?: ReviewScope } = {},
+) {
   const data = { month };
   const totals = emptySyncTotals();
+  const scope = options.scope ?? (await readReviewScope(context.supabase));
+  const skipProject = () => {
+    totals.skippedProjects.push(proj.code);
+    return totals;
+  };
+  const skipReservation = () => {
+    totals.skippedReservations++;
+    totals.issues.push({
+      code: proj.code,
+      kind: "review",
+      reason: "Reserva ignorada por vínculo em revisão.",
+    });
+  };
+  if (projectInReview(scope, proj)) return skipProject();
   const { data: cond, error: condError } = await context.supabase.from("implementation_contract_conditions").select("payout_mode").eq("implementation_id", proj.id).limit(1).maybeSingle();
   if (condError) throw new Error("Não foi possível ler a configuração de repasse; nenhum registro foi alterado.");
   const auto = cond?.payout_mode === "platform_auto";
@@ -57,7 +139,13 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
   if (paidMonths.has(month)) { totals.protected = rows.length; return totals; }
   const known = new Map<string, any>((existing ?? []).map((e: any) => [e.central_reservation_id, e]));
   // Provider reads run in a three-slot pool; database writes happen afterwards.
-  const readings = await mapSyncPool(rows, async (r: any) => {
+  const candidates = rows.filter((r) => {
+    if (!isUnderReview(scope, { reservationId: known.get(r.id)?.id, centralReservationId: r.id }))
+      return true;
+    skipReservation();
+    return false;
+  });
+  const readings = await mapSyncPool(candidates, async (r) => {
     const saved = known.get(r.id);
     // Uma reserva movida de competência paga também preserva a identidade histórica.
     if (saved && paidMonths.has(String(saved.checkin_date).slice(0, 7)))
@@ -101,11 +189,14 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
         ...(identity.complete ? identity.values : {}),
         missing_amounts: identityPendingMarkers(savedRow?.missing_amounts, identity.complete),
       };
-      const { error } = await context.supabase
-        .from("payout_reservations")
-        .update(patch)
-        .eq("central_reservation_id", r.id);
-      if (error) {
+      const result = await writeReservation(context.supabase, proj, r.id, {
+        action: "update",
+        id: savedRow.id,
+        patch,
+      });
+      if (result === "project") return skipProject();
+      if (result === "reservation") skipReservation();
+      if (result === "failed") {
         totals.failed++;
         issue(
           "write",
@@ -218,48 +309,126 @@ export async function syncProjectMonth(context: any, http: any, proj: { id: stri
     );
     if (((!financeResult.ok || !st.ok) && existingRow) || (!identity.complete && savedRow))
       totals.preserved++;
-      if (known.has(r.id)) {
-        const { error: e } = await context.supabase.from("payout_reservations").update(base as any).eq("central_reservation_id", r.id);
-        if (!e) totals.updated++; else { totals.failed++; issue("write", "Falha ao salvar a atualização; confira este registro."); }
-      } else {
-        base["payout_flow"] = flow;
-        base["created_by"] = context.userId;
-        const { error: e } = await context.supabase.from("payout_reservations").insert(base as any);
-        if (!e) { totals.imported++; known.set(r.id, base); } else { totals.failed++; issue("write", "Falha ao incluir a reserva; confira este registro."); }
+    if (!savedRow) {
+      base["payout_flow"] = flow;
+      base["created_by"] = context.userId;
+    }
+    const result = await writeReservation(
+      context.supabase,
+      proj,
+      r.id,
+      savedRow
+        ? { action: "update", id: savedRow.id, patch: base }
+        : { action: "insert", patch: base as Reservation["Insert"] },
+    );
+    if (result === "project") return skipProject();
+    if (result === "reservation") skipReservation();
+    else if (result === "failed") {
+      totals.failed++;
+      issue("write", "Falha ao gravar a reserva na ficha de origem. Confira este registro.");
+    } else if (savedRow) totals.updated++;
+    else totals.imported++;
+  }
+  // A remoção segue a mesma proteção das gravações, mesmo quando a reserva
+  // deixa de constar no Guia ou no relatório de recebíveis.
+  const [y = 0, m = 1] = data.month.split("-").map(Number);
+  const next = `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, "0")}-01`;
+  const valid = new Set(rows.filter((r) => !outsideFinance.has(r.id)).map((r) => r.id));
+  for (const row of existing) {
+    if (!row.central_reservation_id || row.checkin_date < `${month}-01` || row.checkin_date >= next)
+      continue;
+    if (valid.has(row.central_reservation_id)) continue;
+    if (protectedRow(row)) {
+      totals.protected++;
+      continue;
+    }
+    if (row.manual_amounts?.length) {
+      totals.kept++;
+      continue;
+    }
+    const result = await writeReservation(context.supabase, proj, row.central_reservation_id, {
+      action: "remove",
+      id: row.id,
+    });
+    if (result === "project") return skipProject();
+    if (result === "reservation") skipReservation();
+    else if (result === "written") totals.removed++;
+    else {
+      totals.failed++;
+      totals.issues.push({
+        code: row.reservation_code ?? "Sem código",
+        kind: "remove",
+        reason: "Falha ao retirar reserva cancelada ou movida. Confira este registro.",
+      });
+    }
+  }
+  return totals;
+}
+
+export async function syncSelected(
+  context: SyncContext,
+  http: Awaited<ReturnType<typeof gate>>,
+  implementationId: string,
+  months: string[],
+  fresh = false,
+) {
+  const { data: project, error } = await context.supabase
+    .from("implementation_projects")
+    .select("id, code, core_property_id")
+    .eq("id", implementationId)
+    .maybeSingle();
+  if (error || !project) throw new Error("Ficha não encontrada.");
+  const total = emptySyncTotals();
+  const scope = await readReviewScope(context.supabase);
+  if (projectInReview(scope, project)) {
+    total.skippedProjects.push(project.code);
+    return { ok: false as const, reason: "under_review" as const, ...total };
+  }
+  if (!project.core_property_id)
+    return { ok: false as const, reason: "not_linked" as const, ...total };
+
+  const all = await listAll(http, "reservations", { property_id: project.core_property_id });
+  for (const month of months) {
+    const result = await syncProjectMonth(context, http, project, month, all, { fresh, scope });
+    addSyncTotals(total, result);
+    if (result.skippedProjects.length)
+      return { ok: false as const, reason: "under_review" as const, ...total };
+  }
+  return { ok: true as const, reason: null, ...total };
+}
+
+export async function runUpcomingSync(
+  context: SyncContext,
+  http: Awaited<ReturnType<typeof gate>>,
+  today: string,
+  months: number,
+) {
+  const { data: projects, error } = await context.supabase
+    .from("implementation_projects")
+    .select("id, code, core_property_id")
+    .eq("operational_status", "operacao")
+    .not("core_property_id", "is", null);
+  if (error) throw new Error("Não foi possível ler os imóveis.");
+  const total = { ...emptySyncTotals(), properties: 0, failedProperties: 0 };
+  const scope = await readReviewScope(context.supabase);
+  for (const proj of projects ?? []) {
+    if (projectInReview(scope, proj)) {
+      total.skippedProjects.push(proj.code);
+      continue;
+    }
+    try {
+      if (!proj.core_property_id) throw new Error("Imóvel sem vínculo.");
+      const all = await listAll(http, "reservations", { property_id: proj.core_property_id });
+      for (const month of monthsFrom(today, months)) {
+        const result = await syncProjectMonth(context, http, proj, month, all, { scope });
+        addSyncTotals(total, result);
+        if (result.skippedProjects.length) break;
       }
+      if (!total.skippedProjects.includes(proj.code)) total.properties++;
+    } catch {
+      total.failed++;
+      total.failedProperties++;
     }
-    // Reservas importadas antes e que deixaram de valer no Guia (canceladas, bloqueio, outra data/imóvel)
-    // saem do relatório; as que têm ajuste manual com histórico ficam e são sinalizadas para revisão.
-    const [y = 0, m = 1] = data.month.split("-").map(Number);
-    const next = `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, "0")}-01`;
-    const valid = new Set(rows.filter((r) => !outsideFinance.has(r.id)).map((r) => r.id));
-    const local = (existing ?? []).filter((r: any) => r.central_reservation_id && r.checkin_date >= `${month}-01` && r.checkin_date < next);
-    for (const row of local) {
-      if (valid.has(row.central_reservation_id)) continue;
-      if (protectedRow(row)) { totals.protected++; continue; }
-      if ((row.manual_amounts?.length ?? 0) > 0) { totals.kept++; continue; }
-      const { error: e } = await context.supabase.from("payout_reservations").delete().eq("id", row.id);
-      if (!e) totals.removed++; else { totals.failed++; totals.issues.push({ code: row.reservation_code ?? "Sem código", kind: "remove", reason: "Falha ao retirar reserva cancelada ou movida; registro preservado para revisão." }); }
-    }
-    return totals;
+  }
+  return total;
 }
-
-
-export async function runUpcomingSync(context: { supabase: any }, http: any, today: string, months: number) {
-    const { data: projects, error } = await context.supabase.from("implementation_projects")
-      .select("id, core_property_id").eq("operational_status", "operacao").not("core_property_id", "is", null);
-    if (error) throw new Error("Não foi possível ler os imóveis.");
-    const total = { ...emptySyncTotals(), properties: 0, failedProperties: 0 };
-    for (const proj of projects ?? []) {
-      try {
-        const all = await listAll(http, "reservations", { property_id: proj.core_property_id });
-        for (const month of monthsFrom(today, months)) {
-          const r = await syncProjectMonth(context, http, proj, month, all);
-          addSyncTotals(total, r);
-        }
-        total.properties++;
-      } catch { total.failed++; total.failedProperties++; }
-    }
-    return total;
-}
-

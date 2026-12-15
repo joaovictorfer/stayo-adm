@@ -1,3 +1,5 @@
+import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { isUnderReview } from "@/lib/c1-review";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 
@@ -42,6 +44,12 @@ function OperationTaskDetailPage() {
   const queryClient = useQueryClient();
   const query = useQuery(operationTaskQuery(id));
   const task = query.data;
+  const review = useReviewScope();
+  const held = isUnderReview(review.data, {
+    taskId: id,
+    corePropertyId: task?.propertyId,
+    centralReservationId: task?.reservationId,
+  });
 
   const updateStatus = useMutation({
     mutationFn: (status: string) => coreApi.operations.update(id, { status }),
@@ -100,12 +108,16 @@ function OperationTaskDetailPage() {
           <Field
             label="Status"
             value={
-              <StatusField
-                value={task.status}
-                suggestions={statusSuggestions}
-                onSave={(status) => updateStatus.mutate(status)}
-                saving={updateStatus.isPending}
-              />
+              held ? (
+                <ReviewNotice compact />
+              ) : (
+                <StatusField
+                  value={task.status}
+                  suggestions={statusSuggestions}
+                  onSave={(status) => updateStatus.mutate(status)}
+                  saving={updateStatus.isPending}
+                />
+              )
             }
           />
           <Field label="Prioridade" value={task.priority} />

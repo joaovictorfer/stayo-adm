@@ -1,3 +1,5 @@
+import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { isUnderReview } from "@/lib/c1-review";
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -8,6 +10,8 @@ import { BrazilianDateInput } from "@/components/ui/brazilian-date-input";
 import { markClean, type CleaningRow } from "@/lib/api/op-cleaning-api";
 
 export function CleanPropertyDialog({ row, staff, today, onClose, onDone }: { row: CleaningRow | null; staff: { id: string; name: string }[]; today: string; onClose: () => void; onDone: () => void }) {
+  const review = useReviewScope();
+  const held = isUnderReview(review.data, { implementationId: row?.id, taskId: row?.next?.id });
   const [staffId, setStaffId] = useState("");
   const [date, setDate] = useState(today);
   const [cents, setCents] = useState(16000);
@@ -26,7 +30,15 @@ export function CleanPropertyDialog({ row, staff, today, onClose, onDone }: { ro
   return <Dialog open={!!row} onOpenChange={(v) => { if (!v && !save.isPending) onClose(); }}>
     <DialogContent className="max-w-md">
       <DialogHeader><DialogTitle>Marcar {row?.property} como limpo</DialogTitle></DialogHeader>
-      <form id="mark-property-clean" className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+        {held && <ReviewNotice />}
+        <form
+          id="mark-property-clean"
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!held && !save.isPending) save.mutate();
+          }}
+        >
         <label className="block space-y-1.5 text-sm font-medium">Quem limpou
           <select aria-label="Quem limpou" className="admin-input h-11 w-full px-3" value={staffId} onChange={(e) => setStaffId(e.target.value)}>
             <option value="">Selecione</option>{staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -38,7 +50,18 @@ export function CleanPropertyDialog({ row, staff, today, onClose, onDone }: { ro
         </div>
         {staff.length === 0 && <p className="text-xs text-muted-foreground">Cadastre a equipe em Equipe e Meu Dia para escolher quem limpou.</p>}
       </form>
-      <DialogFooter><Button variant="outline" disabled={save.isPending} onClick={onClose}>Cancelar</Button><Button type="submit" form="mark-property-clean" disabled={!staffId || save.isPending}>{save.isPending ? "Salvando…" : "Confirmar limpeza"}</Button></DialogFooter>
+        <DialogFooter>
+          <Button variant="outline" disabled={save.isPending} onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button
+            type="submit"
+            form="mark-property-clean"
+            disabled={held || !staffId || save.isPending}
+          >
+            {save.isPending ? "Salvando…" : "Confirmar limpeza"}
+          </Button>
+        </DialogFooter>
     </DialogContent>
   </Dialog>;
 }

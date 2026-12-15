@@ -1,3 +1,5 @@
+import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { isUnderReview } from "@/lib/c1-review";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
@@ -368,6 +370,7 @@ function ProgressRing({ value }: { value: number }) {
 }
 
 function OpportunityCards({ rows }: { rows: ImplementationProject[] }) {
+  const review = useReviewScope();
   const labelFor = useJourneyLabels();
   const ids = rows.map((r) => r.id);
   const covers = useQuery({
@@ -378,6 +381,10 @@ function OpportunityCards({ rows }: { rows: ImplementationProject[] }) {
   return (
     <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
       {rows.map((item, index) => {
+        const held = isUnderReview(review.data, {
+          implementationId: item.id,
+          corePropertyId: item.corePropertyId,
+        });
         const label = labelFor(item);
         const cover = covers.data?.[item.id];
         const next = journeyNextAction(label) ?? "Ver ficha";
@@ -397,7 +404,13 @@ function OpportunityCards({ rows }: { rows: ImplementationProject[] }) {
                 </div>
               )}
               <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold shadow-sm" style={{ backgroundColor: "var(--stayo-surface)", color: "var(--stayo-ink)" }}>
-                <CheckCircle2 className="size-3.5" aria-hidden="true" /> {label}
+                {held ? (
+                  <ReviewNotice compact />
+                ) : (
+                  <>
+                    <CheckCircle2 className="size-3.5" aria-hidden="true" /> {label}
+                  </>
+                )}
               </span>
               {place && (
                 <span className="absolute right-3 top-3 inline-flex max-w-[55%] items-center gap-1 truncate rounded-full px-2.5 py-1 text-xs font-medium" style={{ backgroundColor: "color-mix(in oklab, var(--admin-primary) 80%, transparent)", color: "var(--primary-foreground)" }}>
@@ -425,8 +438,12 @@ function OpportunityCards({ rows }: { rows: ImplementationProject[] }) {
                 {!isPropertyOperating(item) && <ProgressRing value={({ Rascunho: 10, "Proposta publicada": 30, "Proposta aceita": 45 } as Record<string, number>)[label] ?? journeyProgress(item.status)} />}
               </div>
               <div className="mt-auto flex items-center gap-2">
-                <CardPrimaryAction item={item} isDraft={label === "Rascunho"} label={next} />
-                <ImplementationRowActions item={item} />
+                <CardPrimaryAction
+                  item={item}
+                  isDraft={!held && label === "Rascunho"}
+                  label={held ? "Ver ficha" : next}
+                />
+                {!held && <ImplementationRowActions item={item} />}
               </div>
             </div>
           </li>
@@ -477,6 +494,7 @@ function OpportunityList({
   commercialLoadState: CommercialLoadState;
 }) {
   const labelFor = useJourneyLabels();
+  const review = useReviewScope();
   return (
     <Panel>
       <div
@@ -492,6 +510,10 @@ function OpportunityList({
       <ul className="divide-y divide-[var(--admin-border)]">
         {rows.map((item, index) => {
           const commercial = commercialByImplementation.get(item.id);
+          const held = isUnderReview(review.data, {
+            implementationId: item.id,
+            corePropertyId: item.corePropertyId,
+          });
           const tone =
             isPropertyOperating(item)
               ? "success"
@@ -532,7 +554,11 @@ function OpportunityList({
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                      <AdminStatusBadge tone={tone}>{labelFor(item)}</AdminStatusBadge>
+                      {held ? (
+                        <ReviewNotice compact />
+                      ) : (
+                        <AdminStatusBadge tone={tone}>{labelFor(item)}</AdminStatusBadge>
+                      )}
                       <ChevronRight
                         className="size-4 transition-transform duration-200 group-hover:translate-x-0.5"
                         style={{ color: "var(--stayo-ink-muted)" }}
@@ -585,7 +611,11 @@ function OpportunityList({
                   </p>
                 </div>
                 <div className="hidden sm:block">
-                  <AdminStatusBadge tone={tone}>{labelFor(item)}</AdminStatusBadge>
+                  {held ? (
+                    <ReviewNotice compact />
+                  ) : (
+                    <AdminStatusBadge tone={tone}>{labelFor(item)}</AdminStatusBadge>
+                  )}
                 </div>
                 <span
                   className="hidden text-sm sm:block"
@@ -601,9 +631,9 @@ function OpportunityList({
                   />
                 </div>
               </Link>
-              <RowPrimaryActions item={item} isDraft={labelFor(item) === "Rascunho"} />
+              <RowPrimaryActions item={item} isDraft={!held && labelFor(item) === "Rascunho"} />
               <div className="absolute right-3 top-3 sm:top-6">
-                <ImplementationRowActions item={item} />
+                {!held && <ImplementationRowActions item={item} />}
               </div>
             </li>
           );
@@ -750,6 +780,7 @@ function Pipeline({
   assigneeById: Map<string, CommercialAssignee>;
   commercialLoadState: CommercialLoadState;
 }) {
+  const review = useReviewScope();
   const columns = [...mainStatusFlow, ...alternateStatuses];
   return (
     <div className="flex gap-3 overflow-x-auto pb-3">
@@ -777,6 +808,10 @@ function Pipeline({
                     {opportunityTitle(item)}
                   </p>
                   <p className="mt-1 truncate text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
+                    {isUnderReview(review.data, {
+                      implementationId: item.id,
+                      corePropertyId: item.corePropertyId,
+                    }) && <ReviewNotice compact />}
                     {item.ownerName ||
                       (item.ownerId ? "Contato a completar" : "Aguardando cadastro")}
                     {item.ownerPhone ? ` · ${formatBrazilianPhone(item.ownerPhone)}` : ""}

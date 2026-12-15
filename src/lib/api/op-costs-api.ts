@@ -1,3 +1,4 @@
+import { checkReviewSelection } from "../c1-review-client";
 import { queryOptions } from "@tanstack/react-query";
 
 import { supabase } from "../../integrations/supabase/client";
@@ -44,18 +45,33 @@ export async function createExpense(input: { date: string; implementationId: str
   if (!(input.amount > 0)) throw new Error("Informe um valor maior que zero.");
   let receipt_path: string | null = null;
   if (input.receiptBase64) {
-    receipt_path = `expenses/${crypto.randomUUID()}.jpg`;
+    await checkReviewSelection([{ implementationId: input.implementationId }]);
+    receipt_path = `expenses/${input.implementationId ?? "unassigned"}/${crypto.randomUUID()}.jpg`;
     const up = await supabase.storage.from("op-task-photos").upload(receipt_path, base64ToBlob(input.receiptBase64), { contentType: "image/jpeg" });
     if (up.error) throw new Error("Não foi possível enviar o comprovante.");
   }
+  await checkReviewSelection([{ implementationId: input.implementationId }]);
   const { error } = await supabase.from("op_expenses").insert({ expense_date: input.date, implementation_id: input.implementationId, staff_id: input.staffId, category: input.category, description: input.description.trim(), amount: input.amount, receipt_path });
   fail(error, "Não foi possível registrar o gasto.");
 }
+
+async function checkExpense(id: string) {
+  const { data, error } = await supabase
+    .from("op_expenses")
+    .select("implementation_id,task_id")
+    .eq("id", id)
+    .single();
+  if (error || !data) throw new Error("Não foi possível conferir a despesa.");
+  await checkReviewSelection([{ implementationId: data.implementation_id, taskId: data.task_id }]);
+}
+
 export async function setExpenseStatus(id: string, status: "pendente" | "aprovado" | "pago" | "recusado") {
+  await checkExpense(id);
   const { error } = await supabase.from("op_expenses").update({ status }).eq("id", id);
   fail(error, "Não foi possível atualizar.");
 }
 export async function deleteExpense(id: string) {
+  await checkExpense(id);
   const { error } = await supabase.from("op_expenses").delete().eq("id", id);
   fail(error, "Não foi possível excluir.");
 }

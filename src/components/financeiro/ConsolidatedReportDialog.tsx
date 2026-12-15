@@ -1,3 +1,11 @@
+import { useReviewScope, ReviewNotice } from "@/components/admin/ReviewNotice";
+import { isReviewError, isUnderReview } from "@/lib/c1-review";
+import { checkReviewSelection } from "@/lib/c1-review-client";
+import {
+  assertPayoutSelectionComplete,
+  payoutReviewBlockers,
+  payoutTarget,
+} from "@/lib/payout-review";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -19,7 +27,15 @@ import { Progress } from "@/components/ui/progress";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { payoutReportBatches } from "@/lib/payout-report-batches";
 
-type Prop = { id: string; code: string; nickname: string | null; condominium_name: string | null; unit: string | null; owner_id: string | null };
+type Prop = {
+  id: string;
+  core_property_id: string | null;
+  code: string;
+  nickname: string | null;
+  condominium_name: string | null;
+  unit: string | null;
+  owner_id: string | null;
+};
 const brl = (c: number) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const br = (d: string) => d.split("-").reverse().join("/");
 const db = () => { const c = getSupabaseBrowserClient(); if (!c) throw new Error("Indisponível"); return c; };
@@ -35,11 +51,29 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
   const [saving, setSaving] = useState(false);
   const sync = useServerFn(syncCentralReservations);
   const [importing, setImporting] = useState(false);
-  const [importRows, setImportRows] = useState<{ id: string; name: string; status: "waiting" | "running" | "done" | "failed"; detail?: string }[]>([]);
+  const [allImportRows, setImportRows] = useState<
+    {
+      id: string;
+      name: string;
+      status: "waiting" | "running" | "done" | "failed" | "skipped";
+      detail?: string;
+    }[]
+  >([]);
   const [generating, setGenerating] = useState(false);
   const [edits, setEdits] = useState<ConsolidatedEdits>({ hidden: [], overrides: {}, extras: [] });
   const selected = properties.filter(p => ids.includes(p.id));
-  const data = useQuery({ enabled: open && ids.length > 0, queryKey: ["payout-consolidated", [...ids].sort(), month], queryFn: async () => {
+  const review = useReviewScope();
+  const blocked = payoutReviewBlockers(review.data, selected);
+  const importRows = allImportRows.filter((row) => ids.includes(row.id));
+  const skipped = importRows.filter((row) => row.status === "skipped");
+  const checkUnavailable = review.isPending || review.isError || ids.length !== selected.length;
+  const failedImports = importRows.filter((r) => r.status === "failed").length;
+  const issuingBlocked =
+    checkUnavailable || blocked.length > 0 || skipped.length > 0 || failedImports > 0;
+  const data = useQuery({
+    enabled: open && ids.length > 0 && !issuingBlocked,
+    queryKey: ["payout-consolidated", [...ids].sort(), month],
+    queryFn: async () => {
     const c = db(); const [from, to] = range(month);
     const ownerIds = selected.map(p => p.owner_id).filter((x): x is string => !!x);
     const [res, exp, tr, cond, own] = await Promise.all([
@@ -67,11 +101,14 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
   const toggleHidden = (id: string) => setEdits(e => ({ ...e, hidden: e.hidden?.includes(id) ? e.hidden.filter(x => x !== id) : [...(e.hidden ?? []), id] }));
 
   const recordDeduction = async () => {
+    if (issuingBlocked) return;
     if (!deduction.total || !selected.length) { toast.error("Informe o valor e os imóveis."); return; }
     const parts = selected.map((p, i) => `${propertyLabel(p)}: ${brl(shares[i] ?? 0)}`).join("\n");
     if (!confirm(`Registrar o abatimento "${deduction.desc}" como despesa do proprietário em ${month}? Ele reduz o saldo a repassar e o Pix.\n\n${parts}`)) return;
     setSaving(true);
     try {
+      assertPayoutSelectionComplete(ids, selected);
+      await checkReviewSelection(selected.map(payoutTarget));
       const [, last] = range(month);
       const { error } = await db().from("property_expenses").insert(selected.map((p, i) => ({ implementation_id: p.id, occurred_on: last, category: "implantacao", description: deduction.desc.trim() || "Taxa de implantação", amount_cents: shares[i] ?? 0, charged_to_owner: true })).filter(r => r.amount_cents > 0));
       if (error) throw error;
@@ -79,17 +116,32 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
       setDeduction(d => ({ ...d, total: 0 }));
       await qc.invalidateQueries({ queryKey: ["payout-consolidated"] });
       for (const p of selected) void qc.invalidateQueries({ queryKey: ["payout", p.id] });
-    } catch { toast.error("Não foi possível registrar o abatimento."); } finally { setSaving(false); }
+    } catch (error) {
+      void review.refetch();
+      toast.error(
+        isReviewError(error)
+          ? "Vínculo em revisão. Abatimento bloqueado."
+          : "Não foi possível registrar o abatimento.",
+      );
+    } finally {
+      setSaving(false);
+    }
   };
   const generate = async () => {
-    if (!data.data) return;
+    if (!data.data || issuingBlocked) return;
     setGenerating(true);
     try {
-      const { downloadConsolidatedPayoutPdf } = await import("@/lib/pdf/payout-download");
+      await checkReviewSelection(selected.map(payoutTarget));
+      const { downloadConsolidatedPayoutPdfs } = await import("@/lib/pdf/payout-download");
       const batches = payoutReportBatches(data.data, edits, format);
-      for (const batch of batches) await downloadConsolidatedPayoutPdf({ competence: month, ...batch }, format === "separate" ? batch.properties[0]?.name ?? "imovel" : "consolidado");
+      await downloadConsolidatedPayoutPdfs(ids, month, batches, format);
       toast.success(format === "separate" ? `${batches.length} PDFs gerados, um por imóvel.` : "PDF unificado gerado.");
-    } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível gerar o PDF."); } finally { setGenerating(false); }
+    } catch (e) {
+      void review.refetch();
+      toast.error(e instanceof Error ? e.message : "Não foi possível gerar o PDF.");
+    } finally {
+      setGenerating(false);
+    }
   };
 
   const importAll = async (retry = false) => {
@@ -97,17 +149,43 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
     if (!list.length) return;
     setImporting(true);
     const nextRows = list.map(p => ({ id: p.id, name: propertyLabel(p), status: "waiting" as const }));
-    setImportRows(previous => retry ? previous.map(r => nextRows.find(n => n.id === r.id) ?? r) : nextRows);
+    setImportRows((previous) => [
+      ...previous.filter((r) => !nextRows.some((n) => n.id === r.id)),
+      ...nextRows,
+    ]);
+    const ignored: string[] = [];
+    const markSkipped = (p: Prop, detail: string) => {
+      ignored.push(p.code);
+      setImportRows((rows) =>
+        rows.map((row) => (row.id === p.id ? { ...row, status: "skipped", detail } : row)),
+      );
+    };
     const failed: string[] = []; let imported = 0, updated = 0;
     try {
       for (const p of list) {
+        if (isUnderReview(review.data, payoutTarget(p))) {
+          markSkipped(p, "Vínculo em revisão · imóvel ignorado");
+          continue;
+        }
         setImportRows(rows => rows.map(row => row.id === p.id ? { ...row, status: "running", detail: "Consultando reservas e conferindo valores…" } : row));
         try {
           const r = await sync({ data: { implementationId: p.id, month } });
+          if (!r.ok && r.reason === "under_review") {
+            markSkipped(p, "Vínculo em revisão · imóvel ignorado");
+            continue;
+          }
+          if (r.ok && r.skippedReservations) {
+            markSkipped(p, "Reservas em revisão · importação parcial");
+            continue;
+          }
           if (!r.ok || r.failed > 0) throw new Error("Há consultas pendentes. Dados anteriores preservados nas falhas.");
           imported += r.imported; updated += r.updated;
           setImportRows(rows => rows.map(row => row.id === p.id ? { ...row, status: "done", detail: `${r.found} reservas · ${r.imported} novas · ${r.updated} atualizadas` } : row));
-        } catch {
+        } catch (error) {
+          if (isReviewError(error)) {
+            markSkipped(p, "Vínculo em revisão · imóvel ignorado");
+            continue;
+          }
           failed.push(propertyLabel(p));
           setImportRows(rows => rows.map(row => row.id === p.id ? { ...row, status: "failed", detail: "Consulta incompleta · tente novamente" } : row));
         }
@@ -115,13 +193,19 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
       await qc.invalidateQueries({ queryKey: ["payout-consolidated"] });
       await qc.invalidateQueries({ queryKey: ["payout", "closing"] });
       for (const p of list) void qc.invalidateQueries({ queryKey: ["payout", p.id] });
+      if (ignored.length) {
+        void review.refetch();
+        toast.message(`Imóveis com itens ignorados — ${ignored.join(", ")}.`);
+      }
       if (failed.length) toast.error(`Importação incompleta em: ${failed.join(", ")}.`);
-      else toast.success(`Reservas importadas: ${imported} novas, ${updated} atualizadas.`);
+      else if (!ignored.length)
+        toast.success(`Reservas importadas: ${imported} novas, ${updated} atualizadas.`);
     } finally { setImporting(false); }
   };
   const busy = importing || generating || saving;
-  const done = importRows.filter(r => r.status === "done" || r.status === "failed").length;
-  const failedImports = importRows.filter(r => r.status === "failed").length;
+  const done = importRows.filter(
+    (r) => r.status === "done" || r.status === "failed" || r.status === "skipped",
+  ).length;
 
   return <Dialog open={open} onOpenChange={value => { if (!busy) onOpenChange(value); }}>
     <DialogContent className="max-h-[92vh] max-w-4xl overflow-y-auto">
@@ -134,24 +218,80 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
           <label className="grid gap-1 text-xs font-semibold text-muted-foreground">Mês de referência<MonthPicker aria-label="Mês do relatório conjunto" value={month} disabled={busy} onValueChange={value => { setMonth(value); setImportRows([]); }} /></label>
         </div>
         <div className="grid gap-2 sm:grid-cols-3">{properties.map(p => <label key={p.id} className="flex min-w-0 items-center gap-2 rounded-md border p-2 text-sm">
-          <Checkbox checked={ids.includes(p.id)} disabled={busy} onCheckedChange={() => { toggle(p.id); setImportRows([]); }} aria-label={`Incluir ${propertyLabel(p)}`} />
-          <span className="min-w-0 truncate">{propertyLabel(p)}</span></label>)}</div>
+                <Checkbox
+                  checked={ids.includes(p.id)}
+                  disabled={busy}
+                  onCheckedChange={() => toggle(p.id)}
+                  aria-label={`Incluir ${propertyLabel(p)}`}
+                />
+                <span className="min-w-0 truncate">{propertyLabel(p)}</span>
+          {isUnderReview(review.data, payoutTarget(p)) && <ReviewNotice compact />}</label>)}</div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => { setIds(ids.length === properties.length ? [] : properties.map(p => p.id)); setImportRows([]); }}>{ids.length === properties.length ? "Limpar seleção" : "Selecionar todos"}</Button>
-          <Button size="sm" disabled={!ids.length || busy} onClick={() => void importAll()}><RefreshCw className={importing ? "motion-safe:animate-spin" : ""} />{importing ? "Importando reservas…" : `Importar reservas do mês (${ids.length})`}</Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setIds(ids.length === properties.length ? [] : properties.map((p) => p.id));
+              }}
+            >
+              {ids.length === properties.length ? "Limpar seleção" : "Selecionar todos"}
+            </Button>
+            <Button
+              size="sm"
+              disabled={!ids.length || busy || checkUnavailable}
+              onClick={() => void importAll()}
+            >
+              <RefreshCw className={importing ? "motion-safe:animate-spin" : ""} />
+              {importing ? "Importando reservas…" : `Importar reservas do mês (${ids.length})`}
+            </Button>
         </div>
+          {review.isError && (
+            <p role="alert" className="text-sm text-destructive">
+              Não foi possível verificar os vínculos.{" "}
+              <Button variant="link" onClick={() => void review.refetch()}>
+                Tentar novamente
+              </Button>
+            </p>
+          )}
+          {ids.length !== selected.length && (
+            <p role="alert">A lista de imóveis mudou. Confira a seleção antes de emitir.</p>
+          )}
+        {(blocked.length > 0 || skipped.length > 0) && <p role="alert" className="text-sm text-amber-900">
+              Vínculo em revisão. Para emitir os relatórios ou registrar um abatimento, remova da
+              seleção{" "}
+          {" "}{[...new Set([...blocked.map(propertyLabel), ...skipped.map(row => row.name)])].join(", ")}.
+          A importação continua para os demais imóveis.
+        </p>}
         {importRows.length > 0 && <div className="grid gap-3 border-y py-4" aria-label="Andamento da importação" aria-live="polite">
-          <div className="flex items-center justify-between gap-2 text-sm"><span className="font-semibold">{importing ? "Importação em andamento" : failedImports ? "Importação com pendências" : "Importação concluída"}</span><span className="tabular-nums text-muted-foreground">{done}/{importRows.length} imóveis · {Math.round(done / importRows.length * 100)}%</span></div>
+              <div className="flex items-center justify-between gap-2 text-sm">
+                <span className="font-semibold">
+                  {importing
+                    ? "Importação em andamento"
+                    : failedImports || skipped.length
+                      ? "Importação com pendências"
+                      : "Importação concluída"}
+                </span>
+                <span className="tabular-nums text-muted-foreground">
+                  {done}/{importRows.length} imóveis ·{" "}
+                  {Math.round((done / importRows.length) * 100)}%
+                </span>
+              </div>
           <Progress value={done / importRows.length * 100} aria-label="Progresso por imóvel" className="h-2" />
           <ul className="grid gap-2 sm:grid-cols-2">{importRows.map(row => <li key={row.id} className="flex min-w-0 items-center gap-3 rounded-md border bg-muted/20 p-3 motion-safe:transition-colors">
             {row.status === "running" ? <RefreshCw className="size-4 shrink-0 text-primary motion-safe:animate-spin" /> : row.status === "done" ? <CheckCircle2 className="size-4 shrink-0 text-primary" /> : row.status === "failed" ? <AlertTriangle className="size-4 shrink-0 text-destructive" /> : <Circle className="size-4 shrink-0 text-muted-foreground" />}
             <span className="min-w-0"><span className="block text-sm font-medium">{row.name}</span><span className="block text-xs text-muted-foreground">{row.detail ?? "Aguardando"}</span></span>
           </li>)}</ul>
+              {!importing && failedImports > 0 && (
+                <p role="alert">
+                  Para emitir, repita a consulta ou retire os imóveis com falha da seleção.
+                </p>
+              )}
           {!importing && failedImports > 0 && <Button variant="outline" size="sm" className="justify-self-start" disabled={busy} onClick={() => void importAll(true)}><RefreshCw />Repetir imóveis com falha</Button>}
         </div>}
       </section>
 
-      {ids.length > 0 && <>
+      {ids.length > 0 && !issuingBlocked && <>
         <section className="grid gap-3 border-y py-4">
           <h3 className="text-sm font-semibold">2. Abatimento (reduz o saldo e o Pix)</h3>
           <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_180px_auto]">
@@ -217,7 +357,20 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
         </RadioGroup>
       </section>
       <DialogFooter><Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Fechar</Button>
-        <Button disabled={!data.data || data.isFetching || data.isError || busy || !ids.length} onClick={() => void generate()}><FileDown />{generating ? "Gerando…" : format === "separate" ? `Gerar ${ids.length} PDFs separados` : "Gerar PDF unificado"}</Button></DialogFooter>
+          <Button
+            disabled={
+              issuingBlocked || !data.data || data.isFetching || data.isError || busy || !ids.length
+            }
+            onClick={() => void generate()}
+          >
+            <FileDown />
+            {generating
+              ? "Gerando…"
+              : format === "separate"
+                ? `Gerar ${ids.length} PDFs separados`
+                : "Gerar PDF unificado"}
+          </Button>
+        </DialogFooter>
     </DialogContent>
   </Dialog>;
 }

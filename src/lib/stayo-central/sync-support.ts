@@ -1,5 +1,22 @@
-export interface SyncIssue { code: string; kind: "statement" | "finance" | "write" | "remove" | "flow" | "identity"; reason: string }
-export const emptySyncTotals = () => ({ imported: 0, updated: 0, found: 0, removed: 0, kept: 0, legacy: 0, failed: 0, preserved: 0, protected: 0, issues: [] as SyncIssue[] });
+export interface SyncIssue {
+  code: string;
+  kind: "statement" | "finance" | "write" | "remove" | "flow" | "identity" | "review";
+  reason: string;
+}
+export const emptySyncTotals = () => ({
+  imported: 0,
+  updated: 0,
+  found: 0,
+  removed: 0,
+  kept: 0,
+  legacy: 0,
+  failed: 0,
+  preserved: 0,
+  protected: 0,
+  skippedProjects: [] as string[],
+  skippedReservations: 0,
+  issues: [] as SyncIssue[],
+});
 export type SyncTotals = ReturnType<typeof emptySyncTotals>;
 
 /** Three reservations × two provider reads = at most six outbound requests. */
@@ -31,5 +48,7 @@ export const monthsFrom = (today: string, n: number) => Array.from({ length: n }
 
 export function addSyncTotals(target: SyncTotals, result: SyncTotals) {
   for (const key of ["imported", "updated", "found", "removed", "kept", "legacy", "failed", "preserved", "protected"] as const) target[key] += result[key];
+  target.skippedProjects.push(...result.skippedProjects);
+  target.skippedReservations += result.skippedReservations;
   target.issues.push(...result.issues);
 }

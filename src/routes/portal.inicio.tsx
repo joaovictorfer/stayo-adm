@@ -1493,9 +1493,12 @@ export function OwnerHomeContent({
   const implementationsQ = useQuery({
     queryKey: ["owner-portal", "implementations", ownerId, previewImplementationId ?? "all"],
     queryFn: listOwnerImplementations,
-    staleTime: 30_000,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
   });
-  const allImplementations = implementationsQ.data ?? [];
+  const allImplementations = implementationsQ.isError ? [] : (implementationsQ.data ?? []);
   const ownerImplementations = previewImplementationId
     ? allImplementations.filter((item) => item.id === previewImplementationId)
     : allImplementations;
@@ -1503,8 +1506,17 @@ export function OwnerHomeContent({
     ownerImplementations.find((item) => item.id === selectedImplementationId) ??
     ownerImplementations[0];
 
-  const publishedWorkspace=useQuery({queryKey:['owner-published-workspace',ownerId,implementation?.id],enabled:Boolean(implementation?.id)&&!preview,
-    queryFn:()=>readAccountOwnerWorkspace({data:{implementationId:implementation?.id??''}}),retry:false});
+  const publishedWorkspace = useQuery({
+    queryKey: ["owner-published-workspace", ownerId, implementation?.id],
+    enabled: Boolean(implementation?.id) && !preview,
+    queryFn: () =>
+      readAccountOwnerWorkspace({ data: { implementationId: implementation?.id ?? "" } }),
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
+  });
 
   const portalPhase = getOwnerPortalPhase(implementation);
   const permissions = ownerPortalPermissions(account?.role ?? "titular");
@@ -1605,9 +1617,14 @@ export function OwnerHomeContent({
 
   const pending = (tasksQ.data ?? []).filter((t) => t.status === "pending");
   const allReservations = reservationsQ.data?.data ?? [];
-  const dashboardReservations = consolidated
-    ? allReservations
-    : allReservations.filter((r) => r.propertyId === corePropertyId);
+  const visibleProperties = new Set(
+    ownerImplementations
+      .filter((item) => getOwnerPortalPhase(item) === "operation" && item.corePropertyId)
+      .map((item) => item.corePropertyId),
+  );
+  const dashboardReservations = allReservations.filter(
+    (r) => visibleProperties.has(r.propertyId) && (consolidated || r.propertyId === corePropertyId),
+  );
   const adminFeePercent =
     commercialTermsQ.data?.find(
       (term) => term.chargeType === "percentage" && /administra/i.test(term.label),
@@ -1728,7 +1745,15 @@ export function OwnerHomeContent({
         </div>
 
         <TabsContent value="visao-geral" className="tab-content-anim space-y-6">
-          {publishedWorkspace.data && permissions.canViewFinance && <OwnerWorkspace snapshot={publishedWorkspace.data}/>}
+          {publishedWorkspace.data &&
+            permissions.canViewFinance &&
+            !publishedWorkspace.isFetching &&
+            !publishedWorkspace.isError && (
+              <OwnerWorkspace
+                key={publishedWorkspace.data.implementationId}
+                snapshot={publishedWorkspace.data}
+              />
+            )}
           <OwnerDashboard
             phase={portalPhase}
             permissions={permissions}

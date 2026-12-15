@@ -1,3 +1,4 @@
+import { checkReviewSelection } from "../c1-review-client";
 import { queryOptions } from "@tanstack/react-query";
 
 import { supabase } from "../../integrations/supabase/client";
@@ -77,17 +78,20 @@ export async function saveOpTask(input: OpTaskInput, id?: string) {
   };
   // Na edição, a situação muda só pela execução (Iniciar/Concluir), evitando sobrescrever o andamento.
   const { status: _status, ...editRow } = row;
+  await checkReviewSelection([{ implementationId: input.implementationId, taskId: id }]);
   const q = id ? supabase.from("op_tasks").update(editRow).eq("id", id) : supabase.from("op_tasks").insert(row);
   const { error } = await q;
   if (error) throw new Error(error.code === "42501" ? "Seu perfil não pode alterar tarefas." : "Não foi possível salvar a tarefa.");
 }
 
 export async function setOpTaskStatus(id: string, status: OpTaskStatus) {
+  await checkReviewSelection([{ taskId: id }]);
   const { error } = await supabase.from("op_tasks").update({ status }).eq("id", id);
   if (error) throw new Error("Não foi possível atualizar a situação.");
 }
 
 export async function deleteOpTask(id: string) {
+  await checkReviewSelection([{ taskId: id }]);
   const { error } = await supabase.from("op_tasks").delete().eq("id", id);
   if (error) throw new Error("Não foi possível excluir a tarefa.");
 }

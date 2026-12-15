@@ -1,3 +1,6 @@
+import { assertNotUnderReview, isReviewError, readReviewScope } from "./c1-review";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -25,6 +28,59 @@ export const getVfStatements = createServerFn({ method: "POST" })
     }
   });
 
+// O contrato VF admite identificadores externos livres. Durante a revisão só transmitir
+// quando o lançamento ou a tarefa persistidos comprovarem a identidade do imóvel.
+async function checkExpense(
+  db: SupabaseClient<Database>,
+  expense: z.infer<typeof operationalExpenseSchema>["data"],
+) {
+  const scope = await readReviewScope(db);
+  if (!scope.active) return;
+  const unavailable = () =>
+    new Error("Vínculo em revisão. Confira a origem da despesa antes do envio.");
+  if (!z.string().uuid().safeParse(expense.external_id).success) throw unavailable();
+  let id: string | null = null;
+  let taskId: string | null = expense.external_id;
+  if (expense.kind === "despesa_operacional") {
+    const { data, error } = await db
+      .from("op_expenses")
+      .select("implementation_id,task_id")
+      .eq("id", expense.external_id)
+      .single();
+    if (error || !data) throw unavailable();
+    id = data.implementation_id;
+    taskId = data.task_id;
+  }
+  if (taskId) {
+    const { data, error } = await db
+      .from("op_tasks")
+      .select("implementation_id,payout_reservation_id")
+      .eq("id", taskId)
+      .single();
+    if (error || !data || (id && data.implementation_id !== id)) throw unavailable();
+    assertNotUnderReview(scope, { taskId, reservationId: data.payout_reservation_id });
+    id = data.implementation_id;
+  }
+  if (!id) throw unavailable();
+  const { data, error } = await db
+    .from("implementation_projects")
+    .select("id,core_property_id")
+    .eq("id", id)
+    .single();
+  if (
+    error ||
+    !data ||
+    ![data.id, data.core_property_id].includes(expense.property.external_id.toLowerCase())
+  ) {
+    throw unavailable();
+  }
+  assertNotUnderReview(await readReviewScope(db), {
+    implementationId: data.id,
+    corePropertyId: data.core_property_id,
+    taskId,
+  });
+}
+
 export const sendVfOperationalExpense = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) => z.object({ confirmed: z.literal(true), expense: operationalExpenseSchema }).strict().parse(input))
@@ -36,15 +92,35 @@ export const sendVfOperationalExpense = createServerFn({ method: "POST" })
     }
     const secret = process.env["STAYO_WEBHOOK_SECRET"];
     if (!secret) return { ok: false, status: 503, error: "Credencial financeira não configurada." };
+    await checkExpense(context.supabase, data.expense.data);
+    const id = z.string().uuid().safeParse(data.expense.data.external_id);
+    const { withReviewLease } = await import("./c1-upload.server");
     try {
-      const response = await fetch("https://vf-hub.lovable.app/api/public/stayo-expenses", {
-        method: "POST", headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
-        body: JSON.stringify(data.expense), signal: AbortSignal.timeout(15000),
+      return await withReviewLease("vf", id.success ? id.data : null, async () => {
+        await checkExpense(context.supabase, data.expense.data);
+        const response = await fetch("https://vf-hub.lovable.app/api/public/stayo-expenses", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
+          body: JSON.stringify(data.expense),
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!response.ok)
+          return {
+            ok: false,
+            status: response.status,
+            error: `Envio recusado pelo VF - Financeiro (${response.status}).`,
+          };
+        const result = z
+          .object({ status: z.enum(["created", "updated", "duplicate", "error"]) })
+          .parse(await response.json());
+        return { ok: result.status !== "error", status: response.status, result: result.status };
       });
-      if (!response.ok) return { ok: false, status: response.status, error: `Envio recusado pelo VF - Financeiro (${response.status}).` };
-      const result = z.object({ status: z.enum(["created", "updated", "duplicate", "error"]) }).parse(await response.json());
-      return { ok: result.status !== "error", status: response.status, result: result.status };
-    } catch {
-      return { ok: false, status: 502, error: "Não foi possível confirmar o envio. Reutilize a mesma chave ao tentar novamente." };
+    } catch (error) {
+      if (isReviewError(error)) throw new Error("Vínculo em revisão");
+      return {
+        ok: false,
+        status: 502,
+        error: "Envio pendente de conferência. Não repita o envio antes da conciliação.",
+      };
     }
   });

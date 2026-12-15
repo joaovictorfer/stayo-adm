@@ -1,3 +1,4 @@
+import { assertNotUnderReview, readReviewScope } from "./c1-review";
 import { createServerFn } from '@tanstack/react-start';
 import { z } from 'zod';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
@@ -50,5 +51,8 @@ export const readPropertyHistory = createServerFn({method:'POST'}).middleware([r
 const optionalQty=z.number().int().nonnegative().nullable();
 export const recordPropertyHistory = createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(z.object({implementation_id:z.string().uuid(),case_id:z.string().uuid().nullable(),request_id:z.string().uuid(),revision:z.number().int().nonnegative(),category:z.enum(['implantacao','reserva','compra','manutencao','higienizacao','vistoria','ocorrencia']),phase:z.enum(['implantacao','operacao']),title:z.string().trim().min(1).max(180),occurred_at:z.string().datetime(),date_only:z.boolean(),status:z.enum(['aberta','agendada','em_andamento','aguardando_entrega','parcial','recebido','pendencia','concluido','cancelado']),description:z.string().max(4000),responsible:z.string().max(180),room:z.string().max(180),supplier:z.string().max(180),expected_qty:optionalQty,received_qty:optionalQty,checked_qty:optionalQty,expected_date:z.string().nullable(),amount_cents:z.number().int().nonnegative().nullable(),is_correction:z.boolean(),correction_reason:z.string().max(1000)})).handler(async({data,context})=>{
  const err=validateHistoryQuantities(data.category,data.status,data.expected_qty,data.received_qty,data.checked_qty);if(err)throw new Error(err);
+    assertNotUnderReview(await readReviewScope(context.supabase), {
+      implementationId: data.implementation_id,
+    });
  const result=await context.supabase.rpc('admin_record_property_history',{p_input:data});if(result.error)throw new Error(result.error.message);return result.data;
 });

@@ -25,11 +25,31 @@ let localRows: Record<string, unknown>[] = [];
 let lastDelete: ReturnType<typeof vi.fn> | null = null;
 
 async function sync(titular: Record<string, unknown>, existing = true, statementOk = true) {
-  const deleteRow = vi.fn(() => ({ eq: vi.fn(async () => ({ error: null })) }));
+  const returned = (id: string) => ({
+    select: () => ({ maybeSingle: async () => ({ data: { id }, error: null }) }),
+  });
+  const matched = () => ({ match: vi.fn(({ id }: { id: string }) => returned(id)) });
+  const deleteRow = vi.fn(matched);
   lastDelete = deleteRow;
-  const writes = { update: vi.fn((_row: Record<string, unknown>) => ({ eq: vi.fn(async () => ({ error: null })) })), insert: vi.fn(async (_row: Record<string, unknown>) => ({ error: null })) };
+  const writes = {
+    update: vi.fn((_row: Record<string, unknown>) => matched()),
+    insert: vi.fn((_row: Record<string, unknown>) => returned("r-new")),
+  };
   const supabase = {
-    rpc: vi.fn(async () => ({ data: true, error: null })),
+    rpc: vi.fn(async (name: string) => ({
+      data:
+        name === "has_admin_role"
+          ? true
+          : {
+              active: false,
+              implementation_ids: [],
+              core_property_ids: [],
+              reservation_ids: [],
+              central_reservation_ids: [],
+              task_ids: [],
+            },
+      error: null,
+    })),
     from: (table: string) => {
       if (table === "implementation_projects") return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: projectId, core_property_id: propertyId }, error: null }) }) }) };
       if (table === "implementation_contract_conditions") return { select: () => ({ eq: () => ({ limit: () => ({ maybeSingle: async () => ({ data: { payout_mode: "platform_auto" } }) }) }) }) };
@@ -78,8 +98,11 @@ describe("Central reservation CPF import", () => {
     expect(lastDelete).toHaveBeenCalledTimes(1);
     const result = lastDelete?.mock.results[0];
     expect(result).toBeDefined();
-    const eq = result?.value.eq;
-    expect(eq).toHaveBeenCalledWith("id", "r-cancelled");
+    expect(result?.value.match).toHaveBeenCalledWith({
+      id: "r-cancelled",
+      implementation_id: projectId,
+      central_reservation_id: "cancelled-id",
+    });
   });
 });
 

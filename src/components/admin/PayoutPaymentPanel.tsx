@@ -1,3 +1,4 @@
+import { checkReviewSelection } from "@/lib/c1-review-client";
 import { localISODate } from "@/lib/local-date";
 import { useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
@@ -23,7 +24,9 @@ type Stage = "pix" | "receipt" | "done";
 export function PayoutPaymentPanel({ implementationId, competence, balance, complete, pendingCount, generating, onDownload, onSaved, ownerId, propertyName }: {
   ownerId?: string | null; propertyName?: string;
   implementationId: string; competence: string; balance: number; complete: boolean; pendingCount: number;
-  generating: boolean; onDownload: () => Promise<void> | void; onSaved: () => void;
+  generating: boolean;
+  onDownload: () => Promise<boolean>;
+  onSaved: () => void;
 }) {
   const prepare = useServerFn(preparePayoutPayment), finalize = useServerFn(finalizePayoutPayment), read = useServerFn(listPayoutReceipts);
   const qc = useQueryClient();
@@ -49,7 +52,15 @@ export function PayoutPaymentPanel({ implementationId, competence, balance, comp
     ]);
     return { name: data?.name ?? "", email: people.data?.[0]?.email?.trim() || profile.data?.email?.trim() || null }; } });
   const email = ownerReportEmail({ ownerName: owner.data?.name ?? payment?.request.snapshot.recipient.name ?? "", propertyName: propertyName ?? "", competence });
-  const copy = async (text: string, label: string) => { try { await navigator.clipboard.writeText(text); toast.success(`${label} copiado.`); } catch { toast.error("Não foi possível copiar."); } };
+  const copy = async (text: string, label: string) => {
+    try {
+      await checkReviewSelection([{ implementationId }]);
+      await navigator.clipboard.writeText(text);
+      toast.success(`${label} copiado.`);
+    } catch {
+      toast.error("Não foi possível copiar. Confira o vínculo do imóvel.");
+    }
+  };
   const hasReceipt = (receipts.data?.length ?? 0) > 0;
   const nothingToPay = complete && balance <= 0;
 
@@ -84,7 +95,9 @@ export function PayoutPaymentPanel({ implementationId, competence, balance, comp
     try { await finalize({ data: form }); toast.success("Repasse registrado com comprovante."); await qc.invalidateQueries({ queryKey: ["payout-receipts", implementationId, competence] }); onSaved(); setStage("done"); }
     catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível finalizar o repasse."); } finally { setBusy(false); }
   };
-  const download = async () => { await onDownload(); setReportDone(true); };
+  const download = async () => {
+    setReportDone(await onDownload());
+  };
 
   const paid = hasReceipt || nothingToPay;
   const steps = [
@@ -116,7 +129,42 @@ export function PayoutPaymentPanel({ implementationId, competence, balance, comp
     <Dialog open={!!payment} onOpenChange={o => { if (!o && !busy) setPayment(null); }}><DialogContent className="payout-pix-dialog"><DialogHeader className="payout-pix-header"><span className="payout-pix-heading-icon">{stage === "pix" ? <QrCode size={23} /> : stage === "receipt" ? <Upload size={23} /> : <Check size={23} />}</span><div className="min-w-0"><DialogTitle className="payout-pix-title">{stage === "pix" ? "Pagamento por Pix" : stage === "receipt" ? "Anexar comprovante" : "Repasse concluído"}</DialogTitle><DialogDescription className="payout-pix-recipient">{payment?.request.snapshot.recipient.name}</DialogDescription></div></DialogHeader>
       {payment && <div className="payout-pix-body animate-in fade-in-0 slide-in-from-bottom-2 duration-300" key={stage}>
         {stage === "pix" && <>
-          <div className="payout-pix-summary"><div className="payout-pix-qr">{qr ? <img src={qr} width={200} height={200} alt="QR Code Pix do repasse" /> : <div className="size-48 animate-pulse bg-muted" />}</div><div className="payout-pix-details"><span className="payout-pix-period"><CalendarDays size={13} />{new Date(`${competence}-01T12:00:00`).toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}</span><p className="payout-pix-amount-label">Saldo a repassar <ArrowUpRight size={16} /></p><p className="payout-pix-amount">{money(Number(payment.request.amount_cents))}</p><div className="payout-pix-key"><span>Chave Pix</span><p>{payment.request.snapshot.recipient.pixKey}</p></div><Button variant="outline" className="payout-pix-copy" onClick={async () => { try { await navigator.clipboard.writeText(payment.code); toast.success("Código Pix copiado."); } catch { toast.error("Não foi possível copiar."); } }}><Copy size={16} />Copiar código Pix</Button></div></div>
+                  <div className="payout-pix-summary">
+                    <div className="payout-pix-qr">
+                      {qr ? (
+                        <img src={qr} width={200} height={200} alt="QR Code Pix do repasse" />
+                      ) : (
+                        <div className="size-48 animate-pulse bg-muted" />
+                      )}
+                    </div>
+                    <div className="payout-pix-details">
+                      <span className="payout-pix-period">
+                        <CalendarDays size={13} />
+                        {new Date(`${competence}-01T12:00:00`).toLocaleDateString("pt-BR", {
+                          month: "long",
+                          year: "numeric",
+                        })}
+                      </span>
+                      <p className="payout-pix-amount-label">
+                        Saldo a repassar <ArrowUpRight size={16} />
+                      </p>
+                      <p className="payout-pix-amount">
+                        {money(Number(payment.request.amount_cents))}
+                      </p>
+                      <div className="payout-pix-key">
+                        <span>Chave Pix</span>
+                        <p>{payment.request.snapshot.recipient.pixKey}</p>
+                      </div>
+                      <Button
+                        variant="outline"
+                        className="payout-pix-copy"
+                        onClick={() => void copy(payment.code, "Código Pix")}
+                      >
+                        <Copy size={16} />
+                        Copiar código Pix
+                      </Button>
+                    </div>
+                  </div>
           <div className="px-6 py-3 text-xs text-muted-foreground"><p className="break-all"><span className="font-semibold text-foreground">Identificador Pix: </span>{payment.identification.txid}</p><p className="mt-1 break-words">{payment.identification.description}</p></div>
           <div className="payout-pix-finalize"><Button className="payout-pix-submit" onClick={() => setStage("receipt")}>Já paguei, anexar comprovante<ArrowRight size={18} /></Button></div>
         </>}

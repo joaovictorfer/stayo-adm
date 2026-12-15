@@ -57,18 +57,62 @@ let statementBody: Omit<typeof statement, "titular_guest"> & {
   };
 };
 
+function matchedRow(change: (index: number) => void) {
+  return {
+    match: (keys: Record<string, string>) => ({
+      select: () => ({
+        maybeSingle: async () => {
+          if (writeError) return { error: { code: "write-failed" } };
+          const index = rows.findIndex((row) =>
+            Object.entries(keys).every(([key, value]) => row[key] === value),
+          );
+          if (index < 0) return { data: null, error: null };
+          const id = rows[index].id;
+          change(index);
+          return { data: { id }, error: null };
+        },
+      }),
+    }),
+  };
+}
+
 async function runSync(fresh = false) {
   const supabase = {
-    rpc: vi.fn(async () => ({ data: true, error: null })),
+    rpc: vi.fn(async (name: string) => ({
+      data:
+        name === "has_admin_role"
+          ? true
+          : {
+              active: false,
+              implementation_ids: [],
+              core_property_ids: [],
+              reservation_ids: [],
+              central_reservation_ids: [],
+              task_ids: [],
+            },
+      error: null,
+    })),
     from: (table: string) => {
       if (table === "implementation_projects") return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: projectId, core_property_id: propertyId }, error: null }) }) }) };
       if (table === "implementation_contract_conditions") return { select: () => ({ eq: () => ({ limit: () => ({ maybeSingle: async () => ({ data: { payout_mode: "stayo" } }) }) }) }) };
       if (table === "payout_transfers" || table === "op_tasks") return { select: () => ({ eq: () => ({ limit: async () => ({ data: table === "payout_transfers" ? transfers : tasks, error: null }) }) }) };
       return {
         select: () => ({ eq: (_key: string, id: string) => ({ limit: async () => ({ data: rows.filter(r => r.implementation_id === id), error: null }) }) }),
-        update: (patch: any) => ({ eq: async (_key: string, id: string) => { if (writeError) return { error: { code: "write-failed" } }; const index = rows.findIndex(r => r.central_reservation_id === id); if (index >= 0) rows[index] = { ...rows[index], ...patch }; return { error: null }; } }),
-        insert: async (value: any) => { if (writeError) return { error: { code: "write-failed" } }; rows.push({ ...value, id: `local-${rows.length + 1}` }); return { error: null }; },
-        delete: () => ({ eq: async (_key: string, id: string) => { rows = rows.filter(r => r.id !== id); return { error: null }; } }),
+        update: (patch: Record<string, unknown>) =>
+          matchedRow((index) => {
+            rows[index] = { ...rows[index], ...patch };
+          }),
+        insert: (value: Record<string, unknown>) => ({
+          select: () => ({
+            maybeSingle: async () => {
+              if (writeError) return { error: { code: "write-failed" } };
+              const id = `local-${rows.length + 1}`;
+              rows.push({ ...value, id });
+              return { data: { id }, error: null };
+            },
+          }),
+        }),
+        delete: () => matchedRow((index) => rows.splice(index, 1)),
       };
     },
   };

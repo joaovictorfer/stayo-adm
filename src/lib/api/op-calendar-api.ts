@@ -1,3 +1,4 @@
+import { checkReviewSelection } from "../c1-review-client";
 import { queryOptions } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import type { CalendarStay } from "@/lib/op-calendar";
@@ -19,6 +20,7 @@ export const operationalCalendarQuery = () => queryOptions({
 });
 
 export async function scheduleCleaning(taskId: string, date: string) {
+  await checkReviewSelection([{ taskId }]);
   const { error } = await supabase.rpc("admin_schedule_cleaning", { p_task_id: taskId, p_date: date });
   if (error) throw new Error(error.message);
 }

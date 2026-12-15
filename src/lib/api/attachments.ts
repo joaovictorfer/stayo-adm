@@ -81,12 +81,8 @@ export async function listOwnerAttachments(ownerId: string): Promise<Attachment[
   return data.map(attachmentFromRow);
 }
 
-/**
- * Envia o arquivo para o Storage e grava o metadado numa única operação
- * lógica — se o `insert` falhar depois do upload, o arquivo órfão fica
- * no bucket (aceitável: nunca é servido sem uma linha em `attachments`
- * apontando pra ele, e a RLS de leitura do Storage já isola por pasta do
- * `owner_id`, então um órfão não vaza nada).
+/** O vínculo da ficha no caminho permite ao Storage avaliar o escopo antes do upload.
+ * O arquivo e o metadado são duas operações. Drenar uploads e conferir órfãos no corte.
  */
 export async function uploadOwnerAttachment(params: {
   ownerId: string;
@@ -98,7 +94,10 @@ export async function uploadOwnerAttachment(params: {
   const client = getSupabaseBrowserClient();
   if (!client) throw new Error("Supabase não configurado");
 
-  const storagePath = `${params.ownerId}/${crypto.randomUUID()}-${params.file.name}`;
+  const folder = params.implementationId
+    ? `${params.ownerId}/${params.implementationId}`
+    : params.ownerId;
+  const storagePath = `${folder}/${crypto.randomUUID()}-${params.file.name}`;
   const { error: uploadError } = await client.storage.from(BUCKET).upload(storagePath, params.file);
   if (uploadError) throw uploadError;
 
@@ -143,7 +142,14 @@ export async function getAttachmentSignedUrl(
 export async function deleteOwnerAttachment(id: string, storagePath: string): Promise<void> {
   const client = getSupabaseBrowserClient();
   if (!client) throw new Error("Supabase não configurado");
-  const { error: storageError } = await client.storage.from(BUCKET).remove([storagePath]);
+  const { data, error: lookupError } = await client
+    .from("attachments")
+    .select("storage_path")
+    .eq("id", id)
+    .single();
+  if (lookupError || !data || data.storage_path !== storagePath)
+    throw new Error("Não foi possível confirmar o anexo.");
+  const { error: storageError } = await client.storage.from(BUCKET).remove([data.storage_path]);
   if (storageError) throw storageError;
   const { error } = await client.from("attachments").delete().eq("id", id);
   if (error) throw error;

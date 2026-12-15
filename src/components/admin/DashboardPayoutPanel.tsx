@@ -1,3 +1,5 @@
+import { useReviewScope } from "./ReviewNotice";
+import { payoutReviewBlockers } from "@/lib/payout-review";
 import { propertyLabel } from "@/lib/property-label";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -24,14 +26,16 @@ const propertyName = (p: DashboardPayoutProperty) =>
 /** Painel da tela inicial: saldos de repasse do mês anterior, derivados (nunca gravados). */
 export function DashboardPayoutPanel({ properties, covers }: { properties: DashboardPayoutProperty[]; covers: Record<string, string> }) {
   const month = previousCompetence();
-  const ids = properties.map((p) => p.id);
+  const scope = useReviewScope();
+  const excluded = payoutReviewBlockers(scope.data, properties);
+  const ids = properties.filter((p) => !excluded.includes(p)).map((p) => p.id);
   const y = Number(month.slice(0, 4));
   const m = Number(month.slice(5, 7));
   const from = `${month}-01`;
   const to = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 
   const q = useQuery({
-    enabled: ids.length > 0,
+    enabled: ids.length > 0 && !scope.isPending && !scope.isError,
     queryKey: ["payout", "closing", month, ids],
     queryFn: async () => {
       const supabase = getSupabaseBrowserClient();
@@ -50,7 +54,8 @@ export function DashboardPayoutPanel({ properties, covers }: { properties: Dashb
 
   const monthLabel = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
   const due = new Date(`${payoutDueDate(month)}T12:00:00Z`).toLocaleDateString("pt-BR", { day: "2-digit", month: "long", timeZone: "UTC" });
-  const rows = q.data ?? [];
+  const unavailable = scope.isPending || scope.isError || q.isPending || q.isError;
+  const rows = unavailable ? [] : (q.data ?? []);
   const pendingRows = rows.filter((r) => r.state === "a_repassar");
   const incompleteRows = rows.filter((r) => r.state === "incompleto");
   const paidCount = rows.filter((r) => r.state === "ok").length;
@@ -64,7 +69,7 @@ export function DashboardPayoutPanel({ properties, covers }: { properties: Dashb
         <div className="min-w-0">
           <h2>Repasses <span>· {monthLabel}</span></h2>
           <p className="mt-2 text-2xl font-bold tabular-nums text-[var(--admin-text)]">
-            {q.isPending ? "—" : `R$ ${formatMoneyText(totalPending)}`}
+            {unavailable ? "—" : `R$ ${formatMoneyText(totalPending)}`}
           </p>
           <p className="dashboard-balance-caption">Saldo pendente</p>
           <p className="dashboard-payout-deadline">Repasse até {due}</p>
@@ -76,22 +81,37 @@ export function DashboardPayoutPanel({ properties, covers }: { properties: Dashb
 
       <div className="dashboard-payout-counts grid grid-cols-3 gap-2 text-center">
         <div className="rounded-xl bg-[var(--admin-surface-subtle)] px-2 py-2.5">
-          <p className="text-lg font-bold tabular-nums text-[var(--admin-text)]">{q.isPending ? "—" : pendingRows.length}</p>
+          <p className="text-lg font-bold tabular-nums text-[var(--admin-text)]">
+            {unavailable ? "—" : pendingRows.length}
+          </p>
           <p className="text-[11px] text-[var(--admin-muted)]">a repassar</p>
         </div>
         <div className="rounded-xl bg-[var(--admin-surface-subtle)] px-2 py-2.5">
-          <p className="text-lg font-bold tabular-nums text-[var(--admin-text)]">{q.isPending ? "—" : incompleteRows.length}</p>
+          <p className="text-lg font-bold tabular-nums text-[var(--admin-text)]">
+            {unavailable ? "—" : incompleteRows.length}
+          </p>
           <p className="text-[11px] text-[var(--admin-muted)]">incompletos</p>
         </div>
         <div className="rounded-xl bg-[var(--admin-surface-subtle)] px-2 py-2.5">
-          <p className="text-lg font-bold tabular-nums text-[var(--admin-text)]">{q.isPending ? "—" : paidCount}</p>
+          <p className="text-lg font-bold tabular-nums text-[var(--admin-text)]">
+            {unavailable ? "—" : paidCount}
+          </p>
           <p className="text-[11px] text-[var(--admin-muted)]">em dia</p>
         </div>
       </div>
 
-      {q.isError ? (
+      {excluded.length > 0 && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Fora dos totais por vínculo em revisão — {excluded.map((p) => p.code).join(", ")}.
+        </p>
+      )}
+      {scope.isError ? (
+        <p role="alert" className="text-sm text-destructive">
+          Não foi possível verificar os vínculos.
+        </p>
+      ) : !ids.length && excluded.length ? null : q.isError ? (
         <p role="alert" className="text-sm text-destructive">Não foi possível carregar os repasses.</p>
-      ) : q.isPending ? (
+      ) : q.isPending || scope.isPending ? (
         <div className="grid gap-2">{[1, 2, 3].map((n) => <div key={n} className="h-12 animate-pulse rounded-xl bg-[var(--admin-surface-subtle)]" />)}</div>
       ) : listed.length === 0 ? (
         <p className="flex items-center gap-2 text-sm text-[var(--admin-muted)]">

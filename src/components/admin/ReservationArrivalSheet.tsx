@@ -1,3 +1,5 @@
+import { ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { isUnderReview } from "@/lib/c1-review";
 import { useQuery } from "@tanstack/react-query";
 import { LogIn, LogOut, UsersRound } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetFooter } from "@/components/ui/sheet";
@@ -13,6 +15,11 @@ const day = formatCalendarDate;
 const webStatus = (value: string | null | undefined) => ({ not_sent: "Não enviado", pending: "Pendente", completed: "Concluído", submitted: "Enviado", approved: "Aprovado", reviewed: "Revisado", rejected: "Recusado" })[value ?? ""] ?? "Não informado";
 export function ReservationArrivalSheet({ movement, onClose, tasks, onRoutine }: { movement: Movement | null; onClose: () => void; tasks: BoardTask[]; onRoutine: (task: BoardTask) => void }) {
   const id = movement?.id.replace(/:(in|out)$/, "") ?? "";
+  const review = useReviewScope();
+  const held = isUnderReview(review.data, {
+    implementationId: movement?.implementationId,
+    reservationId: id,
+  });
   const calendar = useQuery({ ...operationalCalendarQuery(), enabled: !!movement });
   const detail = useQuery({ queryKey: ["operational-reservation", id], queryFn: () => readOperationalReservation({ data: { id } }), enabled: !!id, staleTime: 60_000, retry: false });
   const stay = calendar.data?.stays.find((s) => s.id === id);
@@ -25,7 +32,13 @@ export function ReservationArrivalSheet({ movement, onClose, tasks, onRoutine }:
     <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
       <section className="space-y-3"><h3 className="flex items-center gap-2 font-semibold"><UsersRound className="size-4" />Hóspedes e reserva</h3>{detail.isPending ? <p className="text-sm text-muted-foreground">Consultando detalhes…</p> : detail.isError ? <p role="alert" className="text-sm text-destructive">{(detail.error as Error).message}<Button variant="link" onClick={() => void detail.refetch()}>Tentar novamente</Button></p> : <><dl className="grid grid-cols-3 gap-3 text-sm">{[["Adultos", detail.data?.adults],["Crianças", detail.data?.children],["Bebês", detail.data?.infants]].map(([label,value]) => <div key={String(label)}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 font-semibold">{value ?? "Não informado"}</dd></div>)}</dl><p className="text-xs text-muted-foreground">Web check-in: {webStatus(detail.data?.webCheckin)} · Horário de chegada: não informado</p></>}</section>
       <section className="space-y-3 border-y border-border py-4"><h3 className="font-semibold">Preparação do imóvel</h3><p className="text-sm">{previous ? `Saída anterior · ${previous.guest} · ${day(previous.checkout)}` : "Nenhuma saída anterior encontrada nas reservas importadas."}</p>{selectedRoutine ? <><p className="text-sm">{selectedRoutine.title} · {selectedRoutine.responsibleName || "Sem profissional"}</p><p className="text-xs text-muted-foreground">{selectedRoutine.completedAt ? `Concluída em ${formatBrasiliaDateTime(selectedRoutine.completedAt)}` : `Prevista para ${selectedRoutine.dueDate ? day(selectedRoutine.dueDate) : "data não informada"}`}</p></> : <p className="text-xs text-muted-foreground">Não há rotina de limpeza vinculada a este preparo.</p>}</section>
-      {id && <ReservationPreparation reservationId={id} />}
+          {held && <ReviewNotice />}
+          {id && movement && (
+            <ReservationPreparation
+              reservationId={id}
+              implementationId={movement.implementationId}
+            />
+          )}
     </div><SheetFooter className="shrink-0 border-t border-border p-4"><Button variant="outline" onClick={onClose}>Fechar</Button>{selectedRoutine && <Button onClick={() => onRoutine(selectedRoutine)}>Abrir rotina</Button>}</SheetFooter>
   </SheetContent></Sheet>;
 }
