@@ -1163,10 +1163,18 @@ export function createSupabaseAdminApiClient(): AdminApiClient {
   const owners: AdminApiClient["owners"] = {
     list: async (params) => {
       const supabase = client();
-      let query = supabase.from("owner_records").select().order("name");
-      if (params?.q) query = query.or(`name.ilike.%${params.q}%,phone.ilike.%${params.q}%`);
-      const { data, error } = await query.returns<OwnerRecordRow[]>();
-      if (error) throw error;
+      const data = await readPortfolioPages<OwnerRecordRow>((from, to) => {
+        let query = supabase
+          .from("owner_records")
+          .select(
+            "id,name,phone,email,document,lifecycle_status,core_owner_id,created_at,updated_at",
+            { count: "exact" },
+          )
+          .order("name")
+          .order("id");
+        if (params?.q) query = query.or(`name.ilike.%${params.q}%,phone.ilike.%${params.q}%`);
+        return query.range(from, to).returns<OwnerRecordRow[]>();
+      });
       return data.map(ownerFromRow);
     },
     get: async (id) => {

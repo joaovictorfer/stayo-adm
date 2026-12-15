@@ -121,3 +121,50 @@ test("Cadastros enviados abre a seção de proprietários da ficha escolhida", a
   const saved = await page.evaluate(() => localStorage.getItem("stayo-admin:implementations"));
   expect(JSON.parse(saved ?? "[]")).toEqual(projects);
 });
+
+test("Revisar possíveis duplicados preserva as fichas e distingue quem divide telefone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const owners = [
+    { id: "teste-a", name: "José Modelo", phone: "(54) 99990-0011" },
+    { id: "teste-b", name: "JOSE MODELO", phone: "54999900011" },
+    { id: "teste-c", name: "Ana Modelo", phone: "(54) 99990-0011" },
+  ].map((owner) => ({
+    ...owner,
+    ...timestamps,
+    email: null,
+    document: null,
+    coreOwnerId: null,
+    lifecycleStatus: "ativo",
+  }));
+  const key = "stayo-admin:owner-records";
+  await page.addInitScript(
+    ({ key, owners }) => {
+      if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify(owners));
+    },
+    { key, owners },
+  );
+  await page.goto("/proprietarios", { waitUntil: "networkidle" });
+  const rows = page.locator('main a[href^="/proprietarios/teste-"]');
+  const checkWidth = async () =>
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+      true,
+    );
+  await expect(rows).toHaveCount(3);
+  await checkWidth();
+  await page.getByRole("button", { name: "Revisar possíveis duplicados" }).click();
+  await expect(page).toHaveURL(/\/proprietarios\/?\?revisar=duplicados$/);
+  await expect(rows).toHaveCount(2);
+  await page.screenshot({ path: "test-results/owner-review-390.png", animations: "disabled" });
+  for (const id of ["teste-a", "teste-b"]) {
+    await expect(page.locator(`main a[href="/proprietarios/${id}"]`)).toBeVisible();
+  }
+  await checkWidth();
+  await page.getByText("Voltar à lista", { exact: true }).click();
+  await expect(page).toHaveURL(/\/proprietarios\/?$/);
+  await expect(rows).toHaveCount(3);
+  await checkWidth();
+  const saved = await page.evaluate((key) => localStorage.getItem(key), key);
+  expect(JSON.parse(saved ?? "[]")).toEqual(owners);
+});
