@@ -1,42 +1,45 @@
-# C1.1 · Proteção externa por conta e por link
+# C1.2 · Acesso a demonstrativos por conta e por link
 
-**CONFIRMADO em código e isolamento.** O relatório publicado deve preservar os valores da competência, sem divulgar a identidade do hóspede. A retenção de acessos externos é independente da retomada das rotinas de operação. A proposta está em revisão. Não foi aplicada em banco real.
+**CONFIRMADO em código e em isolamento.** Em [fafa23cb](https://github.com/joaovictorfer/stayo-adm/blob/fafa23cb5a7847589a2e9fbc56c6f6380e488759/docs/proposals/c1/privacidade.md), o link válido permitia ao anônimo consultar o mesmo demonstrativo financeiro que a conta. A [nova proposta SQL](containment.sql) reserva os valores à conta verificada. O link serve apenas para orientar a autenticação. Nenhum link real foi consultado ou revogado.
 
-## Antes e depois
+**BLOQUEADO para produção.** Os controles de privacidade abaixo passam a valer já na instalação, inclusive com a contenção desligada. A publicação pelo cliente legado deixa de funcionar e o link antigo deixa de exibir um relatório anônimo. Uma pessoa sem conta vinculada precisará de validação da equipe. A mudança exige decisão gerencial e transição coordenada. Nenhum fluxo de cadastro ou convite foi criado.
 
-| Caminho | Situação em 416c0f81 | Tratamento da C1.1 |
-|---|---|---|
-| `ownerReservationProjection` e `buildWorkspace` | A prévia carregava nome e CPF. A publicação levava nome, parte do CPF e um indicador de pendência de identidade. | A consulta para montar o portal não busca campos pessoais. A projeção mantém períodos, canal controlado, código técnico no padrão RSV numérico e a divisão financeira. Texto não reconhecido recebe os rótulos “Reserva” ou “outro”. |
-| `publishOwnerWorkspace` e `OwnerWorkspace` | A comparação com os dados atuais ocorria somente com a contenção ligada. Era possível buscar pelo hóspede e solicitar o CPF. | O servidor reconstrói a prévia nos dois estados. A equipe pode omitir eventos antes de publicar. Títulos livres de eventos ficam na revisão interna. A saída usa categoria, dia e situação. A busca usa código, canal ou data. A ação de consulta a documento foi retirada. |
-| `revealOwnerGuestCpf` e `owner_workspace_guest_document` | O servidor consultava a RPC que podia devolver o documento completo a titular ou coproprietário autenticado mediante link válido e reserva publicada. | O endpoint de compatibilidade responde sem conteúdo pessoal e não consulta a RPC. A RPC proposta nega a operação com código 42501 sem ler o documento, inclusive com a contenção desligada. Não há nova permissão. |
-| `owner_workspace_resolve` e `owner_workspace_for_account` | A resposta podia devolver o JSON completo. Uma origem removida podia deixar passar uma publicação de outra ficha durante a contenção. | Ambas usam `c1.public_snapshot` com campos permitidos e `c1.snapshot_allowed` para verificar a origem. A conta precisa de vínculo, papel permitido e publicação mais recente válida. O link exige capacidade vigente e correspondência do titular da ficha. Omitir uma reserva poderia distorcer o total. Por isso, uma referência sem prova de origem torna o relatório inteiro indisponível ao leitor externo. |
-| `my-day.functions.ts` e leituras do proprietário | Consultavam o estado operacional, que podia voltar a permitir acesso ao desligar a contenção. | O servidor consulta `c1_external_scope`, restrito ao papel de serviço. O bloqueio dos alvos permanece após a desativação e a retomada operacional. Links de prestador permanecem sujeitos também à validação da equipe e da tarefa. |
+## Matriz de autorização
 
-**CONFIRMADO em isolamento.** A verificação de origem rejeita reserva ou evento de outra ficha, ausente, com chave inválida, duplicada entre fontes ou sem elegibilidade para divulgação. Essa validação e a projeção de privacidade também operam quando a chave seletiva está desligada. Não há alteração retroativa do JSON, dos valores, do proprietário, da vigência ou da revogação. As antigas publicações de fichas livres continuam acessíveis quando as referências são válidas. A instalação por si só pode impedir a leitura de um relatório antigo inconclusivo e alterar o texto exibido em relatórios válidos.
+**CONFIRMADO em isolamento.** Os resultados se referem aos demonstrativos de `owner_workspace_links` e às suas RPCs. A retomada operacional mantém a retenção financeira e externa.
+
+| Caminho | Ficha livre com publicação válida | Ficha retida | Segurança e compatibilidade |
+|---|---|---|---|
+| `owner_workspace_resolve`, cliente anterior | Acesso indisponível | Acesso indisponível | SQL NULL. A rota da main possui mensagem de indisponibilidade. Não há emissão de URL assinada. |
+| `owner_workspace_resolve_v12`, anônimo ou autenticado | Apenas `{"authenticationRequired":true}` | Sem sinal de acesso | Exige hash válido, publicação mais recente vigente, vínculo e origem válidos. Sem identificação do imóvel, valores, mídia, datas ou dados de hóspede. |
+| Conta com papel titular e vínculo oficial coincidente | Projeção financeira da própria ficha | Sem relatório | Sessão no servidor e `auth.uid()` no SQL. Conta, cadastro ativo e proprietário da publicação devem coincidir com a ficha. |
+| Coproprietário | Somente se for o próprio beneficiário publicado com papel confirmado na ficha e na conta | Sem relatório | Vínculo secundário por si só não dá acesso ao demonstrativo de outro beneficiário. Não há rateio nem implementação da etapa 1B. |
+| Conta sem vínculo, representante legal, papel inconsistente, titular inativo, ficha não operacional ou identificador oficial divergente | Sem relatório | Sem relatório | Funções de conta anterior e nova usam o mesmo controle na origem. `anon` não tem permissão de execução. |
+| Publicação vencida, revogada, com reserva ou evento privado, ausente, ambíguo ou de outra ficha | Sem relatório | Sem relatório | A última versão inválida bloqueia a leitura integral. Não há substituição por versão mais antiga nem recálculo dos valores. |
+| `owner_workspace_guest_document` e `revealOwnerGuestCpf` | Sem documento | Sem documento | A RPC rejeita com 42501. O servidor de compatibilidade responde sem ler CPF. |
+| Prévia, publicação e compartilhamento administrativos | Exigem perfil permitido e verificação financeira atual | Bloqueados | A função `admin_publish_owner_workspace_v12` confere o destinatário antes de chamar a rotina anterior. A proposta retira dos clientes a execução direta da rotina administrativa antiga. |
+
+**CONFIRMADO no SQL.** A ficha deve estar ativa e em operação, com imóvel oficial e identidade oficial do proprietário compatível com o cadastro local. O papel da conta precisa ser compatível com eventual registro em `implementation_owners`. A conta precisa também passar em `owner_can_access_implementation`. A validação é feita a cada leitura. Quando há retenção, qualquer uma das identificações protegidas basta para recusar o relatório.
+
+**CONFIRMADO no código.** O [servidor](../../../src/lib/owner-workspace.functions.ts) consulta RPCs versionadas e recusa uma resposta de link diferente do sinal mínimo. A ausência da nova RPC gera erro explícito e não tenta a antiga. A [rota do link](../../../src/routes/portal.imovel.$token.tsx) abre o portal autenticado sem transportar o token no redirecionamento. O link não seleciona um imóvel na conta. O usuário escolhe entre os seus próprios imóveis.
+
+**CONFIRMADO no código.** Na [tela de conta](../../../src/routes/portal.inicio.tsx), a lista geral de reservas e o filtro no navegador foram removidos. Também saíram a consulta de imóvel não utilizada, o total consolidado sem escopo confirmado e a estimativa local baseada em reservas genéricas. A [visão geral](../../../src/components/portal/OwnerDashboard.tsx) preserva ações e pendências administrativas. Reservas e financeiro exibem exclusivamente o demonstrativo publicado para a ficha selecionada, com estados de consulta, erro, nova tentativa e indisponibilidade. O demonstrativo é histórico. Não indica ocupação corrente nem autoriza um calendário operacional.
+
+## Minimização e preservação
+
+**CONFIRMADO em isolamento.** A projeção de conta evita nomes livres de imóvel e hóspede, CPF, documentos, notas, dados bancários e títulos livres de eventos. Preserva os valores publicados, períodos, identificadores técnicos e rótulos controlados. Para o servidor anterior, a função de conta legada acrescenta somente as constantes `guestName = "Reserva"` e `cpfMasked = null`. A função nova omite as duas chaves. Nenhuma das funções altera o JSON histórico.
+
+**CONFIRMADO no PostgreSQL isolado.** Novas gravações e alterações de conteúdo precisam coincidir com a projeção permitida, inclusive fora do corte. Uma tentativa direta de gravar notas internas pela função de serviço foi recusada. Revogar ou substituir um link por operação autorizada não requer regravar os campos privados antigos. A restauração estrutural deve preservar a restrição do acesso anônimo e da RPC de documento.
 
 ## Evidência reproduzível
 
-**CONFIRMADO em PostgreSQL 17.6 isolado.** O [cenário de privacidade](../../../tests/sql/c1-privacy.mjs) é carregado pelo [executor de testes](../../../tests/sql/c1.mjs). Os exemplos históricos foram construídos antes de instalar a proposta no banco temporário. São cenários adicionais aos do job. Nenhum identificador de acesso real foi utilizado.
+- **CONFIRMADO.** `node tests/sql/c1.mjs` em PostgreSQL 17.6 descartável executou os [cenários de acesso](../../../tests/sql/c1-privacy.mjs) antes e após o corte, na desativação pendente e depois da retomada. As verificações incluem anônimo, outra conta, conta sem perfil, vínculo secundário, RPC anterior e atual, auditoria do JSON legado, publicação protegida e operação legítima em outra ficha.
+- **CONFIRMADO.** Oito cenários adicionais com rollback sintético verificaram titular inativo, identidade divergente, ficha fora de operação, representante, coproprietário sem comprovação, coproprietário confirmado, revogação e expiração. As funções de conta antiga e nova concordaram em cada caso.
+- **CONFIRMADO.** `bunx vitest run src/lib/c1-external.functions.test.ts src/lib/owner-workspace.test.ts` passou 20/20 testes, incluindo os controles do prestador. Os testes usam respostas simuladas e impedem chamadas de rede. Cobrem erros de integração, acesso negado, ausência de fallback legado, minimização das respostas e rejeição de conteúdo adicional pelo link.
+- **NÃO VERIFICADO.** A conta sintética exercita os vínculos locais e chaves oficiais simuladas. O ensaio não comprova a titularidade jurídica ou operacional de ninguém no ambiente real. É necessário revalidar a fonte oficial, a vigência, os privilégios, as policies, o Storage e o conteúdo dos artefatos já entregues antes de autorizar acesso.
 
-| Cenário sintético | Comportamento verificado |
-|---|---|
-| Fichas livres com reserva ou evento do piloto | Conta e link sem relatório. |
-| Reserva ou evento existente ao publicar e removido depois | Conta e link sem relatório. A conta não recebe uma versão anterior em substituição à versão inconclusiva. |
-| Ficha livre com evento próprio divulgado | Conta e link recebem projeções iguais, sem texto livre do evento nem campos pessoais antigos. |
-| Acesso ao piloto pela própria conta ou pelo link | Antes do corte, somente projeção sem identificação, com valor preservado. Durante a contenção, desativação pendente e retomada, acesso externo retido. O JSON sintético original permanece intacto. |
-| Evento privado, referência ambígua, chave ausente ou inválida | Verificação de origem recusada. |
-| Link sintético revogado ou expirado, conta sem vínculo, leitura direta de snapshots pela conta | Acesso negado ou nenhuma linha visível. |
-| Chamada direta da RPC de documento por conta, anônimo, administrador e usuário sem perfil | Negada. Sem leitura de documento. |
+## Dependências de liberação
 
-**CONFIRMADO em testes de aplicação.** [Projeção financeira](../../../src/lib/owner-workspace.test.ts) e [leituras externas](../../../src/lib/c1-external.functions.test.ts) cobrem a minimização de campos, a preservação de totais, a recusa de conteúdo alterado, o bloqueio de assinatura de capa ou envio de foto, a indisponibilidade do escopo e a separação entre operação liberada e acesso retido. As chamadas externas são simuladas.
+**BLOQUEADO.** A autorização para uma conta acessar várias fichas não define cota ou acesso de outro beneficiário a cada demonstrativo. A liberação por beneficiário exige contrato próprio. Este trabalho não habilita compartilhamento financeiro entre pessoas ou leitura genérica do Core. A cobertura não autoriza liberar outras capacidades como `public_stayo_charge`, documentos de implantação ou anexos. Cada uma requer revisão de finalidade, autenticação e escopo próprios.
 
-## Condições para liberar o portal
-
-**BLOQUEADO.** Não liberar o portal nem retirar a retenção externa com base nesses testes. Uma eventual restauração das definições anteriores precisa preservar o bloqueio da consulta de documentos e a minimização de dados. A C1.1 não contém uma liberação automática de acesso externo.
-
-1. **NÃO VERIFICADO em produção.** Conferir catálogo, ACLs, políticas efetivas, funções definidoras e versões de servidor e cliente. Identificar publicações inconclusivas com contagens e referências técnicas sanitizadas. Não copiar o conteúdo integral, tokens ou documentos para a auditoria. Revalidar titularidade, escopo, vigência e histórico antes de qualquer nova autorização.
-2. **CONFIRMADO no código.** A tela de conta também usa `reservationsListQuery()` sem imóvel no pedido e filtra o array no navegador. Em `core-client.ts`, o adaptador simulado devolve uma lista vazia e existe um cliente genérico configurável. **NÃO VERIFICADO** qual está publicado. Antes de usar dados reais nesse caminho, substituí-lo pelo contrato específico autenticado no servidor, limitado aos imóveis autorizados e com projeção mínima. Não disponibilizar credenciais da integração ao navegador.
-3. **INFERIDO.** Revisar separadamente PDFs administrativos, anexos, imagens, nomes de imóveis e histórico livre. Um dado pessoal pode ter sido copiado em um campo que não deveria contê-lo. A projeção por campos não classifica conteúdo livre nem recolhe arquivos já entregues. Exigir revisão dos títulos e mídias antes de permitir texto livre ou referências adicionais no portal.
-4. **BLOQUEADO até novo parecer.** Separar os controles permanentes de privacidade da instalação temporária, definir retenção e descarte de snapshots antigos, revisar autorizações de leitura e testar contas com vários imóveis, acessos cruzados, links antigos e sessões abertas em ambiente integrado. Uma exposição já entregue exige avaliação própria. A reversão estrutural não deve restaurar o comportamento legado de divulgação.
-
-Consulte também o [plano de reversão e retomada](restauracao.md).
+**INFERIDO.** Uma sessão antiga pode continuar exibindo dados previamente baixados. Um cliente antigo ainda pode ter a consulta genérica de reservas. Exigir a retirada dessas versões e impedir tráfego incompatível antes de liberar o portal. Alterações de ACL ou de projeção não recolhem arquivos já entregues. A retomada operacional, por si só, não libera os acessos externos ou financeiros. Consultar o [plano de recuperação](restauracao.md).
