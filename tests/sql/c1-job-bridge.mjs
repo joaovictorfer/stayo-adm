@@ -173,7 +173,15 @@ function loadHandler(ref, client, fetcher, secret) {
   const { syncProjectMonth } = load("src/lib/stayo-central/sync.server");
   const post = load("src/routes/api/public/jobs/sync-reservations").Route.options.server.handlers
     .POST;
-  return { syncProjectMonth, post, core };
+  return { syncProjectMonth, post, core, load };
+}
+
+// Share the VM and the same network isolation with the C1-only installation test.
+export function ownerProbe(service, fetcher) {
+  const { load } = loadHandler(null, service, fetcher, randomUUID());
+  const { gate } = load("src/lib/stayo-central/sync.server");
+  const { handleOwnerImport } = load("src/lib/stayo-central/owner-import.server");
+  return async (context, step) => handleOwnerImport(context, await gate(context, "owners"), step);
 }
 
 function syntheticCore(stays, counters) {

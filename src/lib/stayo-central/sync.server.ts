@@ -584,17 +584,18 @@ export async function syncProjectMonth(
     if (protectedRow(row) || row.manual_amounts?.length || taskIds.has(row.id)) {
       if (row.manual_amounts?.length) totals.kept++;
       else totals.protected++;
-      review("Reserva ausente ou cancelada com histórico vinculado. Revisão necessária.");
+      review("Reserva com histórico fora da lista de repasse. Revisão necessária.");
       continue;
     }
-    // Uma lista paginada não constitui um snapshot transacional. Para excluir,
-    // exigir segunda leitura operacional por chave, inclusive em modo fresh.
+    // A lista pode mudar entre páginas. Revalidar a projeção administrativa
+    // antes de retirar a cópia financeira local, inclusive em modo fresh.
+    // O 404 também ocorre com finance_excluded e não prova cancelamento ou exclusão no Core.
     const detail = await http
       .get(`/admin/reservations/${key}`, loose)
       .catch(() => ({ ok: false as const, kind: "network" as const, status: null }));
     const verified =
       detail.ok && detail.status === 200 ? syncReservationSchema.safeParse(detail.data.data) : null;
-    const missing =
+    const outsideProjection =
       !detail.ok &&
       detail.status === 404 &&
       detail.kind === "not_found" &&
@@ -604,14 +605,14 @@ export async function syncProjectMonth(
       verified.data.id === key &&
       verified.data.property_id === proj.core_property_id &&
       (verified.data.status === "cancelled" || verified.data.is_block);
-    if (!missing && !cancelled) {
+    if (!outsideProjection && !cancelled) {
       if (!detail.ok || !verified?.success) {
         if (!detail.ok) countRead(totals, detail);
         else totals.readFailures++;
         totals.failed++;
       }
       totals.preserved++;
-      review("Ausência não confirmada no detalhe da reserva. Registro anterior mantido.");
+      review("Detalhe da reserva inconclusivo para o repasse. Registro anterior mantido.");
       continue;
     }
     const result = await writeReservation(
@@ -631,7 +632,7 @@ export async function syncProjectMonth(
       totals.issues.push({
         code: row.reservation_code ?? "Sem código",
         kind: "remove",
-        reason: "Falha ao retirar reserva cancelada, bloqueada ou ausente. Confira o registro.",
+        reason: "Falha ao retirar a reserva do repasse. Confira o registro.",
       });
     }
   }

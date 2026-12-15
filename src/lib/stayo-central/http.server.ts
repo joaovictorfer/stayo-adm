@@ -56,7 +56,8 @@ export function createCentralHttp(options: HttpOptions) {
  return {get,pages};
 }
 
-// Uma página 404 do proxy ou um 404 financeiro não confirmam ausência operacional.
+// confirmedMissing só atesta ausência na projeção administrativa. O Core também
+// devolve este 404 para uma reserva existente com finance_excluded = true.
 async function confirmsMissing(response: Response, requestId: string, remaining: number) {
   if (remaining <= 0) return false;
   let timer: ReturnType<typeof setTimeout> | undefined;

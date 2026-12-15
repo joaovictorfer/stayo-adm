@@ -9,7 +9,14 @@ const tokenSchema = z.string().min(20).max(200).regex(/^[A-Za-z0-9_-]+$/);
 type Item = { id: string; description: string; quantity: number; unitCents: number };
 export type PaymentView = { method: "pix" | "card"; amountCents: number; status: string; qrCode: string | null; qrCodeUrl: string | null; checkoutUrl: string | null; expiresAt: string | null } | null;
 
+// Verificação obrigatória antes de acessar dados com service_role. O contrato
+// público atual só apresenta um token, sem identidade autorizada do pagador.
+function requirePayerAuthorization(): void {
+  throw new Error("Link indisponível.");
+}
+
 async function loadContext(token: string) {
+  requirePayerAuthorization();
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const { data: charge } = await supabaseAdmin
     .from("stayo_charges")

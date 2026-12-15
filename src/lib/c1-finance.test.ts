@@ -12,7 +12,7 @@ import {
   listPayoutReceipts,
 } from "./payout-payment.functions";
 import { startChargePayment, checkChargePayment } from "./charge-payments.functions";
-import { actionCharge, saveCharge } from "./charges.functions";
+import { actionCharge, readPublicCharge, saveCharge } from "./charges.functions";
 import { sendVfOperationalExpense } from "./vf-finance.functions";
 
 const f = vi.hoisted(() => ({
@@ -197,6 +197,24 @@ describe("C1 · financeiro sem efeitos externos", () => {
       "Link indisponível",
     );
   });
+  it("recusa o canal público antes de resolver o token, sem revelar existência ou pagamento", async () => {
+    const token = "a".repeat(64);
+    for (const handler of [readPublicCharge, startChargePayment, checkChargePayment]) {
+      await expect(invoke(handler, { token })).rejects.toThrow(/^Link indisponível\.$/);
+    }
+    expect(f.from).not.toHaveBeenCalled();
+    expect(f.rpc).not.toHaveBeenCalled();
+  });
+  it.each(["publish", "renew"])(
+    "nega %s para não emitir link de cobrança inutilizável",
+    async (action) => {
+      f.from.mockReturnValue(dbRow({ implementation_id: normal }));
+      await expect(invoke(actionCharge, { id: request, revision: 1, action })).rejects.toThrow(
+        "Emissão de links de cobrança indisponível.",
+      );
+      expect(f.rpc).not.toHaveBeenCalledWith("admin_action_stayo_charge", expect.anything());
+    },
+  );
   it("recusa despesa VF sem origem comprovada ou cuja tarefa aponta à ficha bloqueada", async () => {
     vi.stubEnv("VF_FINANCE_EXPENSES_ENABLED", "true");
     vi.stubEnv("STAYO_WEBHOOK_SECRET", "synthetic");

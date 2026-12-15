@@ -237,6 +237,7 @@ async function readReports(handlers, cases, pair) {
 async function verifyCatalog(db, flag) {
   const [result] = await db.unsafe(read("docs/proposals/c1/release-check.sql"));
   assert.equal(result.catalog_ready, flag, JSON.stringify(result));
+  assert.equal(result.import_1a_absent, true);
 }
 
 // An earlier job read is not permission to detach a newly linked task or cascade
@@ -294,8 +295,6 @@ await isolated(async (db) => {
   console.log("C - new handlers deny missing RPCs, no legacy fallback");
   const installer = await db.reserve();
   try {
-    await installer.unsafe(read("docs/proposals/owner-import-v1.sql")).simple();
-    await verifyCatalog(db, false);
     await installer.unsafe(read("docs/proposals/c1/containment.sql")).simple();
   } finally {
     installer.release();

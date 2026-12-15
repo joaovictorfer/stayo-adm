@@ -1,5 +1,6 @@
 // node tests/sql/c1-job.mjs. Run standalone, never against a configured database.
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as harness from "./c1.mjs";
 import { job, main, operationsMonth, previous, readSource } from "./c1-job-bridge.mjs";
@@ -546,14 +547,20 @@ async function scenario(db, mode, ref, held) {
     await recovery(db, run, stays, original, ids);
   }
 }
-const variants = [
-  ["main", main, false],
-  ["C1.1-off", previous, false],
-  ["C1.1-on", previous, true],
-  ["C1.2-off", null, false],
-  ["C1.2-on", null, true],
-];
-console.log("Benchmark references", main, previous);
-const selected = variants.filter(([mode]) => !process.argv[2] || process.argv[2] === mode);
-assert.ok(selected.length, "Unknown variant");
-for (const args of selected) await harness.isolated((db) => scenario(db, ...args));
+// Reuse the same real handler, fixture and persisted assertions in a single-cycle
+// installation test, without running the historical benchmark on import.
+export { seed, audit, persisted, verifyResults, assertRound };
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const variants = [
+    ["main", main, false],
+    ["C1.1-off", previous, false],
+    ["C1.1-on", previous, true],
+    ["C1.2-off", null, false],
+    ["C1.2-on", null, true],
+  ];
+  console.log("Benchmark references", main, previous);
+  const selected = variants.filter(([mode]) => !process.argv[2] || process.argv[2] === mode);
+  assert.ok(selected.length, "Unknown variant");
+  for (const args of selected) await harness.isolated((db) => scenario(db, ...args));
+}

@@ -362,11 +362,18 @@ async function access(db, active, ordinary = "b", installed = true) {
     "anon",
     (tx) => tx`select
     owner_workspace_resolve(repeat('a',64)) is not null as restricted,
-    owner_workspace_resolve(repeat(${ordinary},64)) is not null as ordinary,
-    public_stayo_charge(repeat('c',64)) is not null as charge`,
+    owner_workspace_resolve(repeat(${ordinary},64)) is not null as ordinary`,
     "read only",
   );
-  assert.deepEqual(links, { restricted: !installed, ordinary: !installed, charge: !active });
+  assert.deepEqual(links, { restricted: !installed, ordinary: !installed });
+  const charge = as(
+    db,
+    "anon",
+    (tx) => tx`select public_stayo_charge(repeat('c',64)) is not null as visible`,
+    "read only",
+  );
+  if (installed) await assert.rejects(charge, { code: "42501" });
+  else assert.equal((await charge)[0].visible, true);
   if (installed) {
     const [allowed] = await as(
       db,

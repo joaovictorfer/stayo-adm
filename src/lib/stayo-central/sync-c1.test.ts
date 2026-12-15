@@ -526,7 +526,7 @@ describe("C1 · sincronização com fontes isoladas", () => {
   });
 
   it.each([false, true])(
-    "confirma cancelamento ou ausência operacional por detalhe antes de remover · cancelada %s",
+    "valida o detalhe antes de retirar a cópia financeira local · cancelada %s",
     async (cancelled) => {
       const f = fixture([project(8)]);
       f.state.rows = [row(555, 8)];

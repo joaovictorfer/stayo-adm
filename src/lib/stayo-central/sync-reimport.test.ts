@@ -224,6 +224,61 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     expect(rows).toHaveLength(0);
   });
 
+  it.each(["livre", "limpeza", "ajuste", "baixa"])(
+    "finance_excluded oculta uma reserva ainda confirmada no Core · cópia local %s",
+    async (history) => {
+      await runSync();
+      if (history === "limpeza")
+        tasks = [{ payout_reservation_id: rows[0].id, status: "pendente" }];
+      if (history === "ajuste") rows[0].manual_amounts = ["gross"];
+      if (history === "baixa") transfers = [{ competence: "2026-10" }];
+      const before = structuredClone({ rows, tasks, transfers });
+
+      // O atributo fica na origem. O Admin vê lista vazia e, no detalhe,
+      // o mesmo envelope 404 que receberia se a chave não existisse.
+      const source = { ...remote, finance_excluded: true };
+      remoteItems = source.finance_excluded ? [] : [remote];
+      const { createCentralHttp } =
+        await vi.importActual<typeof import("./http.server")>("./http.server");
+      const calls: string[] = [];
+      const client = createCentralHttp({
+        token: "fixture",
+        fetcher: async (url) => {
+          const path = new URL(String(url)).pathname;
+          calls.push(path);
+          if (path === "/api/v1/admin/reservations") return Response.json(page().data);
+          if (path === "/api/v1/admin/reservations/" + source.id && source.finance_excluded)
+            return Response.json(
+              { error: { code: "not_found" }, meta: page().data.meta },
+              { status: 404, headers: { "X-Api-Version": "v1", "X-Request-Id": "test" } },
+            );
+          throw new Error("Requisição inesperada");
+        },
+      });
+      mocks.get.mockImplementation(client.get);
+      const result = await runSync(true);
+      expect(result).toMatchObject({
+        found: 0,
+        failed: 0,
+        removed: Number(history === "livre"),
+        pendingReview: Number(history === "limpeza" || history === "ajuste"),
+      });
+      expect(calls).toEqual([
+        "/api/v1/admin/reservations",
+        ...(history === "livre" ? ["/api/v1/admin/reservations/" + source.id] : []),
+      ]);
+      expect({ rows, tasks, transfers }).toEqual({
+        ...before,
+        rows: history === "livre" ? [] : before.rows,
+      });
+      expect(source).toMatchObject({
+        id: reservationId,
+        status: "confirmed",
+        finance_excluded: true,
+      });
+    },
+  );
+
   it("importa duas vezes sem duplicar e atualiza a mesma reserva", async () => {
     expect((await runSync()).imported).toBe(1);
     expect((await runSync()).updated).toBe(1);

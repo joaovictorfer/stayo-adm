@@ -748,6 +748,18 @@ BEGIN
     IF TG_OP IN ('UPDATE','DELETE') THEN PERFORM c1.check_row(TG_TABLE_NAME,to_jsonb(OLD),ids); END IF;
     IF TG_OP IN ('UPDATE','INSERT') THEN PERFORM c1.check_row(TG_TABLE_NAME,to_jsonb(NEW),ids); END IF;
   END IF;
+  -- C1.3. Um token sem autorização do pagador não pode entregar o documento.
+  -- Não emitir ou renovar links inutilizáveis, inclusive por clientes antigos.
+  -- O veto independe do vínculo atual, do estado operacional e da origem alegada.
+  IF TG_TABLE_NAME='stayo_charges' AND TG_OP IN ('INSERT','UPDATE') THEN
+    IF NEW.state='open' AND NEW.revoked_at IS NULL AND
+      (TG_OP='INSERT' OR OLD.state IS DISTINCT FROM NEW.state OR OLD.revoked_at IS NOT NULL
+       OR OLD.token_hash IS DISTINCT FROM NEW.token_hash
+       OR OLD.expires_at IS DISTINCT FROM NEW.expires_at
+       OR OLD.snapshot IS DISTINCT FROM NEW.snapshot) THEN
+      RAISE EXCEPTION 'Emissão de links de cobrança indisponível.' USING ERRCODE='42501';
+    END IF;
+  END IF;
   -- Não revalidar o conteúdo antigo ao revogar uma publicação. Um snapshot novo
   -- deve coincidir integralmente com a projeção permitida, mesmo fora do corte.
   IF TG_TABLE_NAME='owner_workspace_links' AND TG_OP IN ('INSERT','UPDATE') THEN
@@ -855,8 +867,8 @@ CREATE POLICY c1_attachment_visibility ON public.attachments AS RESTRICTIVE
 CREATE POLICY c1_attachment_storage_visibility ON storage.objects AS RESTRICTIVE
   FOR SELECT TO anon,authenticated USING (bucket_id<>'owner-attachments' OR c1.attachment_read_allowed(name));
 
--- As cinco funções abaixo já existem no catálogo alvo. Não criar atalhos novos ou alterar
--- suas ACLs. Uma função ausente é divergência e interrompe a instalação inteira.
+-- As cinco funções abaixo já existem no catálogo alvo. Somente a cobrança pública
+-- perde EXECUTE neste grupo. Uma função ausente interrompe a instalação inteira.
 DO $$
 BEGIN
   PERFORM 'public.owner_can_access_implementation(uuid)'::regprocedure,
@@ -971,15 +983,15 @@ BEGIN
   RAISE EXCEPTION 'Acesso negado' USING ERRCODE='42501';
 END $$;
 
+-- O histórico de vínculo não identifica o pagador autorizado do snapshot.
+-- Mesmo uma concessão indevida de EXECUTE não deve permitir leitura por token.
 CREATE OR REPLACE FUNCTION public.public_stayo_charge(p_hash text)
-RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
-  SELECT c.snapshot||jsonb_build_object('status',c.state,
-    'paymentStatus',CASE WHEN c.paid_at IS NOT NULL THEN 'paid' ELSE 'pending' END,
-    'paidMethod',c.paid_method,'internalNotes','','email','','history','[]'::jsonb)
-  FROM public.stayo_charges c WHERE c.token_hash=p_hash AND length(p_hash)=64 AND c.state='open'
-    AND c.revoked_at IS NULL AND c.expires_at>now()
-    AND (NOT c1.external_hold() OR c.implementation_id IS NULL OR c.implementation_id<>ALL(c1.projects()))
-$$;
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $$
+BEGIN
+  RAISE EXCEPTION 'Link indisponível.' USING ERRCODE='42501';
+END $$;
+REVOKE EXECUTE ON FUNCTION public.public_stayo_charge(text)
+  FROM PUBLIC,anon,authenticated,service_role;
 
 -- O contexto 0087 é uma extração completa, inclusive do destinatário Pix.
 -- Preservar o OID e as ACLs. Parar se a origem a substituir não for a revisada.
