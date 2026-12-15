@@ -26,10 +26,10 @@ const sections = {
   contracts: {
     title: "Contratos",
     description:
-      "Acompanhar assinaturas ainda não está disponível aqui. Para conferir condições e preparar uma minuta, abra a ficha de um apartamento.",
+      "Acompanhar assinaturas ainda não está disponível aqui. Para conferir condições e preparar uma minuta, abra a ficha de um imóvel.",
     to: "/implantacao",
-    label: "Ver apartamentos",
-    module: "implementation-list",
+    label: "Ver imóveis",
+    module: "implementation",
   },
   payouts: {
     title: "Repasses",

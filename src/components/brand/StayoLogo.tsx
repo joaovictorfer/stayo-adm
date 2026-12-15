@@ -25,6 +25,10 @@ export function StayoLogo({
   const fallback = unavailable === variant;
   return (
     <img
+      ref={(img) => {
+        // O erro de rede pode ocorrer antes de o React hidratar a imagem.
+        if (!fallback && img?.complete && !img.naturalWidth) setUnavailable(variant);
+      }}
       src={fallback ? "/apple-touch-icon.png" : stayoLogoUrl(variant)}
       onError={fallback ? undefined : () => setUnavailable(variant)}
       style={fallback ? { maxHeight: "4rem", maxWidth: "4rem", borderRadius: "0.5rem" } : undefined}

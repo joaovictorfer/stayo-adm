@@ -1,3 +1,4 @@
+import { readPortfolioPages } from "./portfolio-pages";
 import { getSupabaseBrowserClient } from "./supabase-client";
 import type { CoreApiClient, Page } from "./core-client";
 import type {
@@ -82,14 +83,16 @@ const projectSelection = "*,owner_records(name,phone)";
 export function createCloudImplementationApi(): ImplementationApi {
   return {
     list: async (params): Promise<Page<ImplementationProject>> => {
-      let query = client()
-        .from("implementation_projects")
-        .select(projectSelection)
-        .order("created_at", { ascending: false });
-      if (params?.status) query = query.eq("status", params.status as ImplementationStatus);
-      const { data, error } = await query;
-      if (error) throw error;
-      return { data: (data ?? []).map((row) => projectFromRow(row)), nextCursor: null };
+      const rows = await readPortfolioPages((from, to) => {
+        let query = client()
+          .from("implementation_projects")
+          .select(projectSelection, { count: "exact" })
+          .order("created_at", { ascending: false })
+          .order("id");
+        if (params?.status) query = query.eq("status", params.status as ImplementationStatus);
+        return query.range(from, to);
+      });
+      return { data: rows.map(projectFromRow), nextCursor: null };
     },
     get: async (id) => {
       const { data, error } = await client()

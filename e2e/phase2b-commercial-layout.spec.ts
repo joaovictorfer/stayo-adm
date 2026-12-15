@@ -32,6 +32,8 @@ const project = {
 const viewports = [
   { name: "mobile-375", width: 375, height: 812 },
   { name: "mobile-390", width: 390, height: 844 },
+  { name: "mobile-430", width: 430, height: 932 },
+  { name: "tablet-768", width: 768, height: 1024 },
   { name: "desktop-1280", width: 1280, height: 900 },
 ] as const;
 
@@ -54,7 +56,7 @@ for (const viewport of viewports) {
     // controles visíveis antes de o React terminar a hidratação no cliente.
     await page.goto("/implantacao", { waitUntil: "networkidle" });
 
-    await expect(page.getByRole("heading", { name: "Apartamentos" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Imóveis" })).toBeVisible();
     const newOpportunity = page.getByRole("button", { name: "Nova oportunidade" });
     await expect(newOpportunity).toBeVisible();
 
@@ -91,13 +93,24 @@ for (const viewport of viewports) {
       await expect(tabs.getByRole("tab", { name: "Implantação (1)" })).toBeVisible();
       expect(await tabs.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     }
+    await expect(page.getByRole("button", { name: "Lista", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(all).toHaveAttribute("aria-selected", "true");
     await tabs.getByRole("tab").first().press("End");
+    await expect(tabs.getByRole("tab").last()).toHaveAttribute("aria-selected", "true");
+    await tabs.getByRole("tab").last().press("Home");
     await expect(all).toBeFocused();
     await expect(all).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("button", { name: "Cartões", exact: true }).click();
     await expect(page.getByRole("link", { name: project.nickname, exact: true })).toBeVisible();
     await expectNoHorizontalOverflow(page);
     await page.getByRole("button", { name: "Lista", exact: true }).click();
-    const detail = page.getByRole("link", { name: "Ver ficha", exact: true });
+    const detail = page.getByRole("link", {
+      name: "Ver ficha de " + project.nickname,
+      exact: true,
+    });
     await expect(detail).toHaveAttribute("href", /^\/implantacao\/fase-2b\?secao=visao$/);
     if (viewport.width < 640) {
       const title = page.getByText(project.nickname, { exact: true }).filter({ visible: true });
@@ -108,13 +121,14 @@ for (const viewport of viewports) {
       expect(clipped).toBe(false);
     }
     if (viewport.width >= 768) {
-      const menu = page.getByRole("button", { name: "Ações de IMP-00001" });
+      const row = page.getByRole("listitem").filter({ has: detail });
       const action = page
         .getByText(/Carregando agenda|Agenda indisponível/)
         .filter({ visible: true });
       const bounds = await action.boundingBox();
       expect(bounds).toBeTruthy();
-      expect(bounds!.x + bounds!.width).toBeLessThan((await menu.boundingBox())!.x);
+      const rect = (await row.boundingBox())!;
+      expect(bounds!.x + bounds!.width).toBeLessThan(rect.x + rect.width - 24);
     }
     await expectNoHorizontalOverflow(page);
     await page.screenshot({

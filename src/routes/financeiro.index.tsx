@@ -132,14 +132,22 @@ function FinanceSummary() {
 }
 
 function FinancePage() {
-  const [tab, setTab] = useState<keyof typeof tabLabels>("visao-geral");
+  const connected = {
+    "visao-geral": coreSource("payouts") === "cloud",
+    faturas: coreSource("serviceInvoices") === "cloud",
+    fechamentos: coreSource("settlements") === "cloud",
+    despesas: coreSource("expenses") === "cloud",
+    vf: true,
+  };
+  const options = (Object.keys(tabLabels) as (keyof typeof tabLabels)[])
+    .filter((key) => connected[key])
+    .map((value) => ({ value, label: tabLabels[value] }));
+  const [tab, setTab] = useState<keyof typeof tabLabels>(options[0]?.value ?? "vf");
 
   return (
     <>
       <AdminPageHeader
-        eyebrow="Gestão"
-        title="Financeiro"
-        description="Repasses, faturas, fechamentos e despesas em leitura."
+        title={options.length > 1 ? "Financeiro" : "Extratos VF"}
         actions={
           <>
             <Link to="/financeiro/repasses" className="admin-inline-link">
@@ -151,23 +159,12 @@ function FinancePage() {
           </>
         }
       />
-      <div className="mt-5">
-        {coreSource("payouts") === "cloud" &&
-          coreSource("expenses") === "cloud" &&
-          coreSource("serviceInvoices") === "cloud" &&
-          coreSource("settlements") === "cloud" && <FinanceSummary />}
-      </div>
-      <div className="mb-4">
-        <ModuleTabs
-          value={tab}
-          onChange={setTab}
-          options={(Object.keys(tabLabels) as (keyof typeof tabLabels)[]).map((t) => ({
-            value: t,
-            label: tabLabels[t],
-          }))}
-        />
-      </div>
-
+      {Object.values(connected).every(Boolean) && <FinanceSummary />}
+      {options.length > 1 && (
+        <div className="mb-4">
+          <ModuleTabs value={tab} onChange={setTab} options={options} />
+        </div>
+      )}
       {tab === "visao-geral" ? (
         <CoreReader source="payouts" inline>
           <PayoutsTab />

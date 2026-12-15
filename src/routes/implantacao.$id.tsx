@@ -19,6 +19,8 @@ import { ImplementationTimeline } from "@/components/implantacao/ficha/Implement
 import { FichaImplantacao } from "../components/implantacao/ficha/FichaImplantacao";
 import { FichaCommercial } from "@/components/implantacao/ficha/FichaCommercial";
 import { FichaContrato } from "@/components/implantacao/ficha/FichaContrato";
+import { useAuthSession } from "@/lib/auth/session";
+import { canAccessModule } from "@/config/navigation";
 import { DeleteImplementationButton } from "@/components/implantacao/DeleteImplementationButton";
 import {
   DropdownMenu,
@@ -227,6 +229,10 @@ const surface = {
 };
 
 function ImplementationDetailPage() {
+  const auth = useAuthSession();
+  const role = auth.status === "not_required" ? "super_admin" : auth.profile?.role;
+  const canDelete = role === "super_admin" || role === "admin";
+  const canEditContact = canAccessModule("implementation-proposals", role);
   const { id } = Route.useParams();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -631,7 +637,7 @@ function ImplementationDetailPage() {
                   className="font-medium hover:underline"
                   style={{ color: "var(--stayo-ink-muted)" }}
                 >
-                  Apartamentos
+                  Imóveis
                 </Link>
                 <span style={{ color: "var(--stayo-ink-muted)" }}>/</span>
                 <span
@@ -750,21 +756,23 @@ function ImplementationDetailPage() {
               );
             })()}
             <div className="flex shrink-0 items-center gap-2 sm:self-start">
-              <Button
-                size="sm"
-                className="size-10 min-h-10 px-0 sm:w-auto sm:px-3"
-                disabled={resuming}
-                onClick={() => void resumeRegistration()}
-              >
-                <Pencil />{" "}
-                <span className="sr-only sm:not-sr-only">
-                  {resuming
-                    ? "Abrindo…"
-                    : draftQuery.data?.isDraft
-                      ? "Continuar cadastro"
-                      : "Editar cadastro"}
-                </span>
-              </Button>
+              {canEditContact && (
+                <Button
+                  size="sm"
+                  className="size-10 min-h-10 px-0 sm:w-auto sm:px-3"
+                  disabled={resuming}
+                  onClick={() => void resumeRegistration()}
+                >
+                  <Pencil />{" "}
+                  <span className="sr-only sm:not-sr-only">
+                    {resuming
+                      ? "Abrindo…"
+                      : draftQuery.data?.isDraft
+                        ? "Continuar cadastro"
+                        : "Editar cadastro"}
+                  </span>
+                </Button>
+              )}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="icon" className="size-10" aria-label="Mais ações">
@@ -778,23 +786,27 @@ function ImplementationDetailPage() {
                   >
                     <Share2 className="size-4" /> Compartilhar ficha
                   </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DeleteImplementationButton
-                    id={implementation.id}
-                    code={implementation.code}
-                    locked={
-                      implementation.status === "ativo" ||
-                      Boolean((implementation as { corePropertyId?: string | null }).corePropertyId)
-                    }
-                    trigger={
-                      <DropdownMenuItem
-                        onSelect={(event) => event.preventDefault()}
-                        className="cursor-pointer text-[var(--stayo-danger)] focus:text-[var(--stayo-danger)]"
-                      >
-                        <Trash2 className="size-4" /> Excluir oportunidade
-                      </DropdownMenuItem>
-                    }
-                  />
+                  {canDelete && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DeleteImplementationButton
+                        id={implementation.id}
+                        code={implementation.code}
+                        locked={
+                          implementation.status === "ativo" ||
+                          Boolean(implementation.corePropertyId || implementation.coreOwnerId)
+                        }
+                        trigger={
+                          <DropdownMenuItem
+                            onSelect={(event) => event.preventDefault()}
+                            className="cursor-pointer text-[var(--stayo-danger)] focus:text-[var(--stayo-danger)]"
+                          >
+                            <Trash2 className="size-4" /> Excluir oportunidade
+                          </DropdownMenuItem>
+                        }
+                      />
+                    </>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>

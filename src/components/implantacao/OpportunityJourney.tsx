@@ -20,10 +20,10 @@ import { toast } from "sonner";
 import { Button } from "../ui/button";
 import { PostalCodeInput } from "../ui/postal-code-input";
 import { Checkbox } from "../ui/checkbox";
-import { CondominiumForm } from "../condominios/CondominiumForm";
+import { NewCondominiumForm } from "../condominios/CondominiumForm";
 import {
   emptyCondominiumForm,
-  inputFromForm,
+  normalizeCondominiumText,
   type CondominiumFormValues,
 } from "@/lib/condominium-form";
 import {
@@ -52,7 +52,6 @@ import {
 } from "../../lib/api/opportunity-form";
 import { completeOpportunityDraft, saveOpportunityContact } from "../../lib/api/opportunities";
 import {
-  adminApi,
   adminCondominiumsListQuery,
   commercialTermDefaultsQuery,
   coreApi,
@@ -1305,22 +1304,14 @@ function PropertyQuestions({
   const [newCondo, setNewCondo] = useState<CondominiumFormValues>(() => ({
     ...emptyCondominiumForm,
   }));
-  const [newCondoError, setNewCondoError] = useState<string | null>(null);
   const [savingCondo, setSavingCondo] = useState(false);
 
   const selected = condominiums.find((item) => item.id === selectedId) ?? null;
-  const normalize = (value: string | null | undefined) =>
-    (value ?? "")
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .trim()
-      .replace(/\s+/g, " ")
-      .toLocaleLowerCase("pt-BR");
+  const term = normalizeCondominiumText(search);
   const filtered = condominiums
-    .filter((item) => {
-      const term = normalize(search);
-      return !term || normalize(`${item.name} ${item.city ?? ""}`).includes(term);
-    })
+    .filter(
+      (item) => !term || normalizeCondominiumText(`${item.name} ${item.city ?? ""}`).includes(term),
+    )
     .slice(0, 6);
 
   const selectCondominium = async (condominium: AdminCondominium) => {
@@ -1329,6 +1320,7 @@ function PropertyQuestions({
       await coreApi.implementations.update(implementationId, {
         condominiumId: condominium.id,
       });
+      setCreating(false);
       setSelectedId(condominium.id);
       setMode("condo");
       setSearch("");
@@ -1364,49 +1356,6 @@ function PropertyQuestions({
       toast.error("Não foi possível atualizar o imóvel", {
         description: error instanceof Error ? error.message : "Tente novamente.",
       });
-    } finally {
-      setSavingCondo(false);
-    }
-  };
-
-  const createCondominium = async () => {
-    const name = newCondo.name.trim();
-    if (!name) {
-      setNewCondoError("Informe o nome do condomínio.");
-      return;
-    }
-    const duplicate = condominiums.find(
-      (item) =>
-        normalize(item.name) === normalize(name) &&
-        normalize(item.city) === normalize(newCondo.city),
-    );
-    if (duplicate) {
-      setCreating(false);
-      setNewCondoError(null);
-      toast.info("Este condomínio já estava cadastrado. Ele foi selecionado.");
-      await selectCondominium(duplicate);
-      return;
-    }
-
-    setSavingCondo(true);
-    setNewCondoError(null);
-    try {
-      const created = await adminApi.condominiums.create(inputFromForm(newCondo));
-      queryClient.setQueryData<AdminCondominium[]>(
-        ["admin", "condominiums", "list"],
-        (current = []) =>
-          [...current.filter((item) => item.id !== created.id), created].sort((a, b) =>
-            a.name.localeCompare(b.name, "pt-BR"),
-          ),
-      );
-      setCreating(false);
-      setNewCondo({ ...emptyCondominiumForm });
-      await selectCondominium(created);
-      toast.success("Condomínio cadastrado");
-    } catch (error) {
-      setNewCondoError(
-        error instanceof Error ? error.message : "Não foi possível cadastrar o condomínio.",
-      );
     } finally {
       setSavingCondo(false);
     }
@@ -1491,6 +1440,35 @@ function PropertyQuestions({
               </div>
             </div>
           </div>
+        ) : creating ? (
+          <div
+            className="mt-1 rounded-xl border p-4"
+            style={{
+              backgroundColor: "color-mix(in srgb, var(--stayo-surface) 96%, var(--stayo-forest))",
+              borderColor: "var(--stayo-border)",
+            }}
+          >
+            <div className="mb-3">
+              <p className="font-semibold">Novo condomínio</p>
+              <p className="mt-0.5 text-xs" style={muted}>
+                O cadastro ficará disponível para as próximas implantações.
+              </p>
+            </div>
+            <NewCondominiumForm
+              values={newCondo}
+              onChange={setNewCondo}
+              existing={condominiums}
+              saving={savingCondo}
+              setSaving={setSavingCondo}
+              onCancel={() => setCreating(false)}
+              onSelect={selectCondominium}
+              onCreated={async (created) => {
+                setNewCondo({ ...emptyCondominiumForm });
+                setCreating(false);
+                await selectCondominium(created);
+              }}
+            />
+          </div>
         ) : (
           <div className="flex flex-col gap-3">
             <label className="block">
@@ -1509,9 +1487,17 @@ function PropertyQuestions({
                 <Loader2 className="size-4 animate-spin" /> Buscando condomínios…
               </p>
             ) : condominiumsQ.isError ? (
-              <p className="text-sm" style={{ color: "var(--stayo-danger)" }}>
+              <div role="alert" className="text-sm" style={{ color: "var(--stayo-danger)" }}>
                 Não foi possível carregar os condomínios.
-              </p>
+                <Button
+                  type="button"
+                  variant="link"
+                  disabled={condominiumsQ.isFetching}
+                  onClick={() => void condominiumsQ.refetch()}
+                >
+                  Tentar novamente
+                </Button>
+              </div>
             ) : filtered.length ? (
               <div
                 className="divide-y overflow-hidden rounded-xl border"
@@ -1547,7 +1533,8 @@ function PropertyQuestions({
                 type="button"
                 className="min-h-10 text-sm font-semibold"
                 style={{ color: "var(--stayo-forest)" }}
-                onClick={() => setCreating((current) => !current)}
+                disabled={savingCondo || !condominiumsQ.isSuccess}
+                onClick={() => setCreating(true)}
               >
                 + Cadastrar novo condomínio
               </button>
@@ -1561,43 +1548,6 @@ function PropertyQuestions({
                 Imóvel sem condomínio
               </button>
             </div>
-
-            {creating && (
-              <div
-                className="mt-1 rounded-xl border p-4"
-                style={{
-                  backgroundColor:
-                    "color-mix(in srgb, var(--stayo-surface) 96%, var(--stayo-forest))",
-                  borderColor: "var(--stayo-border)",
-                }}
-              >
-                <div className="mb-3">
-                  <p className="font-semibold">Novo condomínio</p>
-                  <p className="mt-0.5 text-xs" style={muted}>
-                    O cadastro ficará disponível para as próximas implantações.
-                  </p>
-                </div>
-                <CondominiumForm
-                  values={newCondo}
-                  onChange={setNewCondo}
-                  nameError={newCondoError}
-                />
-                <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                  <Button type="button" variant="ghost" onClick={() => setCreating(false)}>
-                    Cancelar
-                  </Button>
-                  <Button
-                    type="button"
-                    disabled={savingCondo}
-                    className="bg-[var(--stayo-forest)] text-[var(--primary-foreground)] hover:bg-[var(--stayo-forest)]/90"
-                    onClick={() => void createCondominium()}
-                  >
-                    {savingCondo && <Loader2 className="size-4 animate-spin" />}
-                    Cadastrar e selecionar
-                  </Button>
-                </div>
-              </div>
-            )}
           </div>
         )}
       </section>

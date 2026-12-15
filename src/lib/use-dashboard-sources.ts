@@ -16,7 +16,7 @@ export function useDashboardSources(days: DashboardDays) {
     connected && auth.status === "authenticated" && auth.profile?.active ? auth.profile : null;
   const available = !!profile && (days === 1 || canAccessModule("bi", profile.role));
   const agenda = available && canAccessModule("operations-agenda", profile.role);
-  const implementation = available && canAccessModule("implementation-list", profile.role);
+  const implementation = available && canAccessModule("implementation", profile.role);
   const finance =
     days === 1 && available && canAccessModule("financial-payout-report", profile.role);
   const [today, setToday] = useState(() => localISODate());

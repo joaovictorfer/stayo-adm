@@ -1,5 +1,5 @@
 import { localISODate } from "@/lib/local-date";
-import { AlertTriangle, CheckCircle2, Clock3, ListChecks, Plus, CircleX } from "lucide-react";
+import { Clock3, ListChecks, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import {
@@ -8,13 +8,12 @@ import {
   AdminStatusBadge,
 } from "@/components/admin/AdminPrimitives";
 import { OpTaskDialog } from "@/components/admin/OpTaskDialog";
-import { CompactSearch, ModuleTabs, PortfolioMetric } from "@/components/admin/PhaseOnePatterns";
+import { CompactSearch, ModuleTabs } from "@/components/admin/PhaseOnePatterns";
 import { Button } from "@/components/ui/button";
-import type { BoardTask } from "@/lib/api/op-tasks";
+import { opKindLabel, type BoardTask, type OpTaskKind } from "@/lib/api/op-tasks";
 import { kindLabel, useBoardTasks } from "@/lib/use-board-tasks";
 import {
   matchesTaskFilter,
-  taskOpen,
   taskCancelled,
   taskDone,
   taskLate,
@@ -22,40 +21,66 @@ import {
 } from "@/lib/op-task-state";
 import { OperationalIssues } from "./OperationalIssues";
 
-const isMaintenance = (t: BoardTask) => /manut|reparo|conserto/i.test(`${t.kind} ${t.title}`);
-const dateLabel = (iso: string | null) =>
-  iso
-    ? new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short" }).format(
-        new Date(`${iso.slice(0, 10)}T12:00:00`),
-      )
-    : "Sem data";
+const kinds = Object.keys(opKindLabel) as OpTaskKind[];
+const statuses: { value: TaskFilter; label: string }[] = [
+  { value: "abertas", label: "Em aberto" },
+  { value: "atrasadas", label: "Atrasadas" },
+  { value: "concluidas", label: "Concluídas" },
+  { value: "canceladas", label: "Canceladas" },
+  { value: "todas", label: "Todas" },
+];
+const dayMonth = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short" });
+function taskDate(iso: string | null) {
+  if (!iso) return "Sem data";
+  const [day, ...month] = dayMonth.format(new Date(`${iso.slice(0, 10)}T12:00:00`)).split(" ");
+  return (
+    <span>
+      <strong>{day}</strong>
+      {month.join(" ")}
+    </span>
+  );
+}
 
-export function TaskBoard({ mode }: { mode: "tarefas" | "manutencao" }) {
+export function TaskBoard({
+  kind,
+  onKindChange,
+}: {
+  kind: OpTaskKind | undefined;
+  onKindChange: (value: OpTaskKind | undefined) => void;
+}) {
   const { rows: all, query } = useBoardTasks();
   const today = localISODate();
   const late = (task: BoardTask) => taskLate(task, today);
   const unavailable = !query.isSuccess || query.isPaused;
   const [status, setStatus] = useState<TaskFilter>("abertas");
-  const [kind, setKind] = useState("todos");
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<BoardTask | null>(null);
   const [open, setOpen] = useState(false);
-  const base = useMemo(
-    () => all.filter((t) => mode === "tarefas" || isMaintenance(t)),
-    [all, mode],
-  );
-  const kinds = useMemo(() => [...new Set(base.map((t) => t.kind).filter(Boolean))], [base]);
-  const rows = base
-    .filter((t) => {
-      const term = q.trim().toLowerCase();
-      const okStatus = matchesTaskFilter(t, status, today);
+  const displayedKinds = useMemo(() => {
+    const present = new Set(all.map((t) => t.kind));
+    // Manutenção permanece acessível mesmo antes do primeiro chamado.
+    return kinds.filter((k) => k === "manutencao" || k === kind || present.has(k));
+  }, [all, kind]);
+  const base = useMemo(() => {
+    const term = q.trim().toLocaleLowerCase("pt-BR");
+    return all.filter((t) => {
+      // Preserva os reparos identificados pelo título na antiga tela de manutenção.
+      if (
+        kind &&
+        kind !== t.kind &&
+        !(kind === "manutencao" && /manut|reparo|conserto/i.test(t.title))
+      )
+        return false;
       return (
-        okStatus &&
-        (kind === "todos" || t.kind === kind) &&
-        (!term ||
-          [t.title, t.propertyName, t.responsibleName].some((v) => v?.toLowerCase().includes(term)))
+        !term ||
+        [t.title, t.propertyName, t.responsibleName].some((v) =>
+          v?.toLocaleLowerCase("pt-BR").includes(term),
+        )
       );
-    })
+    });
+  }, [all, kind, q]);
+  const rows = base
+    .filter((t) => matchesTaskFilter(t, status, today))
     .sort((a, b) =>
       `${a.dueDate ?? "9"}${a.scheduledTime ?? ""}`.localeCompare(
         `${b.dueDate ?? "9"}${b.scheduledTime ?? ""}`,
@@ -68,12 +93,7 @@ export function TaskBoard({ mode }: { mode: "tarefas" | "manutencao" }) {
 
   const body = (t: BoardTask) => (
     <>
-      <span className="reservation-date">
-        <span>
-          <strong>{dateLabel(t.dueDate).split(" ")[0]}</strong>
-          {dateLabel(t.dueDate).split(" ").slice(1).join(" ")}
-        </span>
-      </span>
+      <span className="reservation-date">{taskDate(t.dueDate)}</span>
       <span className="min-w-0">
         <b className="block truncate text-sm">{t.title}</b>
         <small className="block truncate text-[var(--admin-muted)]">
@@ -88,7 +108,6 @@ export function TaskBoard({ mode }: { mode: "tarefas" | "manutencao" }) {
         </small>
       </span>
       <span className="flex flex-wrap gap-2">
-        <AdminStatusBadge tone="neutral">Admin</AdminStatusBadge>
         <AdminStatusBadge
           tone={
             taskCancelled(t) ? "neutral" : taskDone(t) ? "success" : late(t) ? "warning" : "info"
@@ -112,76 +131,53 @@ export function TaskBoard({ mode }: { mode: "tarefas" | "manutencao" }) {
     <div className="space-y-5">
       <AdminPageHeader
         eyebrow="Operação"
-        title={mode === "tarefas" ? "Tarefas" : "Manutenção"}
-        description={
-          mode === "tarefas"
-            ? "Rotinas de limpeza, vistoria e apoio registradas no Admin."
-            : "Chamados e reparos registrados no Admin."
-        }
+        title="Tarefas"
         actions={
           <Button disabled={unavailable} onClick={() => openTask(null)}>
             <Plus className="size-4" />
-            Nova tarefa
+            {kind === "manutencao" ? "Nova manutenção" : "Nova tarefa"}
           </Button>
         }
       />
-      <div className="portfolio-metrics">
-        <PortfolioMetric
-          icon={ListChecks}
-          value={unavailable ? "—" : base.filter(taskOpen).length}
-          label="Em aberto"
-          tone="info"
-        />
-        <PortfolioMetric
-          icon={AlertTriangle}
-          value={unavailable ? "—" : base.filter(late).length}
-          label="Atrasadas"
-          tone="warning"
-        />
-        <PortfolioMetric
-          icon={CheckCircle2}
-          value={unavailable ? "—" : base.filter(taskDone).length}
-          label="Concluídas"
-          tone={unavailable ? "neutral" : "success"}
-        />
-        <PortfolioMetric
-          icon={CircleX}
-          value={unavailable ? "—" : base.filter(taskCancelled).length}
-          label="Canceladas"
-        />
-      </div>
       <ModuleTabs
         fit
         value={status}
         onChange={setStatus}
-        options={[
-          { value: "abertas", label: "Em aberto" },
-          { value: "atrasadas", label: "Atrasadas" },
-          { value: "concluidas", label: "Concluídas" },
-          { value: "canceladas", label: "Canceladas" },
-          { value: "todas", label: "Todas" },
-        ]}
+        options={statuses.map(({ value, label }) => ({
+          value,
+          label,
+          ...(unavailable
+            ? {}
+            : { count: base.filter((t) => matchesTaskFilter(t, value, today)).length }),
+        }))}
       />
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,22rem)]">
-        {mode === "tarefas" && kinds.length > 0 ? (
-          <ModuleTabs
-            fit
-            value={kind}
-            onChange={setKind}
-            options={[
-              { value: "todos", label: "Todos os tipos" },
-              ...kinds.map((k) => ({ value: k, label: kindLabel(k) })),
-            ]}
-          />
-        ) : (
-          <span />
-        )}
+      <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tipo de tarefa">
+          {[undefined, ...displayedKinds].map((value) => (
+            <Button
+              key={value ?? "todos"}
+              type="button"
+              size="sm"
+              variant={kind === value ? "default" : "outline"}
+              className="rounded-full"
+              aria-pressed={kind === value}
+              onClick={() => onKindChange(value)}
+            >
+              {value ? opKindLabel[value] : "Todos os tipos"}
+            </Button>
+          ))}
+        </div>
         <CompactSearch
           value={q}
           onChange={setQ}
           placeholder="Buscar tarefa, imóvel ou responsável"
         />
       </div>
+      {kind === "manutencao" && base.some((t) => t.kind !== kind) && (
+        <p className="text-xs text-[var(--admin-muted)]">
+          Inclui tarefas de outros tipos com manutenção, reparo ou conserto no título.
+        </p>
+      )}
       <OperationalIssues sources={{ "Tarefas do Admin": query }} />
       {query.isPending && !query.isPaused ? (
         <div role="status" className="admin-panel p-6 text-sm text-[var(--admin-muted)]">
@@ -192,7 +188,7 @@ export function TaskBoard({ mode }: { mode: "tarefas" | "manutencao" }) {
           <div className="admin-panel">
             <AdminEmptyState
               icon={ListChecks}
-              title="Nada neste recorte"
+              title="Nenhuma tarefa com estes filtros"
               description="Altere os filtros ou crie uma nova tarefa."
             />
           </div>
@@ -212,7 +208,13 @@ export function TaskBoard({ mode }: { mode: "tarefas" | "manutencao" }) {
           ))}
         </div>
       )}
-      <OpTaskDialog open={open} onOpenChange={setOpen} task={editing} defaultDate={today} />
+      <OpTaskDialog
+        open={open}
+        onOpenChange={setOpen}
+        task={editing}
+        defaultDate={today}
+        defaultKind={kind ?? "limpeza"}
+      />
     </div>
   );
 }

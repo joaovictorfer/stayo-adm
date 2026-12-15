@@ -34,9 +34,9 @@
 /* Admin é sempre light-first, independentemente do modo do sistema operacional. */
 .stayo-admin-theme {
   color-scheme: light;
-  --admin-bg: #faf7f1;
+  --admin-bg: #f6f8f9;
   --admin-surface: #ffffff;
-  --admin-surface-subtle: #fcfaf6;
+  --admin-surface-subtle: #f4f7f8;
   --admin-sidebar: #0b3150;
   --admin-sidebar-strong: #082641;
   --admin-sidebar-hover: #123f66;
@@ -47,7 +47,7 @@
   --admin-primary: #0b3150;
   --admin-primary-hover: #144a75;
   --admin-text: #17232f;
-  --admin-muted: #6b7785;
+  --admin-muted: #596b79;
   --admin-accent: #b8924a;
   --admin-accent-soft: #f7f0e2;
   --admin-success: #3f7a55;

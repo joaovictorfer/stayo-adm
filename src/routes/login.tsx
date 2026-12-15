@@ -1,7 +1,7 @@
 import { StayoLogo } from "@/components/brand/StayoLogo";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { adminApi } from "../lib/api/queries";
@@ -76,6 +76,9 @@ function Field({
 function LoginPage() {
   const navigate = useNavigate();
   const auth = useAuthSession();
+  // Sem hidratação o envio nativo apenas recarrega o formulário.
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
   const bootstrap = useQuery({
     queryKey: ["admin-bootstrap"],
     queryFn: canBootstrapAdmin,
@@ -167,9 +170,19 @@ function LoginPage() {
         {mode === "signup" && (
           <Field label="Nome completo" value={fullName} onChange={setFullName} />
         )}
-        <Field label="E-mail" type="email" value={email} onChange={setEmail} />
-        <Field label="Senha" type="password" value={password} onChange={setPassword} />
-
+        <fieldset disabled={!ready} className="grid min-w-0 gap-3">
+          <Field label="E-mail" type="email" value={email} onChange={setEmail} />
+          <Field label="Senha" type="password" value={password} onChange={setPassword} />
+        </fieldset>
+        {!ready && (
+          <p role="status" className="text-xs">
+            Preparando acesso… Se demorar,{" "}
+            <a href="/login" className="underline">
+              recarregue a página
+            </a>
+            .
+          </p>
+        )}
         {(login.isError || signup.isError) && (
           <p className="text-sm" style={{ color: "var(--stayo-danger)" }} role="alert">
             {login.isError
@@ -185,7 +198,7 @@ function LoginPage() {
 
         <button
           type="submit"
-          disabled={login.isPending || signup.isPending}
+          disabled={!ready || login.isPending || signup.isPending}
           className="mt-1 min-h-11 rounded-[var(--radius-control)] px-4 py-2.5 text-sm disabled:opacity-60"
           style={{ backgroundColor: "var(--stayo-forest)", color: "#fdfdfb" }}
         >
@@ -202,7 +215,7 @@ function LoginPage() {
       {canCreate && (
         <button
           type="button"
-          disabled={login.isPending || signup.isPending}
+          disabled={!ready || login.isPending || signup.isPending}
           onClick={() => {
             login.reset();
             signup.reset();

@@ -7,6 +7,8 @@ import {
   navigation,
   routeArea,
   searchableModules,
+  sidebarGroups,
+  sidebarSection,
 } from "./navigation";
 
 const find = (id: string) =>
@@ -100,5 +102,33 @@ describe("permissão durante a troca de página", () => {
     });
     expect(blockedSectionFor(path, "finance")?.id).toBe("operations-agenda");
     expect(searchableModules("admin").some((item) => item.path === "/configuracoes")).toBe(true);
+  });
+});
+
+describe("uma entrada por rotina na barra lateral", () => {
+  it.each(["super_admin", "admin", "commercial", "operations", "viewer", "finance"])(
+    "mostra apenas os destinos permitidos a %s",
+    (role) => {
+      const items = sidebarGroups(role).flatMap((g) => g.items);
+      expect(new Set(items.map((i) => i.path)).size).toBe(items.length);
+      expect(new Set(items.map((i) => i.label)).size).toBe(items.length);
+      for (const item of items) {
+        expect(blockedSectionFor(item.path, role)).toBeNull();
+        expect(sidebarSection(item.path, role)).toBe(item.id);
+      }
+      const properties = items.filter((item) => item.label === "Imóveis");
+      expect(properties.map((i) => i.path)).toEqual(
+        role === "finance" ? [] : [role === "viewer" ? "/imoveis" : "/implantacao"],
+      );
+    },
+  );
+  it("seleciona a seção principal nos atalhos e detalhes antigos", () => {
+    expect(sidebarSection("/imoveis/id", "admin")).toBe("implementation");
+    expect(sidebarSection("/imoveis/id", "viewer")).toBe("properties");
+    expect(sidebarSection("/proprietarios/cadastros", "commercial")).toBe("owners");
+    expect(sidebarSection("/operacao/manutencao", "operations")).toBe("operations-tasks");
+    expect(sidebarSection("/painel-migracao", "admin")).toBe("settings");
+    expect(sidebarSection("/configuracoes/stayo-core", "admin")).toBeNull();
+    expect(sidebarGroups(null)).toEqual([]);
   });
 });

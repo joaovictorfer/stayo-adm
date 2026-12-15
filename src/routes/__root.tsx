@@ -172,9 +172,12 @@ function RootContent() {
     return (
       <div
         role="status"
-        className="flex min-h-screen items-center justify-center text-sm text-muted-foreground"
+        className="flex min-h-screen flex-col gap-4 items-center justify-center text-sm text-muted-foreground"
       >
         Conferindo acesso…
+        <a className="underline" href="">
+          Recarregar página
+        </a>
       </div>
     );
   }

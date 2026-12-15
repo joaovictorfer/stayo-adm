@@ -31,6 +31,7 @@ const fixture = {
   code: "IMP-TESTE",
   city: "Canela",
   unit: "101",
+  condominium_id: "50000000-5555-4555-9555-555555555555",
   condominium_name: "Modelo",
   capacity: 4,
   core_property_id: core,
@@ -94,6 +95,7 @@ describe("Vínculos e períodos", () => {
     expect(linkedProperties([fixture])[0]).toMatchObject({
       id: core,
       implementationId: id,
+      condominiumId: fixture.condominium_id,
       name: fixture.nickname,
       operationalStatus: "implantacao",
       status: "ativo",

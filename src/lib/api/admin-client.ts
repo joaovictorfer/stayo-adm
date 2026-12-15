@@ -14,6 +14,7 @@
  * até aqui.
  */
 
+import { readPortfolioPages } from "./portfolio-pages";
 import type { AuditEvent, AuditLogEntry, AuditLogInput } from "../../types/audit";
 import type {
   CommercialTerm,
@@ -1257,11 +1258,16 @@ export function createSupabaseAdminApiClient(): AdminApiClient {
 
   const condominiums: AdminApiClient["condominiums"] = {
     list: async (query) => {
-      let request = client().from("admin_condominiums").select("*").order("name").limit(500);
-      if (query?.trim()) request = request.ilike("name", `%${query.trim()}%`);
-      const { data, error } = await request;
-      if (error) throw error;
-      return (data ?? []).map(condominiumFromRow);
+      const rows = await readPortfolioPages((from, to) => {
+        let request = client()
+          .from("admin_condominiums")
+          .select("*", { count: "exact" })
+          .order("name")
+          .order("id");
+        if (query?.trim()) request = request.ilike("name", `%${query.trim()}%`);
+        return request.range(from, to);
+      });
+      return rows.map(condominiumFromRow);
     },
     get: async (id) => {
       const { data, error } = await client()

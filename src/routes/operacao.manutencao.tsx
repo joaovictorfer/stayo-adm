@@ -1,20 +1,8 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
-import { TaskBoard } from "@/components/admin/TaskBoard";
-
+// Os favoritos antigos levam ao mesmo quadro, com o filtro já aplicado.
 export const Route = createFileRoute("/operacao/manutencao")({
-  head: () => ({
-    meta: [
-      { title: "Manutenção — Stayo Admin" },
-      { name: "description", content: "Chamados e reparos dos imóveis Stayo, em leitura segura." },
-      { property: "og:title", content: "Manutenção — Stayo Admin" },
-      {
-        property: "og:description",
-        content: "Chamados e reparos dos imóveis Stayo, em leitura segura.",
-      },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
-    ],
-  }),
-  component: () => <TaskBoard mode="manutencao" />,
+  beforeLoad: () => {
+    throw redirect({ to: "/operacao/tarefas", search: { tipo: "manutencao" }, replace: true });
+  },
 });

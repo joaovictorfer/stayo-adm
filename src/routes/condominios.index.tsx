@@ -1,33 +1,26 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Building2, CheckCircle2, CircleDashed, MapPin, Plus } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { Building2, ChevronRight, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
-import { toast } from "sonner";
 
 import { AdminEmptyState, AdminStatusBadge } from "@/components/admin/AdminPrimitives";
-import {
-  CompactSearch,
-  ModuleTabs,
-  PortfolioMetric,
-  PropertyVisual,
-} from "@/components/admin/PhaseOnePatterns";
-import { CondominiumForm } from "@/components/condominios/CondominiumForm";
-import {
-  emptyCondominiumForm,
-  inputFromForm,
-  type CondominiumFormValues,
-} from "@/lib/condominium-form";
+import { CompactSearch, ModuleTabs } from "@/components/admin/PhaseOnePatterns";
+import { NewCondominiumForm } from "@/components/condominios/CondominiumForm";
+import { emptyCondominiumForm, normalizeCondominiumText } from "@/lib/condominium-form";
 import { ErrorRows, ListSkeleton, PageHeader, Panel } from "@/components/data/ListStates";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { adminApi, adminCondominiumsListQuery, implementationsListQuery } from "@/lib/api/queries";
+import {
+  useCondominiumAccess,
+  useCondominiumProperties,
+} from "@/components/condominios/useCondominiumProperties";
+import { adminCondominiumsListQuery } from "@/lib/api/queries";
 import type { AdminCondominium } from "@/types/admin";
 
 export const Route = createFileRoute("/condominios/")({
@@ -48,195 +41,194 @@ function CondominiumsPage() {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<"todos" | "completos" | "pendentes">("todos");
   const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState(emptyCondominiumForm);
+  const navigate = useNavigate();
+  const { canManage } = useCondominiumAccess();
   const query = useQuery(adminCondominiumsListQuery());
-  const impls = useQuery(implementationsListQuery());
+  const properties = useCondominiumProperties();
 
   const counts = useMemo(() => {
+    if (!properties.isSuccess) return null;
     const map = new Map<string, number>();
-    for (const i of impls.data?.data ?? []) {
-      if (i.condominiumId) map.set(i.condominiumId, (map.get(i.condominiumId) ?? 0) + 1);
+    for (const item of properties.data) {
+      const id = item.condominiumId;
+      if (id) map.set(id, (map.get(id) ?? 0) + 1);
     }
     return map;
-  }, [impls.data]);
+  }, [properties.isSuccess, properties.data]);
 
-  const rows = useMemo(() => {
-    const data = query.data ?? [];
-    const term = q.trim().toLocaleLowerCase("pt-BR");
-    const byStatus = data.filter(
-      (c) =>
-        filter === "todos" ||
-        (filter === "completos" ? c.status === "complete" : c.status !== "complete"),
-    );
-    if (!term) return byStatus;
+  const propertyCount = (id: string) => {
+    if (!counts)
+      return properties.isPending && !properties.isPaused
+        ? "Contando imóveis…"
+        : "Imóveis indisponíveis";
+    const n = counts.get(id) ?? 0;
+    return n === 1 ? "1 imóvel" : `${n} imóveis`;
+  };
+
+  const results = useMemo(() => {
+    const term = normalizeCondominiumText(q);
     const digits = term.replace(/\D/g, "");
-    return byStatus.filter(
+    return (query.data ?? []).filter(
       (c) =>
-        [c.name, c.city, c.neighborhood].some((v) =>
-          v?.toLocaleLowerCase("pt-BR").includes(term),
+        !term ||
+        [c.name, c.city, c.neighborhood, c.address].some((v) =>
+          normalizeCondominiumText(v).includes(term),
         ) ||
-        (digits.length > 0 && (c.conciergePhone ?? "").replace(/\D/g, "").includes(digits)),
+        (!!digits &&
+          !/[a-z]/.test(term) &&
+          (c.conciergePhone ?? "").replace(/\D/g, "").includes(digits)),
     );
-  }, [query.data, q, filter]);
+  }, [query.data, q]);
+  const complete = results.filter((c) => c.status === "complete").length;
+  const rows = results.filter(
+    (c) => filter === "todos" || (filter === "completos") === (c.status === "complete"),
+  );
 
   return (
     <>
-      <PageHeader title="Condomínios" count={query.isSuccess ? rows.length : undefined}>
-        <Button onClick={() => setOpen(true)}>
-          <Plus className="size-4" /> Novo condomínio
-        </Button>
+      <PageHeader title="Condomínios">
+        {canManage && (
+          <Button disabled={!query.isSuccess} onClick={() => setOpen(true)}>
+            <Plus aria-hidden="true" /> Novo condomínio
+          </Button>
+        )}
       </PageHeader>
-      <p className="mb-4 text-xs text-[var(--admin-muted)]">
-        Central de condomínios e seus imóveis vinculados.
-      </p>
-      <div className="portfolio-metrics mb-4">
-        <PortfolioMetric icon={Building2} value={(query.data ?? []).length} label="Condomínios" />
-        <PortfolioMetric
-          icon={CheckCircle2}
-          value={(query.data ?? []).filter((c) => c.status === "complete").length}
-          label="Completos"
-          tone="success"
-        />
-        <PortfolioMetric
-          icon={CircleDashed}
-          value={(query.data ?? []).filter((c) => c.status !== "complete").length}
-          label="Pendentes"
-          tone="warning"
-        />
-      </div>
-      <div className="mb-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,22rem)]">
+
+      {!canManage && (
+        <p className="mb-3 text-sm text-[var(--admin-muted)]">
+          A contagem inclui apenas imóveis vinculados ao STAYO APP.
+        </p>
+      )}
+      <div className="mb-4 grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(16rem,22rem)]">
         <ModuleTabs
+          fit
           value={filter}
           onChange={setFilter}
           options={[
-            { value: "todos", label: "Todos" },
-            { value: "completos", label: "Completos" },
-            { value: "pendentes", label: "Pendentes" },
+            { value: "todos", label: "Todos", ...(query.isSuccess && { count: results.length }) },
+            { value: "completos", label: "Completos", ...(query.isSuccess && { count: complete }) },
+            {
+              value: "pendentes",
+              label: "Pendentes",
+              ...(query.isSuccess && { count: results.length - complete }),
+            },
           ]}
         />
         <CompactSearch value={q} onChange={setQ} placeholder="Buscar nome, cidade ou bairro" />
       </div>
+      {(properties.isError || properties.isPaused) && query.isSuccess && (
+        <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          Não foi possível contar os imóveis vinculados.
+          <Button
+            variant="link"
+            disabled={properties.isFetching}
+            onClick={() => void properties.refetch()}
+          >
+            Tentar novamente
+          </Button>
+        </div>
+      )}
       <Panel>
         {query.isPending ? (
           <ListSkeleton />
         ) : query.isError ? (
           <ErrorRows onRetry={() => void query.refetch()} />
-        ) : (query.data ?? []).length === 0 ? (
+        ) : !query.data.length ? (
           <AdminEmptyState
             icon={Building2}
             title="Nenhum condomínio cadastrado"
-            description="Condomínios concentram os dados-base usados pelos apartamentos."
-            action={<Button onClick={() => setOpen(true)}>Cadastrar primeiro condomínio</Button>}
+            description="Os dados de cada condomínio são compartilhados entre seus imóveis."
           />
-        ) : rows.length === 0 ? (
-          <p className="px-4 py-10 text-center text-sm text-[var(--admin-muted)]">
-            Nenhum condomínio encontrado para esta busca.
-          </p>
+        ) : !rows.length ? (
+          <div className="px-4 py-8 text-center text-sm text-[var(--admin-muted)]">
+            Nenhum condomínio encontrado com estes filtros.
+            <Button
+              variant="link"
+              onClick={() => {
+                setQ("");
+                setFilter("todos");
+              }}
+            >
+              Limpar filtros
+            </Button>
+          </div>
         ) : (
-          <CondoList rows={rows} counts={counts} />
+          <ul className="divide-y divide-[var(--admin-border)]">
+            {rows.map((condo) => (
+              <CondoRow key={condo.id} condo={condo} count={propertyCount(condo.id)} />
+            ))}
+          </ul>
         )}
       </Panel>
-      <NewCondominiumDialog open={open} onOpenChange={setOpen} />
+      {canManage && (
+        <Dialog
+          open={open}
+          onOpenChange={(value) => {
+            if (!saving) setOpen(value);
+          }}
+        >
+          <DialogContent className="max-h-[90dvh] w-[calc(100vw-1.5rem)] max-w-lg overflow-y-auto rounded-xl p-4 sm:p-6">
+            <DialogHeader>
+              <DialogTitle>Novo condomínio</DialogTitle>
+              <DialogDescription>Endereço e cidade podem ser completados depois.</DialogDescription>
+            </DialogHeader>
+            <NewCondominiumForm
+              values={draft}
+              onChange={setDraft}
+              existing={query.data ?? []}
+              saving={saving}
+              setSaving={setSaving}
+              onCancel={() => setOpen(false)}
+              onCreated={(created) => {
+                setOpen(false);
+                setDraft(emptyCondominiumForm);
+                void navigate({ to: "/condominios/$id", params: { id: created.id } });
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   );
 }
 
-function CondoList({ rows, counts }: { rows: AdminCondominium[]; counts: Map<string, number> }) {
-  const navigate = useNavigate();
-  const go = (id: string) => void navigate({ to: "/condominios/$id", params: { id } });
+function CondoRow({ condo, count }: { condo: AdminCondominium; count: string }) {
+  const complete = condo.status === "complete";
   return (
-    <div className="portfolio-grid p-3">
-      {rows.map((c) => (
-        <div
-          key={c.id}
-          role="link"
-          tabIndex={0}
-          onClick={() => go(c.id)}
-          onKeyDown={(e) => e.key === "Enter" && go(c.id)}
-          className="portfolio-card cursor-pointer"
-        >
-          <PropertyVisual label={`${counts.get(c.id) ?? 0} imóveis`} />
-          <div className="portfolio-card-body">
-            <h3>{c.name}</h3>
-            <p className="flex items-center gap-1">
-              <MapPin className="size-3" />
-              {[c.city, c.neighborhood].filter(Boolean).join(" · ") || "Local não informado"}
+    <li>
+      <Link
+        to="/condominios/$id"
+        params={{ id: condo.id }}
+        className="group grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3 py-3 transition-colors hover:bg-[var(--admin-info-soft)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--admin-info)] sm:px-5 sm:py-4"
+      >
+        <span className="grid size-9 place-items-center rounded-lg bg-[var(--admin-info-soft)] text-[var(--admin-info)] sm:size-11">
+          <Building2 className="size-5" aria-hidden="true" />
+        </span>
+        <div className="grid min-w-0 gap-1 md:grid-cols-[minmax(0,1fr)_auto] md:items-center md:gap-4">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            <p className="text-sm font-semibold">{condo.name}</p>
+            <p className="mt-0.5 text-xs text-[var(--admin-muted)]">
+              {[condo.neighborhood, condo.city, condo.state].filter(Boolean).join(" · ") ||
+                "Local não informado"}
             </p>
-            <div className="portfolio-card-footer">
-              <span className="text-xs text-[var(--admin-muted)]">
-                {c.hasConcierge ? "Com portaria" : "Sem portaria"}
-              </span>
-              <AdminStatusBadge tone={c.status === "complete" ? "success" : "warning"}>
-                {c.status === "complete" ? "Completo" : "Pendente"}
-              </AdminStatusBadge>
-            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs md:gap-6">
+            <span className="font-medium tabular-nums md:w-24">{count}</span>
+            <span className="text-[var(--admin-muted)] md:w-20">
+              {condo.hasConcierge ? "Com portaria" : "Sem portaria"}
+            </span>
+            <AdminStatusBadge tone={complete ? "success" : "warning"}>
+              {complete ? "Completo" : "Pendente"}
+            </AdminStatusBadge>
           </div>
         </div>
-      ))}
-    </div>
-  );
-}
-
-function NewCondominiumDialog({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (v: boolean) => void;
-}) {
-  const [values, setValues] = useState<CondominiumFormValues>(emptyCondominiumForm);
-  const [nameError, setNameError] = useState<string | null>(null);
-  const qc = useQueryClient();
-  const navigate = useNavigate();
-
-  const mutation = useMutation({
-    mutationFn: () => adminApi.condominiums.create(inputFromForm(values)),
-    onSuccess: (created) => {
-      void qc.invalidateQueries({ queryKey: ["admin", "condominiums"] });
-      qc.setQueryData(["admin", "condominiums", "detail", created.id], created);
-      toast.success("Condomínio cadastrado.");
-      onOpenChange(false);
-      setValues(emptyCondominiumForm);
-      void navigate({ to: "/condominios/$id", params: { id: created.id } });
-    },
-    onError: (e) =>
-      toast.error("Não foi possível cadastrar.", {
-        description: e instanceof Error ? e.message : undefined,
-      }),
-  });
-
-  const submit = () => {
-    if (!values.name.trim()) {
-      setNameError("Informe o nome do condomínio.");
-      return;
-    }
-    setNameError(null);
-    mutation.mutate();
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Novo condomínio</DialogTitle>
-          <DialogDescription>Endereço e cidade podem ser completados depois.</DialogDescription>
-        </DialogHeader>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
-        >
-          <CondominiumForm values={values} onChange={setValues} nameError={nameError} />
-          <DialogFooter className="mt-5 gap-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Cancelar
-            </Button>
-            <Button type="submit" disabled={mutation.isPending}>
-              {mutation.isPending ? "Salvando…" : "Cadastrar condomínio"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        <ChevronRight
+          aria-hidden="true"
+          className="size-4 text-[var(--admin-muted)] transition-transform group-hover:translate-x-0.5"
+        />
+      </Link>
+    </li>
   );
 }
