@@ -8,6 +8,11 @@ import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import postgres from "postgres";
+import { seedLegacyWorkspaces, privacy } from "./c1-privacy.mjs";
+import { checkSettledMonth } from "./c1-paid.mjs";
+import { checkMatrix } from "./c1-matrix.mjs";
+import { testOwners } from "./c1-owners.mjs";
+import { checkAtomic } from "./c1-atomic.mjs";
 
 async function loopbackPort() {
   const srv = createServer();
@@ -30,7 +35,7 @@ function migration(path, id, stopAt) {
   return body.slice(0, body.indexOf(stopAt));
 }
 
-async function fixture(db) {
+export async function fixture(db, { job = false } = {}) {
   const [bootstrap, dependencies, rows] = read("tests/sql/c1-fixture.sql").split(/^-- @\w+$/m);
   const run = (body) => db.unsafe(body).simple();
   await run(bootstrap);
@@ -52,13 +57,75 @@ async function fixture(db) {
     const id = String(n).padStart(4, "0");
     await run(migration("drizzle/migrations", id, stops[id]));
   }
-  await run(rows);
+  await run(job ? rows.split("-- Variações adversas")[0] : rows);
+}
+
+// A synthetic post-reconciliation state is assembled exclusively inside the
+// disposable cluster. There is no production reconciliation command in C1.1.
+// Never commit an interval with the operational or external guard lifted.
+export async function reconcileFixture(db) {
+  assert.ok(temporaryClusters.has(db), "Expected the isolated test cluster");
+  await db.begin(async (tx) => {
+    const [control] =
+      await tx`select active,resume_pending from c1.control where singleton for update`;
+    assert.deepEqual(control, { active: false, resume_pending: true });
+    await tx`update c1.control set resume_pending=false,external_hold=false`;
+    await tx`update implementation_projects set core_property_id=null where id in (fixture_id('a'),fixture_id('d'))`;
+    await tx`update implementation_projects p set core_property_id=t.official from c1.targets() t where p.id=t.id`;
+    const changed = await tx`update payout_reservations set implementation_id=case
+      when implementation_id=fixture_id('a') then fixture_id('d') else fixture_id('a') end
+      where central_reservation_id in (select fixture_id('central'||n) from generate_series(1,7) n)`;
+    assert.equal(changed.count, 7);
+    // Let the existing cleaning trigger preserve task IDs and follow the reservation.
+    await tx`update c1.control set resume_pending=true,external_hold=true`;
+    const [after] = await tx`select baseline=c1.continuity() as intact from c1.control`;
+    assert.equal(after.intact, true);
+  });
+}
+
+const temporaryClusters = new WeakSet();
+// Force a late DDL conflict in a disposable cluster and prove the entire
+// proposal rolls back, including the replacement functions and the trigger set.
+async function checkInstallationRollback(db, installer, proposal) {
+  assert.ok(temporaryClusters.has(db));
+  const catalog = async () => {
+    const reports = await installer.unsafe(read("docs/proposals/c1/preflight-admin.sql")).simple();
+    return reports.slice(3).map((rows) => Array.from(rows));
+  };
+  const [functions, tables] = await catalog();
+  assert.equal(tables.length, 33);
+  assert.ok(tables.every((r) => r.present));
+  // The sentinel policy is local to the test and never present in the approved file.
+  await installer`create policy c1_storage_delete on storage.objects as restrictive for delete using(false)`;
+  try {
+    await assert.rejects(installer.unsafe(proposal).simple(), {
+      code: "42710",
+      message: /c1_storage_delete/,
+    });
+  } finally {
+    await installer`rollback`;
+    await installer`drop policy c1_storage_delete on storage.objects`;
+  }
+  const [restored] = await installer`select to_regnamespace('c1') is null as no_schema,
+    to_regprocedure('public.c1_review_scope()') is null as no_rpc,
+    exists(select from pg_proc where proname='import_owner_v1' and pronamespace='public'::regnamespace) as independent_import`;
+  assert.deepEqual(restored, { no_schema: true, no_rpc: true, independent_import: true });
+  assert.deepEqual(await catalog(), [functions, tables]);
+  console.log(
+    "ok - late DDL error rolled back, original definitions and independent import preserved",
+  );
 }
 
 async function runSuite(db) {
   await fixture(db);
+  await seedLegacyWorkspaces(db);
   const [identity] = await db.unsafe(read("docs/proposals/c1/preflight-admin.sql")).simple();
   assert.equal(identity.filter((r) => r.blocked && r.matches_report).length, 2);
+  assert.equal(Number(identity[0].linked), 22);
+  assert.equal(Number(identity[0].identified), 2);
+  assert.equal(identity.find((p) => p.code === "IMP-00007").status, "prospect");
+  assert.equal(identity.find((p) => p.code === "IMP-00007").candidate, false);
+  assert.equal(identity.find((p) => p.code === "IMP-00024").core_property_id, null);
   assert.equal(Number(identity[0].eligible), 21);
   assert.equal(Number(identity[0].remaining), 19);
   assert.equal((await db`select count(*)::int as n from op_tasks`)[0].n, 5);
@@ -66,21 +133,32 @@ async function runSuite(db) {
   const original = await snapshot(db);
   const installer = await db.reserve();
   try {
-    await installer.unsafe(read("docs/proposals/c1/containment.sql")).simple();
+    await installer.unsafe(read("docs/proposals/owner-import-v1.sql")).simple();
+    const proposal = read("docs/proposals/c1/containment.sql");
+    await checkInstallationRollback(db, installer, proposal);
+    await installer.unsafe(proposal).simple();
   } finally {
     installer.release();
   }
   assert.deepEqual(await snapshot(db), original);
+  await testOwners(db, { as, flip });
+  await checkAtomic(db, { as, flip });
+  await checkMatrix(db);
+  await activateWithWriter(db, true);
   await checks(db);
   const afterInstall = read("docs/proposals/c1/monitor-admin.sql").split("-- Exclusivamente")[1];
   const [[state]] = await db.unsafe("-- Exclusivamente" + afterInstall).simple();
   assert.equal(state.active, false);
+  assert.equal(state.resume_pending, false);
+  assert.equal(state.external_hold, true);
+  assert.equal(state.effective_write_hold, false);
+  assert.equal(state.scope_version.revision, 3);
   assert.equal(Number(state.pending_operations), 0);
   assert.equal(Number(state.enabled_guards), 96);
   assert.equal(Number(state.restrictive_policies), 8);
 }
 
-async function isolated() {
+export async function isolated(run = runSuite) {
   assert.notEqual(process.getuid(), 0, "Run initdb as a non-root user");
   for (const key of Object.keys(process.env)) if (key.startsWith("PG")) delete process.env[key];
   const port = await loopbackPort();
@@ -142,9 +220,11 @@ async function isolated() {
     assert.equal(instance.dir, data);
     assert.equal(instance.host, "127.0.0.1");
     console.log("Isolated PostgreSQL", instance.version);
-    await runSuite(db);
+    temporaryClusters.add(db);
+    await run(db);
   } finally {
     try {
+      temporaryClusters.delete(db);
       if (db) await db.end({ timeout: 1 });
     } finally {
       if (running) ctl("-m", "immediate", "stop");
@@ -176,8 +256,10 @@ function blocked(db, profile, query) {
 }
 
 const scope = async (tx) => (await tx`select public.c1_review_scope() as scope`)[0].scope;
+const externalScope = async (tx) => (await tx`select public.c1_external_scope() as scope`)[0].scope;
 const flip = (tx, active) =>
-  tx`select c1.set_active(${active}, 'Validação C1 em banco sintético isolado')`;
+  tx`select c1.set_active(${active}, 'Validação C1 em banco sintético isolado', c1.scope_version())`;
+const resume = (tx) => tx`select c1.resume('Retomada C1 em teste isolado',c1.scope_version())`;
 const manual = `insert into payout_reservations(implementation_id,channel,guest_name,checkin_date,checkout_date)
  values(fixture_id('a'),'direta','Teste',current_date,current_date+1)`;
 const upload = `select public.c1_begin_upload('receipt',id) as lease from payout_payment_requests`;
@@ -185,9 +267,6 @@ const finalize = `select admin_finalize_payout(id,100,current_date,implementatio
  'synthetic.pdf','application/pdf',100) from payout_payment_requests`;
 const publish = `select admin_publish_owner_workspace(fixture_id('a'),repeat('f',64),
   jsonb_build_object('implementationId',fixture_id('a'),'months','[]'::jsonb,'history','[]'::jsonb))`;
-const importOwner = `select c1_import_owner(fixture_id('a'),fixture_id('core-d'),
-  fixture_id('imported'),'Teste',null,null)`;
-
 async function snapshot(db) {
   // Compare complete rows, including audit-relevant fields, before and after protection.
   const tables = [
@@ -229,14 +308,19 @@ async function snapshot(db) {
 
 // The role that opened the transaction must finish or roll back before activation commits.
 // Verify the Postgres lock graph, not elapsed time.
-async function activateWithWriter(db) {
+async function activateWithWriter(db, commitNewVersion = false) {
   const writer = await db.reserve();
   const control = await db.reserve();
   let activation;
   try {
     await writer`begin`;
     await writer`set local role service_role`;
-    await writer`update payout_reservations set gross_cents=1 where id=fixture_id('res1')`;
+    if (commitNewVersion) {
+      // This writer commits a new project version during the wait, after approval.
+      await writer`update implementation_projects set status=status where id=fixture_id('a')`;
+    } else {
+      await writer`update payout_reservations set gross_cents=1 where id=fixture_id('res1')`;
+    }
     const [{ pid }] = await control`select pg_backend_pid() as pid`;
     activation = flip(control, true).then(
       () => null,
@@ -249,8 +333,17 @@ async function activateWithWriter(db) {
       if (!waiting) await new Promise((resolve) => setTimeout(resolve, 10));
     }
     assert.ok(waiting, "Activation must drain the earlier write");
-    await writer`rollback`;
-    assert.equal(await activation, null);
+    if (commitNewVersion) {
+      await writer`commit`;
+      const error = await activation;
+      assert.equal(error?.code, "40001");
+      assert.match(error.message, /Versão C1 divergente/);
+      assert.equal((await control`select c1.is_active() as held`)[0].held, false);
+      console.log("ok - stale approval rejected after concurrent project commit");
+    } else {
+      await writer`rollback`;
+      assert.equal(await activation, null);
+    }
   } finally {
     await writer`rollback`;
     await activation;
@@ -343,14 +436,9 @@ async function permissions(db) {
         "update implementation_projects set owner_id=null where id=fixture_id('d')",
       );
     }
-    if (["super_admin", "admin"].includes(profile)) {
-      await blocked(db, profile, importOwner);
-    } else {
-      await assert.rejects(
-        as(db, profile, (tx) => tx.unsafe(importOwner)),
-        { code: "42501" },
-      );
-    }
+    await assert.rejects(as(db, profile, resume), { code: "42501" });
+    if (profile !== "service_role")
+      await assert.rejects(as(db, profile, externalScope), { code: "42501" });
   }
 }
 
@@ -488,31 +576,56 @@ async function writes(db) {
   );
 }
 
-// Exercise both independent identifier sets in a rollback-only fixture variant:
-// local-only A/D, two unrelated local projects carrying Core-only A/D.
+// Local IDs and Core UUIDs remain independently detectable, but the
+// administrator cannot enable the guard for more than two exact identities.
 async function independentKeys(db) {
-  const rollback = new Error("fixture only");
+  for (const extras of [1, 2]) {
+    await assert.rejects(
+      db.begin(async (tx) => {
+        await tx`update implementation_projects set core_property_id=null where id=fixture_id('a')`;
+        if (extras === 2)
+          await tx`update implementation_projects set core_property_id=null where id=fixture_id('d')`;
+        await tx`update implementation_projects set core_property_id=fixture_id('core-d') where id=fixture_id('ok2')`;
+        if (extras === 2)
+          await tx`update implementation_projects set core_property_id=fixture_id('core-a') where id=fixture_id('ok3')`;
+        const [found] = await tx`select array_agg(id order by id) as ids,
+        (select array_agg(id order by id) from implementation_projects
+         where id in (fixture_id('a'),fixture_id('d'),fixture_id('ok2')) or
+               (${extras === 2} and id=fixture_id('ok3'))) as expected
+        from unnest(c1.projects()) as x(id)`;
+        assert.equal(found.ids.length, 2 + extras);
+        assert.deepEqual(found.ids, found.expected);
+        await flip(tx, true);
+      }),
+      { code: "55000", message: /Escopo C1 divergente/ },
+    );
+  }
+  for (const change of [
+    "code='IMP-99999'",
+    "operational_status='implantacao'",
+    "status='em_implantacao'",
+    "core_property_id=null",
+  ]) {
+    await assert.rejects(
+      db.begin(async (tx) => {
+        await tx.unsafe(
+          "update implementation_projects set " + change + " where id=fixture_id('a')",
+        );
+        await flip(tx, true);
+      }),
+      { code: "55000", message: /Escopo C1 divergente/ },
+    );
+  }
   await assert.rejects(
     db.begin(async (tx) => {
-      await tx`update implementation_projects set core_property_id=null where id in (fixture_id('a'),fixture_id('d'))`;
-      await tx`update implementation_projects set core_property_id=case when id=fixture_id('ok2') then fixture_id('core-a') else fixture_id('core-d') end
-      where id in (fixture_id('ok2'),fixture_id('ok3'))`;
-      await flip(tx, true);
-      await tx`set local role service_role`;
-      assert.equal((await scope(tx)).implementation_ids.length, 4);
-      for (const label of ["a", "d", "ok2", "ok3"]) {
-        await assert.rejects(
-          tx.savepoint(
-            (q) => q`insert into op_tasks(title,due_date,implementation_id)
-        values ('Teste',current_date,fixture_id(${label}))`,
-          ),
-          { code: "42501", message: /Vínculo em revisão/i },
-        );
-      }
-      throw rollback;
+      const [approved] = await tx`select c1.scope_version() as expected`;
+      await tx`update implementation_projects set status=status where id=fixture_id('d')`;
+      await tx`select c1.set_active(true,'C1 versão superada',${tx.json(approved.expected)})`;
     }),
-    (e) => e === rollback,
+    { code: "40001", message: /Versão C1 divergente/ },
   );
+  await assert.rejects(db`select c1.set_active(true,'C1 sem versão',null)`, { code: "22023" });
+  assert.equal((await db`select count(*)::int as n from c1.changes`)[0].n, 0);
   await assert.rejects(
     db.begin(async (tx) => {
       await tx`insert into owner_portal_invitations(implementation_id,token_hash,expires_at)
@@ -540,7 +653,10 @@ async function checks(db) {
     "ok 1 - starting state, selected repository RLS/RPCs, 7 reservations, 5 tasks and 2 expenses",
   );
 
+  assert.equal((await as(db, "service_role", externalScope)).active, false);
+  await privacy(db, as, false);
   await independentKeys(db);
+  await checkSettledMonth(db, as);
   await assert.rejects(
     db.begin(async (tx) => {
       await tx`insert into storage.objects(bucket_id,name) values ('owner-attachments',fixture_id('person')::text||'/orphan')`;
@@ -625,6 +741,9 @@ async function checks(db) {
     await assert.rejects(as(db, actor, scope, "read only"), { code: "42501" });
   }
   await permissions(db);
+  assert.equal((await as(db, "service_role", externalScope)).active, true);
+  await privacy(db, as, true);
+  await checkSettledMonth(db, as);
   console.log("ok 4 - six active profiles, inactive, no profile, account, anon and BYPASSRLS");
   await writes(db);
   await access(db, true);
@@ -633,7 +752,7 @@ async function checks(db) {
     "ok 5 - direct, global, derived, payment, upload and publishing paths, unchanged row digests",
   );
 
-  // Commit a synthetic batch on the 19 allowed properties, including IMP-00007.
+  // IMP-00007 is linked but not operational. IMP-00024 remains unlinked.
   const affected = await as(
     db,
     "service_role",
@@ -647,9 +766,10 @@ async function checks(db) {
   assert.equal(affected.length, 19);
   const [kept] = await db`select
     exists(select from implementation_projects where code='IMP-00024' and core_property_id is null) as intact,
-    exists(select from payout_reservations where implementation_id=fixture_id('ok7')) as extra,
+    exists(select from payout_reservations where implementation_id=fixture_id('prospect')) as prospect,
+    exists(select from payout_reservations where implementation_id=fixture_id('a106')) as unlinked,
     (select count(*)::int from op_tasks) as tasks`;
-  assert.deepEqual(kept, { intact: true, extra: true, tasks: 24 });
+  assert.deepEqual(kept, { intact: true, prospect: false, unlinked: false, tasks: 24 });
   await as(
     db,
     "finance",
@@ -679,35 +799,86 @@ async function checks(db) {
        'history','[]'::jsonb)) as id from payout_reservations where implementation_id=fixture_id('ok1')`,
   );
   assert.ok(published.id);
-  const ordinary = (tx) => tx`select c1_import_owner(fixture_id('ok7'),fixture_id('other-core7'),
-    fixture_id('test-person'),'Teste',null,null) as result`;
-  for (const [actor, created] of [
-    ["admin", true],
-    ["super_admin", false],
-  ]) {
-    const [row] = await as(db, actor, ordinary);
-    assert.deepEqual(row.result, { created, linked: created });
-  }
   console.log(
-    "ok 6 - 19/21 eligible projects processed, 19 routine creations, IMP-00007 allowed and IMP-00024 intact",
+    "ok 6 - 19/21 eligible projects processed, 19 routine creations, IMP-00007 prospect and IMP-00024 intact",
   );
 
   await access(db, true, "d");
+  const before = await snapshot(db);
   await flip(db, false);
+  const [off] = await db`select active,resume_pending,external_hold from c1.control`;
+  assert.deepEqual(off, { active: false, resume_pending: true, external_hold: true });
+  assert.equal((await as(db, "admin", scope)).active, true);
+  await access(db, true, "d");
+  assert.equal((await as(db, "service_role", externalScope)).active, true);
+  await privacy(db, as, true);
+  await blocked(db, "service_role", manual);
+  await blocked(db, "finance", finalize);
+  await assert.rejects(resume(db), { code: "55000", message: /Escopo C1 divergente/ });
+  await assert.rejects(flip(db, true), { code: "55000" });
+  assert.deepEqual(await snapshot(db), before);
+
+  await reconcileFixture(db);
+  await assert.rejects(
+    db.begin(async (tx) => {
+      // Simulate an incomplete future reconciliation without committing any intermediate state.
+      await tx`update c1.control set resume_pending=false`;
+      await tx`update payout_reservations set gross_cents=gross_cents+1 where id=fixture_id('res3')`;
+      await tx`update c1.control set resume_pending=true`;
+      await resume(tx);
+    }),
+    { code: "55000", message: /Continuidade C1 inconclusiva/ },
+  );
+  const reconciled = await snapshot(db);
+  assert.deepEqual(reconciled.property_expenses, before.property_expenses);
+  assert.deepEqual(reconciled.payout_payment_requests, before.payout_payment_requests);
+  assert.deepEqual(reconciled.payout_transfers, before.payout_transfers);
+  await resume(db);
+  assert.equal((await as(db, "service_role", externalScope)).active, true);
+  await privacy(db, as, true);
   assert.equal((await as(db, "admin", scope)).active, false);
-  await access(db, false, "d");
-  const history = await db`select active,reason,changed_by from c1.changes order by id`;
+  await access(db, true, "d");
+  // The original request also fails the existing financial fingerprint check
+  // after the underlying reservations move. A direct write cannot bypass C1.
+  await assert.rejects(
+    as(db, "finance", (tx) => tx.unsafe(finalize)),
+    { code: "P0001", message: /fechamento ou a chave mudou/ },
+  );
+  await blocked(db, "service_role", "update payout_payment_requests set expires_at=now()");
+  await blocked(db, "finance", publish);
+  await blocked(db, "service_role", upload);
+  await blocked(
+    db,
+    "admin",
+    "update implementation_projects set core_property_id=null where id=fixture_id('a')",
+  );
+  assert.deepEqual(await snapshot(db), reconciled);
+  const history =
+    await db`select active,event,reason,changed_by,scope_version from c1.changes order by id`;
   assert.ok(
     history.every((event) => event.changed_by === "postgres" && event.reason.includes("C1")),
   );
   assert.deepEqual(
-    history.map((row) => row.active),
-    [true, false],
+    history.map((row) => [row.active, row.event, row.scope_version.revision]),
+    [
+      [true, "activate", 0],
+      [false, "deactivate", 1],
+      [false, "resume", 2],
+    ],
   );
-  await as(db, "admin", (tx) => tx.unsafe(manual));
-  await as(db, "finance", (tx) => tx.unsafe(finalize));
-  await as(db, "finance", (tx) => tx.unsafe(publish));
-  assert.equal((await db`select count(*)::int as n from payout_transfers`)[0].n, 1);
-  console.log("ok 7 - reversal audited and existing payment request usable again");
+  // Exercise an allowed operation without retaining artificial data.
+  const rollback = new Error("operational write after resume");
+  await assert.rejects(
+    as(db, "admin", async (tx) => {
+      const inserted = await tx.unsafe(manual);
+      assert.equal(inserted.count, 1);
+      throw rollback;
+    }),
+    (error) => error === rollback,
+  );
+  assert.deepEqual(await snapshot(db), reconciled);
+  console.log(
+    "ok 7 - deactivation held, exact reconciliation, operational resume with external and payment holds",
+  );
 }
-await isolated();
+if (process.argv[1] === fileURLToPath(import.meta.url)) await isolated();

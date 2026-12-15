@@ -10,12 +10,20 @@ CREATE SCHEMA c1;
 REVOKE ALL ON SCHEMA c1 FROM PUBLIC, anon, authenticated, service_role;
 CREATE TABLE c1.control (
   singleton boolean PRIMARY KEY CHECK (singleton),
-  active boolean NOT NULL
+  active boolean NOT NULL,
+  resume_pending boolean NOT NULL DEFAULT false,
+  external_hold boolean NOT NULL DEFAULT false,
+  revision bigint NOT NULL DEFAULT 0,
+  baseline text,
+  CHECK (NOT (active AND resume_pending)),
+  CHECK (NOT (active OR resume_pending) OR external_hold)
 );
-INSERT INTO c1.control VALUES (true, false);
+INSERT INTO c1.control(singleton,active) VALUES (true, false);
 CREATE TABLE c1.changes (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   active boolean NOT NULL,
+  event text NOT NULL CHECK (event IN ('activate','deactivate','resume')),
+  scope_version jsonb NOT NULL,
   reason text NOT NULL CHECK (length(btrim(reason)) BETWEEN 1 AND 160),
   changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   changed_by name NOT NULL DEFAULT session_user
@@ -34,16 +42,26 @@ ALTER TABLE c1.upload_leases ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON ALL TABLES IN SCHEMA c1 FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA c1 FROM PUBLIC, anon, authenticated, service_role;
 
-CREATE FUNCTION c1.core_ids() RETURNS uuid[]
-LANGUAGE sql IMMUTABLE SET search_path = pg_catalog AS $$
-  SELECT ARRAY['8a63f56b-9d47-4c25-809f-6bf54f0b1d9a','828b38a7-9250-48f5-9633-6f11b4183015']::uuid[]
+-- O perímetro é fixo. A associação relatada serve apenas de pré-condição do corte.
+CREATE FUNCTION c1.targets() RETURNS TABLE(id uuid, code text, reported uuid, official uuid)
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $$
+  VALUES ('aa6bcfe3-daff-48a8-b5da-7968fcb68e50'::uuid, 'IMP-00023',
+          '828b38a7-9250-48f5-9633-6f11b4183015'::uuid, '8a63f56b-9d47-4c25-809f-6bf54f0b1d9a'::uuid),
+         ('e5c7fbb5-fc64-447a-b2af-01817517c57b', 'IMP-00015',
+          '8a63f56b-9d47-4c25-809f-6bf54f0b1d9a', '828b38a7-9250-48f5-9633-6f11b4183015')
 $$;
 
--- União, nunca o par atual. Inclui o ID local mesmo se o vínculo mudar ou ficar nulo.
+CREATE FUNCTION c1.core_ids() RETURNS uuid[]
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog AS $$
+  SELECT array_agg(official ORDER BY code DESC) FROM c1.targets()
+$$;
+
+-- A união detecta um terceiro vínculo mesmo se uma das duas fichas estiver sem UUID.
+-- Apenas a união EXATA passa na validação. Nenhuma ampliação automática do corte.
 CREATE FUNCTION c1.projects() RETURNS uuid[]
 LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
   SELECT ARRAY(
-    SELECT unnest(ARRAY['aa6bcfe3-daff-48a8-b5da-7968fcb68e50','e5c7fbb5-fc64-447a-b2af-01817517c57b']::uuid[])
+    SELECT id FROM c1.targets()
     UNION SELECT p.id FROM public.implementation_projects p WHERE p.core_property_id = ANY(c1.core_ids())
     ORDER BY 1
   )
@@ -57,38 +75,109 @@ LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
   )
 $$;
 
--- Leituras permanecem compatíveis com transações READ ONLY. Drenar leituras antigas no corte.
+-- Desligar não libera a sincronização. A retomada operacional exige nova aprovação.
 CREATE FUNCTION c1.is_active() RETURNS boolean
 LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
-  SELECT coalesce((SELECT active FROM c1.control WHERE singleton), true)
+  SELECT coalesce((SELECT active OR resume_pending FROM c1.control WHERE singleton),true)
 $$;
 
--- Todos os escritores, inclusive funções definidoras, mantêm este lock até o fim da transação.
--- O corte espera operações anteriores e bloqueia novas. Snapshots antigos falham com 40001.
+-- A retomada operacional não autoriza republicação, pagamento ou acesso externo.
+CREATE FUNCTION c1.external_hold() RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
+  SELECT coalesce((SELECT external_hold FROM c1.control WHERE singleton),true)
+$$;
+
+-- Todos os escritores mantêm o lock até o fim da transação. Um snapshot antigo
+-- em REPEATABLE READ não ultrapassa uma alteração da linha de controle.
 CREATE FUNCTION c1.lock_active() RETURNS boolean
 LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog AS $$
 DECLARE enabled boolean;
 BEGIN
-  SELECT active INTO STRICT enabled FROM c1.control WHERE singleton FOR SHARE;
+  SELECT active OR resume_pending INTO STRICT enabled FROM c1.control WHERE singleton FOR SHARE;
   RETURN enabled;
 END $$;
 
-CREATE FUNCTION c1.set_active(p_active boolean, p_reason text) RETURNS void
-LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog SET lock_timeout = '3s' AS $$
-DECLARE previous boolean;
+-- O operador deve fornecer a versão aprovada separadamente, nunca derivá-la na
+-- chamada de corte. A revisão evita reutilizar aprovações de um estado anterior.
+CREATE FUNCTION c1.scope_version() RETURNS jsonb
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+  SELECT jsonb_build_object(
+    'revision',(SELECT revision FROM c1.control WHERE singleton),
+    'projects',jsonb_object_agg(p.id::text,jsonb_build_object(
+      'xmin',p.xmin::text,'updated_us',extract(epoch FROM p.updated_at)*1000000,
+      'code',p.code,'status',p.status,'operational_status',p.operational_status,
+      'core_property_id',p.core_property_id)))
+  FROM public.implementation_projects p WHERE p.id=ANY(c1.projects())
+$$;
+
+-- Conferência de continuidade local, sem acessar dados dos hóspedes. Cada reserva
+-- Central deve permanecer junto ao UUID observado, com os mesmos IDs e valores.
+-- A origem oficial e a atribuição das despesas exigem conferência independente.
+CREATE FUNCTION c1.continuity() RETURNS text
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+  WITH pilot AS (
+    SELECT p.id,p.core_property_id FROM public.implementation_projects p JOIN c1.targets() t USING(id)
+  ), items AS (
+    SELECT jsonb_build_array('reservation',r.id,r.central_reservation_id,
+      CASE WHEN r.central_reservation_id IS NULL THEN p.id ELSE p.core_property_id END,
+      r.checkin_date,r.checkout_date,r.gross_cents,r.cleaning_cents,r.platform_fee_cents,
+      r.owner_direct_cents,r.payout_flow,r.manual_amounts,r.missing_amounts) AS item
+    FROM public.payout_reservations r JOIN pilot p ON p.id=r.implementation_id
+    UNION ALL
+    SELECT jsonb_build_array('task',t.id,t.payout_reservation_id,t.due_date,t.kind,t.status,t.amount)
+      FROM public.op_tasks t WHERE t.implementation_id IN (SELECT id FROM pilot)
+    UNION ALL
+    SELECT jsonb_build_array('expense',e.id,e.implementation_id,e.occurred_on,e.amount_cents,e.charged_to_owner)
+      FROM public.property_expenses e WHERE e.implementation_id IN (SELECT id FROM pilot)
+    UNION ALL
+    SELECT jsonb_build_array('adjustment',a.id,a.reservation_id,a.field,a.previous_cents,a.new_cents)
+      FROM public.payout_reservation_adjustments a WHERE a.implementation_id IN (SELECT id FROM pilot)
+    UNION ALL
+    SELECT jsonb_build_array('request',q.id,q.implementation_id,q.competence,q.amount_cents,q.transfer_id)
+      FROM public.payout_payment_requests q WHERE q.implementation_id IN (SELECT id FROM pilot)
+    UNION ALL
+    SELECT jsonb_build_array('transfer',f.id,f.implementation_id,f.competence,f.amount_cents,f.paid_on)
+      FROM public.payout_transfers f WHERE f.implementation_id IN (SELECT id FROM pilot)
+  )
+  SELECT encode(sha256(convert_to(coalesce(jsonb_agg(item ORDER BY item),'[]'::jsonb)::text,'UTF8')),'hex')
+  FROM items
+$$;
+
+-- O lock exclusivo drena os escritores já iniciados e serializa as próximas
+-- verificações contra cada BEFORE/AFTER. Revalidar em comando novo sob READ COMMITTED.
+CREATE FUNCTION c1.validate_transition(action text, reason text, expected jsonb)
+RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE previous c1.control%ROWTYPE;
 BEGIN
-  IF current_setting('transaction_isolation') <> 'read committed' OR p_active IS NULL
-      OR p_reason IS NULL OR length(btrim(p_reason)) NOT BETWEEN 1 AND 160 THEN
-    RAISE EXCEPTION 'Corte C1 exige READ COMMITTED, estado e referência da autorização' USING ERRCODE='22023';
+  IF current_setting('transaction_isolation') <> 'read committed' OR action IS NULL
+      OR action NOT IN ('activate','deactivate','resume') OR expected IS NULL
+      OR reason IS NULL OR length(btrim(reason)) NOT BETWEEN 1 AND 160 THEN
+    RAISE EXCEPTION 'C1 exige READ COMMITTED, ação, versão e autorização' USING ERRCODE='22023';
   END IF;
-  SELECT active INTO STRICT previous FROM c1.control WHERE singleton FOR UPDATE;
-  IF previous = p_active THEN RETURN; END IF;
+  SELECT * INTO STRICT previous FROM c1.control WHERE singleton FOR UPDATE;
+  IF (action='activate' AND (previous.active OR previous.external_hold))
+     OR (action='deactivate' AND NOT previous.active)
+     OR (action='resume' AND NOT previous.resume_pending) THEN
+    RAISE EXCEPTION 'Transição C1 indisponível' USING ERRCODE='55000';
+  END IF;
+  IF c1.projects() IS DISTINCT FROM ARRAY(SELECT id FROM c1.targets() ORDER BY id)
+     OR EXISTS (
+       SELECT FROM c1.targets() t LEFT JOIN public.implementation_projects p ON p.id=t.id
+       WHERE p.id IS NULL OR p.code IS DISTINCT FROM t.code OR p.status::text IS DISTINCT FROM 'ativo'
+         OR p.operational_status::text IS DISTINCT FROM 'operacao'
+         OR p.core_property_id IS DISTINCT FROM CASE WHEN action='resume' THEN t.official ELSE t.reported END
+     ) OR (SELECT count(*) FROM public.implementation_projects p JOIN c1.targets() t USING(code)) <> 2 THEN
+    RAISE EXCEPTION 'Escopo C1 divergente, conferir fichas e vínculos' USING ERRCODE='55000';
+  END IF;
+  IF expected IS DISTINCT FROM c1.scope_version() THEN
+    RAISE EXCEPTION 'Versão C1 divergente, repetir a conferência' USING ERRCODE='40001';
+  END IF;
   IF EXISTS (SELECT 1 FROM c1.upload_leases) THEN
     RAISE EXCEPTION 'C1 aguarda conclusão das operações externas' USING ERRCODE='55000';
   END IF;
   -- Capacidades legadas não usam as RPCs de workspace. Não prosseguir com tokens ativos.
   -- Os mesmos relacionamentos ficam protegidos por triggers durante a contenção.
-  IF p_active AND EXISTS (
+  IF action IN ('activate','resume') AND EXISTS (
     SELECT 1 FROM (
       SELECT implementation_id, expires_at, revoked_at FROM public.owner_portal_invitations
       UNION ALL SELECT implementation_id, expires_at, revoked_at FROM public.owner_intake_links
@@ -102,22 +191,47 @@ BEGIN
   END IF;
   -- A conta de uma pessoa com outras fichas continua funcionando. Uma pendência ou
   -- anexo disponível apenas por pessoa, sem vínculo de imóvel, exige decisão explícita.
-  IF p_active AND EXISTS (
+  IF action IN ('activate','resume') AND EXISTS (
     SELECT FROM public.owner_portal_accounts a WHERE a.owner_id=ANY(c1.people(c1.projects()))
       AND (EXISTS (SELECT FROM public.owner_tasks t WHERE t.owner_id=a.owner_id AND t.implementation_id IS NULL)
         OR EXISTS (SELECT FROM public.attachments x WHERE x.owner_id=a.owner_id AND x.implementation_id IS NULL))
   ) THEN
     RAISE EXCEPTION 'C1 exige revisão de acessos sem ficha de origem' USING ERRCODE='55000';
   END IF;
-  IF p_active AND EXISTS (
+  IF action IN ('activate','resume') AND EXISTS (
     SELECT FROM storage.objects o WHERE o.bucket_id='owner-attachments'
       AND EXISTS (SELECT FROM unnest(c1.people(c1.projects())) person WHERE person::text=lower(split_part(o.name,'/',1)))
       AND NOT EXISTS (SELECT FROM public.attachments a WHERE a.storage_path=o.name)
   ) THEN
     RAISE EXCEPTION 'C1 exige revisão de objetos sem metadado' USING ERRCODE='55000';
   END IF;
-  UPDATE c1.control SET active=p_active WHERE singleton;
-  INSERT INTO c1.changes(active,reason) VALUES (p_active,btrim(p_reason));
+  IF action='resume' AND (
+      previous.baseline IS NULL OR previous.baseline IS DISTINCT FROM c1.continuity()
+      OR EXISTS (
+        SELECT FROM public.op_tasks t JOIN public.payout_reservations r ON r.id=t.payout_reservation_id
+        WHERE (t.implementation_id=ANY(c1.projects()) OR r.implementation_id=ANY(c1.projects()))
+          AND t.implementation_id IS DISTINCT FROM r.implementation_id
+      )) THEN
+    RAISE EXCEPTION 'Continuidade C1 inconclusiva, revisar reconciliação' USING ERRCODE='55000';
+  END IF;
+END $$;
+
+CREATE FUNCTION c1.set_active(p_active boolean, p_reason text, p_expected jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog SET lock_timeout='3s' AS $$
+DECLARE action text := CASE WHEN p_active THEN 'activate' WHEN NOT p_active THEN 'deactivate' END;
+BEGIN
+  PERFORM c1.validate_transition(action,p_reason,p_expected);
+  UPDATE c1.control SET active=p_active, resume_pending=NOT p_active, external_hold=true,
+    revision=revision+1, baseline=CASE WHEN p_active THEN c1.continuity() ELSE baseline END WHERE singleton;
+  INSERT INTO c1.changes(active,event,scope_version,reason) VALUES (p_active,action,p_expected,btrim(p_reason));
+END $$;
+
+CREATE FUNCTION c1.resume(p_reason text, p_expected jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog SET lock_timeout='3s' AS $$
+BEGIN
+  PERFORM c1.validate_transition('resume',p_reason,p_expected);
+  UPDATE c1.control SET resume_pending=false,revision=revision+1 WHERE singleton;
+  INSERT INTO c1.changes(active,event,scope_version,reason) VALUES (false,'resume',p_expected,btrim(p_reason));
 END $$;
 
 -- Resolve a reserva e a tarefa a partir das tabelas. Não confia no imóvel enviado no payload.
@@ -134,8 +248,8 @@ $$;
 
 -- O servidor só recebe chaves operacionais, sem nomes, valores ou identificadores de titulares.
 -- O papel de serviço é estabelecido pelo PostgREST. Não aceitar papéis vindos de user_metadata.
-CREATE FUNCTION public.c1_review_scope() RETURNS jsonb
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+CREATE FUNCTION c1.scope_data(external_access boolean) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = pg_catalog AS $$
 DECLARE
   enabled boolean;
   ids uuid[] := '{}';
@@ -147,7 +261,7 @@ BEGIN
        'super_admin','admin','commercial','operations','finance','viewer') IS NOT TRUE) THEN
     RAISE EXCEPTION 'Acesso restrito' USING ERRCODE='42501';
   END IF;
-  enabled := c1.is_active();
+  enabled := CASE WHEN external_access THEN c1.external_hold() ELSE c1.is_active() END;
   IF enabled THEN
     ids := c1.projects();
     -- Escopo de leitura das reservas (0084). As tarefas têm matriz própria (0101).
@@ -163,6 +277,17 @@ BEGIN
        WHERE implementation_id=ANY(reservation_scope) AND central_reservation_id IS NOT NULL ORDER BY 1),
     'task_ids',c1.tasks(ids));
 END $$;
+CREATE FUNCTION public.c1_review_scope() RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+  SELECT c1.scope_data(false)
+$$;
+-- As rotas externas do prestador só usam a projeção de serviço, retida após a retomada.
+CREATE FUNCTION public.c1_external_scope() RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+  SELECT c1.scope_data(true)
+$$;
+REVOKE ALL ON FUNCTION public.c1_external_scope() FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.c1_external_scope() TO service_role;
 REVOKE ALL ON FUNCTION public.c1_review_scope() FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.c1_review_scope() TO authenticated, service_role;
 
@@ -171,7 +296,16 @@ CREATE FUNCTION public.c1_begin_upload(p_kind text, p_id uuid) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE enabled boolean := c1.lock_active(); ids uuid[] := c1.projects(); affected boolean; lease_id uuid;
 BEGIN
-  IF p_kind='receipt' THEN
+  IF p_kind='attachment' THEN
+    SELECT c1.attachment_target(a.implementation_id,a.owner_task_id,a.inspection_id,ids)
+      OR (a.implementation_id IS NULL AND a.owner_id=ANY(c1.people(ids)))
+      INTO affected FROM public.attachments a WHERE a.id=p_id;
+  ELSIF p_kind='owner' THEN
+    SELECT o.id=ANY(c1.people(ids)) INTO affected FROM public.owner_records o WHERE o.id=p_id;
+  ELSIF p_kind='owner_task' THEN
+    SELECT coalesce(t.implementation_id=ANY(ids),t.owner_id=ANY(c1.people(ids)))
+      INTO affected FROM public.owner_tasks t WHERE t.id=p_id;
+  ELSIF p_kind='receipt' THEN
     SELECT r.implementation_id=ANY(ids) INTO affected FROM public.payout_payment_requests r WHERE r.id=p_id;
   ELSIF p_kind='charge' THEN
     SELECT coalesce(c.implementation_id=ANY(ids),false) INTO affected FROM public.stayo_charges c WHERE c.id=p_id;
@@ -191,7 +325,8 @@ BEGIN
     RAISE EXCEPTION 'Origem não confirmada' USING ERRCODE='42501';
   END IF;
   IF affected IS FALSE THEN RETURN NULL; END IF;
-  IF enabled THEN RAISE EXCEPTION 'Vínculo em revisão' USING ERRCODE='42501'; END IF;
+  IF enabled OR (p_kind IN ('receipt','charge','vf','owner','owner_task','attachment') AND c1.external_hold())
+    THEN RAISE EXCEPTION 'Vínculo em revisão' USING ERRCODE='42501'; END IF;
   INSERT INTO c1.upload_leases(kind,source_id) VALUES (p_kind,p_id) RETURNING id INTO lease_id;
   RETURN lease_id;
 END $$;
@@ -204,52 +339,128 @@ END $$;
 REVOKE ALL ON FUNCTION public.c1_begin_upload(text,uuid), public.c1_end_upload(uuid) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.c1_begin_upload(text,uuid), public.c1_end_upload(uuid) TO service_role;
 
--- A criação do cadastro e o vínculo pertencem à mesma transação. Conserva a autorização
--- de tabela do solicitante. A chave do Core é verificada contra a ficha sob lock.
-CREATE FUNCTION public.c1_import_owner(
-  p_implementation_id uuid, p_core_property_id uuid, p_core_owner_id uuid,
-  p_name text, p_phone text, p_email text
-) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $$
-DECLARE
-  project public.implementation_projects%ROWTYPE;
-  person uuid;
-  created boolean := false;
-  linked boolean := false;
+-- A importação permanente está em docs/proposals/owner-import-v1.sql. O importador
+-- não altera cadastros locais sem chave oficial. O veto final da C1 independe do cliente.
+
+-- Uma transação por comando do Admin. Manter privilégios, RLS e gatilhos do chamador.
+-- Trava a tarefa antes de substituir seus filhos. Uma falha no último passo desfaz os anteriores.
+CREATE FUNCTION public.c1_save_team(p_task uuid, p_team jsonb, p_assign boolean) RETURNS void
+LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE lead_name text; expected integer; inserted integer;
 BEGIN
-  IF auth.uid() IS NULL OR public.has_admin_role('super_admin','admin') IS NOT TRUE THEN
+  IF public.has_admin_role('super_admin','admin','operations') IS NOT TRUE THEN
     RAISE EXCEPTION 'Acesso restrito' USING ERRCODE='42501';
   END IF;
-  SELECT * INTO STRICT project FROM public.implementation_projects WHERE id=p_implementation_id FOR UPDATE;
-  IF project.id IN (SELECT jsonb_array_elements_text(public.c1_review_scope()->'implementation_ids')::uuid) THEN
-    RAISE EXCEPTION 'Vínculo em revisão' USING ERRCODE='42501';
+  PERFORM FROM public.op_tasks WHERE id=p_task AND (NOT p_assign OR kind='limpeza') FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Tarefa indisponível'; END IF;
+  IF jsonb_typeof(p_team) IS DISTINCT FROM 'array' OR p_assign IS NULL THEN
+    RAISE EXCEPTION 'Equipe inválida';
   END IF;
-  IF p_core_property_id IS NULL OR p_core_owner_id IS NULL OR project.core_property_id IS DISTINCT FROM p_core_property_id
-     OR (project.core_owner_id IS NOT NULL AND project.core_owner_id<>p_core_owner_id) THEN
-    RAISE EXCEPTION 'A identidade da ficha divergiu' USING ERRCODE='40001';
+  expected := jsonb_array_length(p_team);
+  IF expected>0 THEN
+    SELECT min(s.name) FILTER(WHERE t.is_lead) INTO lead_name
+    FROM jsonb_to_recordset(p_team) t(staff_id uuid,share numeric(5,2),is_lead boolean)
+    JOIN public.op_staff s ON s.id=t.staff_id AND s.active
+    HAVING count(DISTINCT t.staff_id)=expected AND count(*) FILTER(WHERE t.is_lead)=1
+      AND abs(sum(t.share)-100)<=0.01 AND (NOT p_assign OR expected=1);
+    IF NOT FOUND THEN RAISE EXCEPTION 'Equipe inválida'; END IF;
   END IF;
-  PERFORM pg_advisory_xact_lock(hashtextextended(p_core_owner_id::text, 183));
-  -- Subconsulta escalar aborta se encontrar duplicatas em vez de escolher um cadastro arbitrário.
-  person := (SELECT id FROM public.owner_records WHERE core_owner_id=p_core_owner_id FOR UPDATE);
-  IF person IS NOT NULL AND project.owner_id IS NOT NULL AND project.owner_id<>person THEN
-    RAISE EXCEPTION 'Titular divergente' USING ERRCODE='40001';
-  ELSIF person IS NULL AND project.owner_id IS NULL THEN
-    INSERT INTO public.owner_records(name,phone,email,core_owner_id)
-      VALUES (p_name,p_phone,p_email,p_core_owner_id) RETURNING id INTO STRICT person;
-    created := true;
-  ELSIF person IS NULL THEN
-    UPDATE public.owner_records SET core_owner_id=p_core_owner_id
-      WHERE id=project.owner_id AND core_owner_id IS NULL RETURNING id INTO STRICT person;
+  DELETE FROM public.op_task_team WHERE task_id=p_task;
+  INSERT INTO public.op_task_team(task_id,staff_id,share,is_lead)
+    SELECT p_task,staff_id,share,is_lead FROM jsonb_to_recordset(p_team)
+      t(staff_id uuid,share numeric(5,2),is_lead boolean);
+  GET DIAGNOSTICS inserted=ROW_COUNT;
+  IF inserted<>expected THEN RAISE EXCEPTION 'Equipe incompleta'; END IF;
+  IF p_assign THEN
+    UPDATE public.op_tasks SET responsible_name=lead_name WHERE id=p_task;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Tarefa indisponível'; END IF;
   END IF;
-  IF project.owner_id IS NULL OR project.core_owner_id IS NULL THEN
-    UPDATE public.implementation_projects SET owner_id=person, core_owner_id=p_core_owner_id
-      WHERE id=project.id AND core_property_id=p_core_property_id;
-    IF NOT FOUND THEN RAISE EXCEPTION 'A ficha mudou' USING ERRCODE='40001'; END IF;
-    linked := true;
-  END IF;
-  RETURN jsonb_build_object('created',created,'linked',linked);
 END $$;
-REVOKE ALL ON FUNCTION public.c1_import_owner(uuid,uuid,uuid,text,text,text) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.c1_import_owner(uuid,uuid,uuid,text,text,text) TO authenticated;
+
+CREATE FUNCTION public.c1_apply_template(p_task uuid,p_template uuid) RETURNS void
+LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $$
+BEGIN
+  IF public.has_admin_role('super_admin','admin','operations') IS NOT TRUE THEN
+    RAISE EXCEPTION 'Acesso restrito' USING ERRCODE='42501';
+  END IF;
+  PERFORM FROM public.op_tasks WHERE id=p_task FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Tarefa indisponível'; END IF;
+  -- A decisão usa o progresso persistido inclusive se a tela ainda não o viu.
+  PERFORM FROM public.op_task_checklist WHERE task_id=p_task FOR UPDATE;
+  IF EXISTS (SELECT FROM public.op_task_checklist WHERE task_id=p_task AND
+      (checked_at IS NOT NULL OR checked_by IS NOT NULL OR photo_path IS NOT NULL OR nullif(btrim(note),'') IS NOT NULL)) THEN
+    RAISE EXCEPTION 'checklist_em_uso';
+  END IF;
+  IF p_template IS NOT NULL THEN
+    PERFORM FROM public.op_checklist_templates WHERE id=p_template AND is_active FOR SHARE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Modelo indisponível'; END IF;
+  END IF;
+  DELETE FROM public.op_task_checklist WHERE task_id=p_task;
+  UPDATE public.op_tasks SET checklist_template_id=p_template WHERE id=p_task;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Tarefa indisponível'; END IF;
+  IF p_template IS NOT NULL THEN
+    INSERT INTO public.op_task_checklist(task_id,area,label,requires_photo,sort_order)
+      SELECT p_task,area,label,requires_photo,sort_order FROM public.op_checklist_template_items
+      WHERE template_id=p_template ORDER BY sort_order,id;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Modelo sem itens'; END IF;
+  END IF;
+END $$;
+
+CREATE FUNCTION public.c1_mark_clean(p_project uuid,p_staff uuid,p_date date,p_amount numeric) RETURNS void
+LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE task uuid; staff_name text;
+BEGIN
+  IF public.has_admin_role('super_admin','admin','operations') IS NOT TRUE THEN
+    RAISE EXCEPTION 'Acesso restrito' USING ERRCODE='42501';
+  END IF;
+  IF p_project IS NULL OR p_date IS NULL OR p_amount IS NULL OR p_amount<0 OR p_amount='NaN'::numeric THEN
+    RAISE EXCEPTION 'Dados de limpeza inválidos';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(p_project::text, 7891));
+  SELECT name INTO STRICT staff_name FROM public.op_staff WHERE id=p_staff AND active FOR SHARE;
+  SELECT id INTO task FROM public.op_tasks WHERE implementation_id=p_project AND kind='limpeza'
+    AND status IN ('pendente','em_andamento') AND due_date<=p_date ORDER BY due_date DESC,id LIMIT 1 FOR UPDATE;
+  IF task IS NULL THEN
+    INSERT INTO public.op_tasks(title,kind,implementation_id,priority,status,due_date,amount,responsible_name)
+      VALUES ('Limpeza','limpeza',p_project,'media','concluida',p_date,p_amount,staff_name)
+      RETURNING id INTO STRICT task;
+  ELSE
+    PERFORM FROM public.op_task_checklist WHERE task_id=task FOR UPDATE;
+    UPDATE public.op_tasks SET status='concluida',due_date=p_date,amount=p_amount,responsible_name=staff_name
+      WHERE id=task AND implementation_id=p_project;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Tarefa indisponível'; END IF;
+  END IF;
+  PERFORM public.c1_save_team(task,jsonb_build_array(jsonb_build_object(
+    'staff_id',p_staff,'share',100,'is_lead',true)),false);
+END $$;
+REVOKE ALL ON FUNCTION public.c1_save_team(uuid,jsonb,boolean),public.c1_apply_template(uuid,uuid),
+  public.c1_mark_clean(uuid,uuid,date,numeric) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.c1_save_team(uuid,jsonb,boolean),public.c1_apply_template(uuid,uuid),
+  public.c1_mark_clean(uuid,uuid,date,numeric) TO authenticated;
+
+-- A API autenticada do provedor já confirmou o pedido no servidor. Não aceitar
+-- a confirmação pelo navegador. Cobrança e pagamento mudam na mesma transação.
+CREATE FUNCTION public.c1_confirm_charge(p_charge uuid,p_payment uuid,p_order text,p_amount integer)
+RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $$
+DECLARE pay public.stayo_charge_payments%ROWTYPE; charge public.stayo_charges%ROWTYPE;
+BEGIN
+  SELECT * INTO STRICT charge FROM public.stayo_charges WHERE id=p_charge FOR UPDATE;
+  SELECT * INTO STRICT pay FROM public.stayo_charge_payments WHERE id=p_payment AND charge_id=p_charge
+    AND provider_order_id=p_order AND amount_cents=p_amount FOR UPDATE;
+  IF pay.status='paid' AND charge.paid_at IS NOT NULL AND charge.paid_method=pay.method
+       AND charge.paid_amount_cents=pay.amount_cents THEN RETURN; END IF;
+  IF pay.status<>'pending' OR charge.paid_at IS NOT NULL OR charge.state<>'open'
+       OR charge.revoked_at IS NOT NULL OR charge.expires_at IS NULL OR charge.expires_at<=now() THEN
+    RAISE EXCEPTION 'Cobrança alterada. Conferir pagamento.';
+  END IF;
+  UPDATE public.stayo_charge_payments SET status='paid',updated_at=now() WHERE id=pay.id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Pagamento indisponível'; END IF;
+  UPDATE public.stayo_charges SET paid_at=now(),paid_method=pay.method,paid_amount_cents=pay.amount_cents
+    WHERE id=charge.id AND paid_at IS NULL;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Cobrança indisponível'; END IF;
+END $$;
+REVOKE ALL ON FUNCTION public.c1_confirm_charge(uuid,uuid,text,integer) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.c1_confirm_charge(uuid,uuid,text,integer) TO service_role;
 
 -- Referências publicadas em outro imóvel não podem incluir reservas sob revisão.
 -- Aplicar também a snapshots antigos, sem reescrevê-los ou tocar no hash do link.
@@ -257,34 +468,73 @@ CREATE FUNCTION c1.snapshot_allowed(project uuid, snapshot jsonb, publishing boo
 LANGUAGE plpgsql STABLE SET search_path = pg_catalog AS $$
 DECLARE m jsonb; item jsonb; source_project uuid; ref uuid;
 BEGIN
-  IF NOT c1.is_active() THEN RETURN true; END IF;
-  IF project=ANY(c1.projects()) OR snapshot->>'implementationId' IS DISTINCT FROM project::text
+  -- Mesmo desligado, não servir uma referência de outro imóvel ou sem origem comprovada.
+  IF project IS NULL OR (c1.external_hold() AND project=ANY(c1.projects()))
+     OR snapshot->>'implementationId' IS DISTINCT FROM project::text
      OR jsonb_typeof(snapshot->'months') IS DISTINCT FROM 'array' THEN RETURN false; END IF;
   FOR m IN SELECT value FROM jsonb_array_elements(snapshot->'months') LOOP
     IF jsonb_typeof(m->'reservations') IS DISTINCT FROM 'array' THEN RETURN false; END IF;
     FOR item IN SELECT value FROM jsonb_array_elements(m->'reservations') LOOP
       ref := (item->>'id')::uuid;
+      IF publishing AND item ?| ARRAY['guestName','guest_name','cpfMasked','guest_cpf','guest_document','identityPending']
+         THEN RETURN false; END IF;
       SELECT implementation_id INTO source_project FROM public.payout_reservations WHERE id=ref;
-      -- Um registro removido desde uma publicação anterior não muda o histórico do outro imóvel.
-      IF (publishing OR FOUND) AND source_project IS DISTINCT FROM project THEN RETURN false; END IF;
+      IF NOT FOUND OR source_project IS DISTINCT FROM project THEN RETURN false; END IF;
     END LOOP;
   END LOOP;
   IF snapshot ? 'history' THEN
     IF jsonb_typeof(snapshot->'history') IS DISTINCT FROM 'array' THEN RETURN false; END IF;
     FOR item IN SELECT value FROM jsonb_array_elements(snapshot->'history') LOOP
       ref := (item->>'id')::uuid;
-      SELECT (SELECT h.implementation_id FROM (
-        SELECT id,implementation_id FROM public.implementation_timeline_updates
-        UNION ALL SELECT id,implementation_id FROM public.implementation_inspections
-        UNION ALL SELECT id,implementation_id FROM public.implementation_timeline_steps
-        UNION ALL SELECT e.id,c.implementation_id FROM public.property_history_events e
-          JOIN public.property_history_cases c ON c.id=e.case_id
+      -- Referência inexistente, duplicada, privada ou de outro imóvel invalida a publicação inteira.
+      SELECT (SELECT h.visible_project FROM (
+        SELECT id,CASE WHEN owner_visible THEN implementation_id END AS visible_project FROM public.implementation_timeline_updates
+        UNION ALL SELECT id,CASE WHEN owner_visible THEN implementation_id END FROM public.implementation_inspections
+        UNION ALL SELECT id,CASE WHEN done_at IS NOT NULL THEN implementation_id END FROM public.implementation_timeline_steps
+        UNION ALL SELECT e.id,CASE WHEN c.category IN ('compra','vistoria','manutencao','higienizacao') THEN c.implementation_id END
+          FROM public.property_history_events e JOIN public.property_history_cases c ON c.id=e.case_id
       ) h WHERE h.id=ref) INTO source_project;
-      IF (publishing OR source_project IS NOT NULL) AND source_project IS DISTINCT FROM project THEN RETURN false; END IF;
+      IF source_project IS DISTINCT FROM project THEN RETURN false; END IF;
     END LOOP;
   END IF;
   RETURN true;
 EXCEPTION WHEN invalid_text_representation OR cardinality_violation THEN RETURN false;
+END $$;
+
+-- Projeção na própria RPC. Chamadas diretas e snapshots anteriores não dependem do filtro da tela.
+-- Não alterar o JSONB original nem recomputar valores de uma competência publicada.
+CREATE FUNCTION c1.public_snapshot(project uuid, snapshot jsonb) RETURNS jsonb
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog AS $$
+DECLARE months jsonb; history jsonb;
+BEGIN
+  IF NOT c1.snapshot_allowed(project,snapshot) THEN RETURN NULL; END IF;
+  SELECT jsonb_agg(jsonb_build_object(
+    'competence',CASE WHEN m->>'competence' ~ '^[0-9]{4}-(0[1-9]|1[0-2])$' THEN m->>'competence' END,
+    'total',(m->>'total')::numeric, 'ownerTotal',(m->>'ownerTotal')::numeric,
+    'airbnbReceived',(m->>'airbnbReceived')::numeric, 'expenses',(m->>'expenses')::numeric,
+    'transferred',(m->>'transferred')::numeric, 'closingAmount',(m->>'closingAmount')::numeric,
+    'balance',(m->>'balance')::numeric,
+    'reservations',coalesce((SELECT jsonb_agg(jsonb_build_object(
+      'id',r->>'id',
+      'code',CASE WHEN r->>'code' ~ '^RSV-[0-9]{1,9}$' THEN r->>'code' ELSE 'Reserva' END,
+      'channel',CASE WHEN r->>'channel' IN ('direta','airbnb','booking','decolar') THEN r->>'channel' ELSE 'outro' END,
+      'checkin',(r->>'checkin')::date, 'checkout',(r->>'checkout')::date,
+      'total',(r->>'total')::numeric, 'stayo',(r->>'stayo')::numeric, 'owner',(r->>'owner')::numeric,
+      'directReceipt',(r->>'directReceipt')::numeric, 'directConfirmed',(r->>'directConfirmed')::boolean
+    ) ORDER BY ri) FROM jsonb_array_elements(m->'reservations') WITH ORDINALITY rr(r,ri)), '[]'::jsonb)
+  ) ORDER BY mi) INTO months FROM jsonb_array_elements(snapshot->'months') WITH ORDINALITY mm(m,mi);
+  SELECT jsonb_agg(jsonb_build_object('id',e->>'id', 'date',left(e->>'date',10)::date, 'category',category, 'title',category,
+    'status',CASE WHEN e->>'status' IN ('concluido','completed','aberta','em_andamento','scheduled','agendada',
+        'in_progress','aguardando_entrega','parcial','recebido','pendencia','cancelado','cancelled','registrado')
+        THEN e->>'status' ELSE 'registrado' END) ORDER BY ei)
+    INTO history FROM jsonb_array_elements(snapshot->'history') WITH ORDINALITY h(e,ei)
+    CROSS JOIN LATERAL (SELECT CASE WHEN e->>'category' IN ('Vistoria','Implantação','Compra','Manutenção','Higienização')
+      THEN e->>'category' ELSE 'Atualização' END AS category) labels;
+  RETURN jsonb_build_object(
+    'implementationId',project,'propertyName',snapshot->>'propertyName','code',snapshot->>'code',
+    'situation',snapshot->>'situation','publishedAt',snapshot->>'publishedAt','fee',(snapshot->>'fee')::numeric,
+    'months',coalesce(months,'[]'::jsonb),'history',coalesce(history,'[]'::jsonb));
+EXCEPTION WHEN data_exception THEN RETURN NULL;
 END $$;
 
 CREATE FUNCTION c1.attachment_target(project uuid,task uuid,inspection uuid,ids uuid[])
@@ -343,11 +593,49 @@ BEGIN
   END IF;
 END $$;
 
+-- Integridade permanente, inclusive quando a C1 está desligada. Mesma chave de
+-- admin_finalize_payout (0087). A consulta roda com o dono do trigger sem expor
+-- baixas, montantes ou detalhes de outras fichas ao solicitante.
+CREATE FUNCTION c1.guard_competence(relation text, source jsonb) RETURNS void
+LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog AS $$
+DECLARE
+  project uuid := (source->>'implementation_id')::uuid;
+  month_key text := coalesce(source->>'competence',
+    left(coalesce(source->>'checkin_date',source->>'occurred_on'),7));
+  real_project uuid;
+  real_month text;
+BEGIN
+  -- Um snapshot anterior ao lock poderia ocultar uma baixa concorrente.
+  IF current_setting('transaction_isolation') NOT IN ('read committed','read uncommitted') THEN
+    RAISE EXCEPTION 'Reinicie em READ COMMITTED para conferir a competência' USING ERRCODE='40001';
+  END IF;
+  IF relation='payout_reservation_adjustments' THEN
+    SELECT implementation_id,to_char(checkin_date,'YYYY-MM') INTO STRICT real_project,real_month
+      FROM public.payout_reservations WHERE id=(source->>'reservation_id')::uuid FOR SHARE;
+    IF (project,month_key) IS DISTINCT FROM (real_project,real_month) THEN
+      RAISE EXCEPTION 'Competência indisponível' USING ERRCODE='PT409';
+    END IF;
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(project::text||month_key,0));
+  -- Pagamento parcial ou complementar continua regido pelas RPCs e políticas
+  -- financeiras existentes. O primeiro repasse já preserva a base do fechamento.
+  IF relation <> 'payout_transfers' AND EXISTS (
+    SELECT FROM public.payout_transfers WHERE implementation_id=project AND competence=month_key
+  ) THEN
+    RAISE EXCEPTION 'Competência indisponível' USING ERRCODE='PT409';
+  END IF;
+END $$;
+
 CREATE FUNCTION c1.write_guard() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE ids uuid[]; publishing boolean := false;
+DECLARE ids uuid[]; publishing boolean := false; enabled boolean := c1.lock_active();
 BEGIN
-  IF c1.lock_active() THEN
+  IF enabled OR (TG_TABLE_NAME IN (
+      'implementation_projects','implementation_owners','owner_records','owner_payout_accounts',
+      'implementation_contract_conditions','owner_workspace_links','owner_portal_invitations',
+      'owner_intake_links','proposal_share_links','implementation_field_links','implementation_survey_links',
+      'portal_visibility_releases','payout_transfers','payout_payment_requests','initial_charges',
+      'stayo_charges','stayo_charge_payments','owner_tasks','attachments') AND c1.external_hold()) THEN
     IF TG_OP='TRUNCATE' THEN RAISE EXCEPTION 'Vínculo em revisão' USING ERRCODE='42501'; END IF;
     ids := c1.projects();
     IF TG_TABLE_NAME='owner_workspace_links' THEN
@@ -357,6 +645,17 @@ BEGIN
     END IF;
     IF TG_OP IN ('UPDATE','DELETE') THEN PERFORM c1.check_row(TG_TABLE_NAME,to_jsonb(OLD),ids,false); END IF;
     IF TG_OP IN ('UPDATE','INSERT') THEN PERFORM c1.check_row(TG_TABLE_NAME,to_jsonb(NEW),ids,publishing); END IF;
+  END IF;
+  IF TG_TABLE_NAME IN ('payout_reservations','payout_transfers','property_expenses','payout_reservation_adjustments') THEN
+    IF TG_OP='TRUNCATE' AND EXISTS (SELECT FROM public.payout_transfers) THEN
+      RAISE EXCEPTION 'Competência indisponível' USING ERRCODE='PT409';
+    END IF;
+    IF TG_WHEN='BEFORE' AND TG_OP IN ('UPDATE','DELETE') THEN
+      PERFORM c1.guard_competence(TG_TABLE_NAME,to_jsonb(OLD));
+    END IF;
+    IF TG_OP IN ('INSERT','UPDATE') THEN
+      PERFORM c1.guard_competence(TG_TABLE_NAME,to_jsonb(NEW));
+    END IF;
   END IF;
   IF TG_OP='TRUNCATE' THEN RETURN NULL; END IF;
   IF TG_OP='DELETE' THEN RETURN OLD; END IF;
@@ -391,7 +690,7 @@ END $$;
 -- para a leitura por titular direto (0013), que não passa pela função de participação.
 CREATE FUNCTION c1.project_read_allowed(p_id uuid) RETURNS boolean
 LANGUAGE sql SECURITY DEFINER STABLE SET search_path = pg_catalog AS $$
-  SELECT p_id IS NULL OR NOT c1.is_active() OR public.has_admin_role(
+  SELECT p_id IS NULL OR NOT c1.external_hold() OR public.has_admin_role(
     'super_admin','admin','commercial','finance','operations','viewer') IS TRUE OR p_id<>ALL(c1.projects())
 $$;
 CREATE POLICY c1_project_visibility ON public.implementation_projects AS RESTRICTIVE
@@ -405,7 +704,7 @@ CREATE POLICY c1_owner_task_visibility ON public.owner_tasks AS RESTRICTIVE
 -- ao imóvel, à pendência ou à vistoria, inclusive quando a conta pertence a mais de um imóvel.
 CREATE FUNCTION c1.attachment_read_allowed(path text) RETURNS boolean
 LANGUAGE sql SECURITY DEFINER STABLE SET search_path=pg_catalog AS $$
-  SELECT NOT c1.is_active() OR public.has_admin_role(
+  SELECT NOT c1.external_hold() OR public.has_admin_role(
       'super_admin','admin','commercial','finance','operations','viewer') IS TRUE OR NOT EXISTS (
     SELECT FROM public.attachments a WHERE a.storage_path=path
       AND c1.attachment_target(a.implementation_id,a.owner_task_id,a.inspection_id,c1.projects()))
@@ -428,7 +727,7 @@ END $$;
 
 CREATE OR REPLACE FUNCTION public.owner_can_access_implementation(p_implementation_id uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
-  SELECT (NOT c1.is_active() OR p_implementation_id<>ALL(c1.projects())) AND EXISTS (
+  SELECT (NOT c1.external_hold() OR p_implementation_id<>ALL(c1.projects())) AND EXISTS (
     SELECT FROM public.owner_portal_accounts a WHERE a.id=auth.uid()
       AND (EXISTS (SELECT FROM public.implementation_projects i
         WHERE i.id=p_implementation_id AND i.owner_id=a.owner_id)
@@ -439,43 +738,28 @@ $$;
 
 CREATE OR REPLACE FUNCTION public.owner_workspace_resolve(p_hash text)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
-  SELECT l.snapshot FROM public.owner_workspace_links l
+  SELECT c1.public_snapshot(l.implementation_id,l.snapshot) FROM public.owner_workspace_links l
   JOIN public.implementation_projects p ON p.id=l.implementation_id AND p.owner_id=l.owner_id
   WHERE l.token_hash=p_hash AND l.revoked_at IS NULL AND l.expires_at>now()
-    AND c1.snapshot_allowed(l.implementation_id,l.snapshot)
 $$;
 
 CREATE OR REPLACE FUNCTION public.owner_workspace_for_account(p_implementation_id uuid)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
-  SELECT l.snapshot FROM public.owner_workspace_links l
-  JOIN public.implementation_projects p ON p.id=l.implementation_id AND p.owner_id=l.owner_id
-  WHERE l.implementation_id=p_implementation_id AND l.revoked_at IS NULL AND l.expires_at>now()
+  SELECT CASE WHEN l.revoked_at IS NULL AND l.expires_at>now() AND p.owner_id=l.owner_id
+    THEN c1.public_snapshot(l.implementation_id,l.snapshot) END
+  FROM public.owner_workspace_links l JOIN public.implementation_projects p ON p.id=l.implementation_id
+  WHERE l.implementation_id=p_implementation_id
     AND public.owner_can_access_implementation(l.implementation_id)
     AND EXISTS (SELECT FROM public.owner_portal_accounts WHERE id=auth.uid() AND role IN ('titular','coproprietario'))
-    AND c1.snapshot_allowed(l.implementation_id,l.snapshot)
-  ORDER BY l.created_at DESC LIMIT 1
+  -- A versão mais recente deve passar na validação. Nunca recuar para uma anterior.
+  ORDER BY l.created_at DESC, l.id DESC LIMIT 1
 $$;
 
 CREATE OR REPLACE FUNCTION public.owner_workspace_guest_document(p_hash text,p_reservation_id uuid)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
-DECLARE v_link public.owner_workspace_links%rowtype; v_document text;
 BEGIN
-  SELECT l.* INTO v_link FROM public.owner_workspace_links l
-    JOIN public.implementation_projects p ON p.id=l.implementation_id AND p.owner_id=l.owner_id
-    WHERE l.token_hash=p_hash AND l.revoked_at IS NULL AND l.expires_at>now();
-  IF NOT FOUND OR NOT c1.snapshot_allowed(v_link.implementation_id,v_link.snapshot)
-    OR NOT public.owner_can_access_implementation(v_link.implementation_id)
-    OR NOT EXISTS (SELECT FROM public.owner_portal_accounts WHERE id=auth.uid() AND role IN ('titular','coproprietario'))
-    THEN RAISE EXCEPTION 'Acesso negado'; END IF;
-  IF NOT EXISTS (SELECT FROM jsonb_array_elements(v_link.snapshot->'months') m
-    CROSS JOIN LATERAL jsonb_array_elements(m->'reservations') r WHERE r->>'id'=p_reservation_id::text)
-    THEN RAISE EXCEPTION 'Reserva não publicada'; END IF;
-  SELECT guest_cpf INTO v_document FROM public.payout_reservations
-    WHERE id=p_reservation_id AND implementation_id=v_link.implementation_id;
-  INSERT INTO public.audit_logs(actor_id,event,entity_type,entity_id,metadata)
-    VALUES(auth.uid(),'owner_workspace.guest_document_read','payout_reservation',p_reservation_id,
-      jsonb_build_object('implementationId',v_link.implementation_id));
-  RETURN v_document;
+  -- Compatibilidade com clientes antigos, sem consultar reserva, documento ou titularidade.
+  RAISE EXCEPTION 'Acesso negado' USING ERRCODE='42501';
 END $$;
 
 CREATE OR REPLACE FUNCTION public.public_stayo_charge(p_hash text)
@@ -485,7 +769,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS
     'paidMethod',c.paid_method,'internalNotes','','email','','history','[]'::jsonb)
   FROM public.stayo_charges c WHERE c.token_hash=p_hash AND length(p_hash)=64 AND c.state='open'
     AND c.revoked_at IS NULL AND c.expires_at>now()
-    AND (NOT c1.is_active() OR c.implementation_id IS NULL OR c.implementation_id<>ALL(c1.projects()))
+    AND (NOT c1.external_hold() OR c.implementation_id IS NULL OR c.implementation_id<>ALL(c1.projects()))
 $$;
 
 -- Storage gerenciado. Apenas políticas restritivas sobre permissões existentes, sem alterar
@@ -497,7 +781,8 @@ DECLARE
   ids uuid[];
 BEGIN
   IF bucket NOT IN ('payout-receipts','op-task-photos','owner-attachments') THEN RETURN true; END IF;
-  IF NOT c1.lock_active() THEN RETURN true; END IF;
+  IF NOT c1.lock_active() AND NOT (bucket IN ('owner-attachments','payout-receipts')
+    AND c1.external_hold()) THEN RETURN true; END IF;
   ids := c1.projects();
   parts := string_to_array(lower(object_name),'/');
   IF bucket='owner-attachments' THEN

@@ -6,16 +6,19 @@ WITH expected(code, local_id, reported_core) AS (VALUES
   ('IMP-00015','e5c7fbb5-fc64-447a-b2af-01817517c57b','8a63f56b-9d47-4c25-809f-6bf54f0b1d9a'),
   ('IMP-00024',NULL,NULL),('IMP-00007',NULL,NULL)
 ), scope AS (
-  SELECT p.*, (p.id IN (SELECT local_id FROM expected WHERE local_id IS NOT NULL)
+  SELECT p.*,p.xmin::text AS row_version, (p.id IN (SELECT local_id FROM expected WHERE local_id IS NOT NULL)
     OR p.core_property_id IN (SELECT reported_core FROM expected WHERE reported_core IS NOT NULL)) IS TRUE AS blocked,
     (p.operational_status='operacao' AND p.core_property_id IS NOT NULL) IS TRUE AS candidate
   FROM public.implementation_projects p
 )
-SELECT now() AS observed_at,coalesce(e.code,s.code) AS code,s.id,s.core_property_id,s.operational_status,
+SELECT now() AS observed_at,coalesce(e.code,s.code) AS code,s.id,s.core_property_id,s.status,s.operational_status,
+  s.row_version,extract(epoch FROM s.updated_at)*1000000 AS updated_us,
   CASE WHEN s.id IS NULL OR e.code IS NULL THEN false
        WHEN e.code='IMP-00007' THEN NULL
        ELSE (e.local_id IS NULL OR e.local_id=s.id) AND e.reported_core IS NOT DISTINCT FROM s.core_property_id
   END AS matches_report,s.blocked,s.candidate,
+  (SELECT count(*) FROM scope WHERE core_property_id IS NOT NULL) AS linked,
+  (SELECT count(*) FROM scope WHERE blocked) AS identified,
   (SELECT count(*) FROM scope WHERE candidate) AS eligible,
   (SELECT count(*) FROM scope WHERE candidate AND NOT blocked) AS remaining
 FROM expected e FULL JOIN scope s USING(code) WHERE e.code IS NOT NULL OR s.blocked ORDER BY 2;
@@ -76,3 +79,34 @@ SELECT p.oid::regprocedure AS routine,pg_get_userbyid(p.proowner) AS owner_role,
 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'
  AND p.proname IN ('owner_can_access_implementation','owner_workspace_resolve','owner_workspace_for_account',
  'owner_workspace_guest_document','public_stayo_charge','has_admin_role') ORDER BY 1;
+
+-- 5. Inventário para cotejo antes da instalação e depois de uma restauração.
+-- As assinaturas abaixo servem para comparação. Guardar as definições integrais
+-- separadamente sob acesso restrito do operador, inclusive grants e dependências.
+WITH expected AS (
+  SELECT 'public' AS ns, unnest(ARRAY[
+    'implementation_projects','implementation_owners','implementation_contract_conditions',
+    'owner_records','owner_payout_accounts','owner_workspace_links','owner_portal_invitations',
+    'owner_intake_links','proposal_share_links','implementation_field_links','implementation_survey_links',
+    'portal_visibility_releases','payout_reservations','payout_reservation_adjustments',
+    'property_expenses','payout_transfers','payout_payment_requests','op_tasks','op_task_team',
+    'op_task_checklist','op_reservation_preparation','op_expenses','initial_charges',
+    'stayo_charges','stayo_charge_payments','owner_tasks','attachments','implementation_inspections',
+    'property_history_cases','property_history_events','implementation_timeline_steps','implementation_timeline_updates'
+  ]) AS rel
+  UNION ALL SELECT 'storage','objects'
+), targets AS (
+  SELECT e.ns,e.rel,r.oid,r.relowner,r.relacl,r.relrowsecurity,r.relforcerowsecurity
+  FROM expected e LEFT JOIN pg_namespace n ON n.nspname=e.ns
+   LEFT JOIN pg_class r ON r.relnamespace=n.oid AND r.relname=e.rel AND r.relkind IN ('r','p')
+)
+SELECT x.ns,x.rel,x.oid IS NOT NULL AS present,x.relrowsecurity,x.relforcerowsecurity,
+  pg_get_userbyid(x.relowner) AS owner_role,md5(x.relacl::text) AS grants_digest,
+  (SELECT md5(string_agg(t.tgenabled::text||pg_get_triggerdef(t.oid),E'\n' ORDER BY t.tgname))
+    FROM pg_trigger t WHERE t.tgrelid=x.oid AND NOT t.tgisinternal) AS triggers_digest,
+  (SELECT md5(string_agg(row(p.polname,p.polcmd,p.polpermissive,p.polroles,
+     pg_get_expr(p.polqual,p.polrelid),pg_get_expr(p.polwithcheck,p.polrelid))::text,E'\n' ORDER BY p.polname))
+    FROM pg_policy p WHERE p.polrelid=x.oid) AS policies_digest,
+  (SELECT md5(string_agg(row(c.conname,c.convalidated,pg_get_constraintdef(c.oid))::text,E'\n' ORDER BY c.conname))
+    FROM pg_constraint c WHERE c.conrelid=x.oid) AS constraints_digest
+FROM targets x ORDER BY x.ns,x.rel;

@@ -29,7 +29,8 @@ $$;
 -- Recorte das dependências indiretas de onboarding, inventário e condições comerciais.
 CREATE TABLE public.implementation_owners (
   implementation_id uuid REFERENCES implementation_projects ON DELETE CASCADE,
-  owner_id uuid REFERENCES owner_records ON DELETE CASCADE, PRIMARY KEY(implementation_id,owner_id)
+  owner_id uuid REFERENCES owner_records ON DELETE CASCADE,
+  role text NOT NULL DEFAULT 'proprietario', PRIMARY KEY(implementation_id,owner_id)
 );
 CREATE TABLE public.implementation_contract_conditions (
   implementation_id uuid PRIMARY KEY REFERENCES implementation_projects,
@@ -79,9 +80,10 @@ INSERT INTO owner_records(id,name) VALUES (fixture_id('person'),'Titular sintét
 INSERT INTO implementation_projects(id,code,status,operational_status,owner_id,core_property_id) VALUES
   (fixture_id('a'),'IMP-00023','ativo','operacao',fixture_id('person'),fixture_id('core-d')),
   (fixture_id('d'),'IMP-00015','ativo','operacao',fixture_id('person'),fixture_id('core-a')),
-  (fixture_id('a106'),'IMP-00024','em_implantacao','implantacao',NULL,NULL);
+  (fixture_id('a106'),'IMP-00024','em_implantacao','implantacao',NULL,NULL),
+  (fixture_id('prospect'),'IMP-00007','prospect','nao_classificado',NULL,fixture_id('unresolved-core'));
 INSERT INTO implementation_projects(id,code,status,operational_status,core_property_id)
-SELECT fixture_id('ok'||n),CASE WHEN n=7 THEN 'IMP-00007' ELSE 'TEST-'||n END,
+SELECT fixture_id('ok'||n),'TEST-'||n,
        'ativo','operacao',fixture_id('other-core'||n)
 FROM generate_series(1,19) n;
 
@@ -89,7 +91,6 @@ FROM generate_series(1,19) n;
 INSERT INTO owner_records(id,name) VALUES (fixture_id('second'),'Outro titular sintético');
 UPDATE implementation_projects SET owner_id=fixture_id('second') WHERE id=fixture_id('ok1');
 INSERT INTO implementation_owners VALUES (fixture_id('ok1'),fixture_id('person'));
-INSERT INTO owner_portal_accounts(id,owner_id) VALUES (fixture_id('owner'),fixture_id('person'));
 INSERT INTO owner_payout_accounts(implementation_id,pix_type,pix_key)
 SELECT id,'email','c1@example.invalid' FROM implementation_projects WHERE owner_id IS NOT NULL;
 INSERT INTO implementation_contract_conditions(implementation_id,administration_fee)
@@ -98,8 +99,9 @@ INSERT INTO op_staff(id,name) VALUES (fixture_id('staff'),'Equipe sintética');
 
 -- O trigger real gera cinco limpezas futuras, duas em dezembro e três em janeiro.
 WITH stays AS (
-  SELECT n,CASE WHEN n<=2 THEN current_date-10
+  SELECT n,CASE WHEN n<=2 THEN make_date(extract(year FROM current_date)::int-1,11,16+n)
                 WHEN n<=4 THEN make_date(extract(year FROM current_date)::int+1,12,n)
+                WHEN n=6 THEN make_date(extract(year FROM current_date)::int+2,1,1)
                 ELSE make_date(extract(year FROM current_date)::int+2,1,n) END AS departure
   FROM generate_series(1,7) n
 )
@@ -113,6 +115,7 @@ SELECT fixture_id(label),make_date(extract(year FROM current_date)::int+1,11,1),
 FROM (VALUES ('a'),('d')) x(label);
 
 -- Variações adversas sintéticas para revalidar acessos, solicitações e comprovantes anteriores.
+INSERT INTO owner_portal_accounts(id,owner_id) VALUES (fixture_id('owner'),fixture_id('person'));
 INSERT INTO owner_tasks(id,owner_id,implementation_id,kind,title)
 VALUES (fixture_id('owner-task'),fixture_id('person'),fixture_id('a'),'test','Teste');
 INSERT INTO implementation_inspections(id,implementation_id) VALUES (fixture_id('inspection'),fixture_id('a'));

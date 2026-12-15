@@ -8,7 +8,11 @@ WHERE j.jobname='sync-upcoming-reservations' OR j.command ILIKE '%/jobs/sync-res
 GROUP BY j.jobid,j.active,j.schedule;
 
 -- Exclusivamente após instalação aprovada. Conferir as 96 proteções e 8 políticas.
-SELECT now() AS observed_at,c.active,
+-- Depois da instalação, guardar a versão para a aprovação específica de cada transição.
+-- Usar o JSON aprovado como entrada fixa. Não recalcular a versão no comando do corte.
+SELECT now() AS observed_at,c.active,c.resume_pending,c.external_hold,c.revision,
+  (c.active OR c.resume_pending) AS effective_write_hold,
+  c1.scope_version() AS scope_version,
   (SELECT count(*) FROM c1.upload_leases) AS pending_operations,
   (SELECT min(started_at) FROM c1.upload_leases) AS oldest_pending,
   (SELECT count(*) FROM pg_trigger t JOIN pg_class r ON t.tgrelid=r.oid
@@ -18,4 +22,4 @@ SELECT now() AS observed_at,c.active,
     AND left(policyname,3)='c1_' AND permissive='RESTRICTIVE') AS restrictive_policies
 FROM c1.control c WHERE singleton;
 
-SELECT id,active,changed_at,changed_by FROM c1.changes ORDER BY id DESC LIMIT 10;
+SELECT id,event,active,changed_at,changed_by FROM c1.changes ORDER BY id DESC LIMIT 10;
