@@ -72,13 +72,13 @@ FROM pilot p ORDER BY 1;
 
 -- 4. Identidade de código e permissões das rotinas que seriam substituídas.
 SELECT p.oid::regprocedure AS routine,pg_get_userbyid(p.proowner) AS owner_role,p.prosecdef,
-  p.proconfig,md5(pg_get_functiondef(p.oid)) AS definition_fingerprint,
+  p.proconfig,md5(p.prosrc) AS body_fingerprint,md5(pg_get_functiondef(p.oid)) AS definition_fingerprint,
   has_function_privilege('anon',p.oid,'EXECUTE') AS anon,
   has_function_privilege('authenticated',p.oid,'EXECUTE') AS authenticated,
   has_function_privilege('service_role',p.oid,'EXECUTE') AS service_role
 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'
  AND p.proname IN ('owner_can_access_implementation','owner_workspace_resolve','owner_workspace_for_account',
- 'owner_workspace_guest_document','public_stayo_charge','has_admin_role') ORDER BY 1;
+ 'owner_workspace_guest_document','public_stayo_charge','admin_payout_context','has_admin_role') ORDER BY 1;
 
 -- 5. Inventário para cotejo antes da instalação e depois de uma restauração.
 -- As assinaturas abaixo servem para comparação. Guardar as definições integrais

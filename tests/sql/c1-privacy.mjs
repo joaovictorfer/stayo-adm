@@ -5,6 +5,13 @@ export async function seedLegacyWorkspaces(db) {
   await db.begin(async (tx) => {
     await tx`update implementation_projects set owner_id=fixture_id('person')
       where id in (select fixture_id('ok'||n) from generate_series(15,19) n)`;
+    await tx`update owner_records set core_owner_id=fixture_id(id::text),lifecycle_status='ativo'
+      where id in (fixture_id('person'),fixture_id('second'))`;
+    await tx`update implementation_projects p set core_owner_id=o.core_owner_id
+      from owner_records o where p.owner_id=o.id`;
+    await tx`insert into auth.users values (fixture_id('second-account'))`;
+    await tx`insert into owner_portal_accounts(id,owner_id)
+      values(fixture_id('second-account'),fixture_id('second'))`;
     await tx`insert into payout_reservations(id,implementation_id,channel,guest_name,checkin_date,checkout_date,gross_cents)
       values(fixture_id('gone'),fixture_id('ok16'),'direta','Sintético','2020-01-02','2020-01-03',100)`;
     await tx`insert into implementation_timeline_updates(id,implementation_id,title,owner_visible) values
@@ -49,19 +56,67 @@ export async function seedLegacyWorkspaces(db) {
   });
 }
 
+async function verifyRecipient(db) {
+  const cases = [
+    ["update owner_records set lifecycle_status='inativo' where id=fixture_id('person')", false],
+    [
+      "update implementation_projects set core_owner_id=fixture_id('wrong') where id=fixture_id('ok19')",
+      false,
+    ],
+    [
+      "update implementation_projects set operational_status='nao_classificado' where id=fixture_id('ok19')",
+      false,
+    ],
+    [
+      "update owner_portal_accounts set role='representante_legal' where id=fixture_id('owner')",
+      false,
+    ],
+    ["update owner_portal_accounts set role='coproprietario' where id=fixture_id('owner')", false],
+    [
+      `update owner_portal_accounts set role='coproprietario' where id=fixture_id('owner');
+        insert into implementation_owners values(fixture_id('ok19'),fixture_id('person'),'coproprietario')`,
+      true,
+    ],
+    ["update owner_workspace_links set revoked_at=now() where token_hash=repeat('8',64)", false],
+    [
+      "update owner_workspace_links set expires_at=now()-interval '1 second' where token_hash=repeat('8',64)",
+      false,
+    ],
+  ];
+  const rollback = new Error("discard isolated access case");
+  for (const [setup, allowed] of cases) {
+    await assert.rejects(
+      db.begin(async (tx) => {
+        await tx.unsafe(setup).simple();
+        await tx`set local role authenticated`;
+        await tx`select set_config('request.jwt.claim.sub',fixture_id('owner')::text,true)`;
+        const [result] =
+          await tx`select owner_workspace_for_account_v12(fixture_id('ok19')) is not null as current,
+        owner_workspace_for_account(fixture_id('ok19')) is not null as previous`;
+        assert.deepEqual(result, { current: allowed, previous: allowed }, setup);
+        throw rollback;
+      }),
+      (error) => error === rollback,
+    );
+  }
+}
+
 export async function privacy(db, as, active) {
+  if (!active) await verifyRecipient(db);
   const account = (key) =>
     as(
       db,
       "owner",
-      (tx) => tx`select owner_workspace_for_account(fixture_id(${key})) as report`,
+      (tx) => tx`select owner_workspace_for_account_v12(fixture_id(${key})) as report,
+        owner_workspace_for_account(fixture_id(${key})) as legacy`,
       "read only",
     );
   const linked = (hash) =>
     as(
       db,
       "anon",
-      (tx) => tx`select owner_workspace_resolve(repeat(${hash},64)) as report`,
+      (tx) => tx`select owner_workspace_resolve_v12(repeat(${hash},64)) as report,
+        owner_workspace_resolve(repeat(${hash},64)) as legacy`,
       "read only",
     );
   for (const [key, hash] of [
@@ -72,21 +127,68 @@ export async function privacy(db, as, active) {
     ["ok19", "8"],
     ["a", "a"],
   ]) {
-    const [{ report: fromLink }] = await linked(hash);
-    const [{ report: fromAccount }] = await account(key);
-    assert.deepEqual(fromLink, fromAccount, key);
+    const [{ report: fromLink, legacy: previousLink }] = await linked(hash);
+    const [{ report: fromAccount, legacy: previousAccount }] = await account(key);
+    assert.equal(previousLink, null, key);
     if (key === "ok19" || (key === "a" && !active)) {
-      assert.ok(fromLink);
-      assert.equal(JSON.stringify(fromLink).includes("PRIVATE-MARKER"), false);
-      if (key === "ok19") assert.equal(fromLink.history[0].title, "Atualização");
-      else assert.equal(fromLink.months[0].reservations[0].total, 50000);
-    } else assert.equal(fromLink, null, key);
+      assert.deepEqual(fromLink, { authenticationRequired: true });
+      assert.ok(fromAccount);
+      assert.equal(JSON.stringify(fromAccount).includes("PRIVATE-MARKER"), false);
+      assert.equal(JSON.stringify(previousAccount).includes("PRIVATE-MARKER"), false);
+      if (key === "ok19") assert.equal(fromAccount.history[0].title, "Atualização");
+      else {
+        const row = fromAccount.months[0].reservations[0];
+        assert.equal(row.total, 50000);
+        assert.equal("guestName" in row || "cpfMasked" in row, false);
+        assert.deepEqual(previousAccount.months[0].reservations[0], {
+          ...row,
+          guestName: "Reserva",
+          cpfMasked: null,
+        });
+      }
+    } else {
+      assert.equal(fromLink, null, key);
+      assert.equal(fromAccount, null, key);
+      assert.equal(previousAccount, null, key);
+    }
   }
-  for (const hash of ["1", "2"]) assert.equal((await linked(hash))[0].report, null);
+  for (const hash of ["1", "2", "3"]) assert.equal((await linked(hash))[0].report, null);
+  await assert.rejects(
+    as(db, "anon", (tx) => tx`select owner_workspace_for_account_v12(fixture_id('ok19'))`),
+    { code: "42501" },
+  );
+  const [other] = await as(
+    db,
+    "second-account",
+    (tx) => tx`select
+    owner_workspace_for_account_v12(fixture_id('ok19')) as other_account,
+    owner_workspace_resolve_v12(repeat('8',64)) as link_only`,
+  );
+  assert.deepEqual(other, { other_account: null, link_only: { authenticationRequired: true } });
+  // Ser parte de uma implantação não concede acesso aos valores de outro beneficiário.
+  assert.equal((await account("ok1"))[0].report, null);
+  await assert.rejects(
+    as(
+      db,
+      "admin",
+      (tx) =>
+        tx`select admin_publish_owner_workspace(fixture_id('ok19'),repeat('9',64),'{}'::jsonb)`,
+    ),
+    { code: "42501" },
+  );
+  await assert.rejects(
+    as(
+      db,
+      "service_role",
+      (tx) => tx`update owner_workspace_links
+      set snapshot=snapshot||'{"internalNotes":"PRIVATE-MARKER"}'::jsonb where token_hash=repeat('8',64)`,
+    ),
+    { code: "42501" },
+  );
   const [unlinked] = await as(
     db,
     "no_profile",
-    (tx) => tx`select owner_workspace_for_account(fixture_id('ok19')) as report`,
+    (tx) => tx`select owner_workspace_for_account_v12(fixture_id('ok19')) as report`,
     "read only",
   );
   assert.equal(unlinked.report, null);

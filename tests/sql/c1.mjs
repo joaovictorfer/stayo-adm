@@ -9,10 +9,12 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import postgres from "postgres";
 import { seedLegacyWorkspaces, privacy } from "./c1-privacy.mjs";
+import { checkExports } from "./c1-exports.mjs";
 import { checkSettledMonth } from "./c1-paid.mjs";
 import { checkMatrix } from "./c1-matrix.mjs";
 import { testOwners } from "./c1-owners.mjs";
 import { checkAtomic } from "./c1-atomic.mjs";
+import { checkTransitions } from "./c1-transitions.mjs";
 
 async function loopbackPort() {
   const srv = createServer();
@@ -61,15 +63,15 @@ export async function fixture(db, { job = false } = {}) {
 }
 
 // A synthetic post-reconciliation state is assembled exclusively inside the
-// disposable cluster. There is no production reconciliation command in C1.1.
+// disposable cluster. There is no production reconciliation command in C1.2.
 // Never commit an interval with the operational or external guard lifted.
 export async function reconcileFixture(db) {
   assert.ok(temporaryClusters.has(db), "Expected the isolated test cluster");
   await db.begin(async (tx) => {
     const [control] =
-      await tx`select active,resume_pending from c1.control where singleton for update`;
-    assert.deepEqual(control, { active: false, resume_pending: true });
-    await tx`update c1.control set resume_pending=false,external_hold=false`;
+      await tx`select active,resume_pending,external_hold from c1.control where singleton for update`;
+    assert.ok(control.external_hold && control.active !== control.resume_pending);
+    await tx`update c1.control set active=false,resume_pending=false,external_hold=false`;
     await tx`update implementation_projects set core_property_id=null where id in (fixture_id('a'),fixture_id('d'))`;
     await tx`update implementation_projects p set core_property_id=t.official from c1.targets() t where p.id=t.id`;
     const changed = await tx`update payout_reservations set implementation_id=case
@@ -77,7 +79,8 @@ export async function reconcileFixture(db) {
       where central_reservation_id in (select fixture_id('central'||n) from generate_series(1,7) n)`;
     assert.equal(changed.count, 7);
     // Let the existing cleaning trigger preserve task IDs and follow the reservation.
-    await tx`update c1.control set resume_pending=true,external_hold=true`;
+    await tx`update c1.control set active=${control.active},
+      resume_pending=${control.resume_pending},external_hold=true`;
     const [after] = await tx`select baseline=c1.continuity() as intact from c1.control`;
     assert.equal(after.intact, true);
   });
@@ -129,7 +132,7 @@ async function runSuite(db) {
   assert.equal(Number(identity[0].eligible), 21);
   assert.equal(Number(identity[0].remaining), 19);
   assert.equal((await db`select count(*)::int as n from op_tasks`)[0].n, 5);
-  await access(db, false);
+  await access(db, false, "b", false);
   const original = await snapshot(db);
   const installer = await db.reserve();
   try {
@@ -153,9 +156,10 @@ async function runSuite(db) {
   assert.equal(state.external_hold, true);
   assert.equal(state.effective_write_hold, false);
   assert.equal(state.scope_version.revision, 3);
+  assert.equal(state.matches_baseline, true);
   assert.equal(Number(state.pending_operations), 0);
   assert.equal(Number(state.enabled_guards), 96);
-  assert.equal(Number(state.restrictive_policies), 8);
+  assert.equal(Number(state.restrictive_policies), 9);
 }
 
 export async function isolated(run = runSuite) {
@@ -221,7 +225,7 @@ export async function isolated(run = runSuite) {
     assert.equal(instance.host, "127.0.0.1");
     console.log("Isolated PostgreSQL", instance.version);
     temporaryClusters.add(db);
-    await run(db);
+    await run(db, () => readFileSync(join(dir, "log"), "utf8"));
   } finally {
     try {
       temporaryClusters.delete(db);
@@ -265,7 +269,7 @@ const manual = `insert into payout_reservations(implementation_id,channel,guest_
 const upload = `select public.c1_begin_upload('receipt',id) as lease from payout_payment_requests`;
 const finalize = `select admin_finalize_payout(id,100,current_date,implementation_id::text||'/'||id::text||'/receipt',
  'synthetic.pdf','application/pdf',100) from payout_payment_requests`;
-const publish = `select admin_publish_owner_workspace(fixture_id('a'),repeat('f',64),
+const publish = `select admin_publish_owner_workspace_v12(fixture_id('a'),repeat('f',64),
   jsonb_build_object('implementationId',fixture_id('a'),'months','[]'::jsonb,'history','[]'::jsonb))`;
 async function snapshot(db) {
   // Compare complete rows, including audit-relevant fields, before and after protection.
@@ -352,7 +356,7 @@ async function activateWithWriter(db, commitNewVersion = false) {
   }
 }
 
-async function access(db, active, ordinary = "b") {
+async function access(db, active, ordinary = "b", installed = true) {
   const [links] = await as(
     db,
     "anon",
@@ -362,7 +366,15 @@ async function access(db, active, ordinary = "b") {
     public_stayo_charge(repeat('c',64)) is not null as charge`,
     "read only",
   );
-  assert.deepEqual(links, { restricted: !active, ordinary: true, charge: !active });
+  assert.deepEqual(links, { restricted: !installed, ordinary: !installed, charge: !active });
+  if (installed) {
+    const [allowed] = await as(
+      db,
+      "second-account",
+      (tx) => tx`select owner_workspace_for_account_v12(fixture_id('ok1')) is not null as ordinary`,
+    );
+    assert.equal(allowed.ordinary, true);
+  }
   const [account] = await as(
     db,
     "owner",
@@ -378,7 +390,7 @@ async function access(db, active, ordinary = "b") {
   );
   assert.deepEqual(account, {
     restricted: !active,
-    ordinary: true,
+    ordinary: !installed,
     task: !active,
     attachment: !active,
     object: !active,
@@ -492,10 +504,10 @@ async function writes(db) {
     "select admin_prepare_payout(implementation_id,competence) from payout_payment_requests",
     finalize,
     publish,
-    `select admin_publish_owner_workspace(fixture_id('ok1'),repeat('f',64),jsonb_build_object(
+    `select admin_publish_owner_workspace_v12(fixture_id('ok1'),repeat('f',64),jsonb_build_object(
       'implementationId',fixture_id('ok1'),'months','[]'::jsonb,
       'history',jsonb_build_array(jsonb_build_object('id',fixture_id('history-a')))))`,
-    `select admin_publish_owner_workspace(fixture_id('ok1'),repeat('f',64),jsonb_build_object(
+    `select admin_publish_owner_workspace_v12(fixture_id('ok1'),repeat('f',64),jsonb_build_object(
        'implementationId',fixture_id('ok1'),'months',jsonb_build_array(
          jsonb_build_object('reservations',jsonb_build_array(jsonb_build_object('id',fixture_id('res1'))))),
        'history','[]'::jsonb))`,
@@ -655,6 +667,7 @@ async function checks(db) {
 
   assert.equal((await as(db, "service_role", externalScope)).active, false);
   await privacy(db, as, false);
+  await checkExports(db, as, false);
   await independentKeys(db);
   await checkSettledMonth(db, as);
   await assert.rejects(
@@ -743,6 +756,7 @@ async function checks(db) {
   await permissions(db);
   assert.equal((await as(db, "service_role", externalScope)).active, true);
   await privacy(db, as, true);
+  await checkExports(db, as, true);
   await checkSettledMonth(db, as);
   console.log("ok 4 - six active profiles, inactive, no profile, account, anon and BYPASSRLS");
   await writes(db);
@@ -792,10 +806,15 @@ async function checks(db) {
   const [published] = await as(
     db,
     "admin",
-    (tx) => tx`select admin_publish_owner_workspace(
+    (tx) => tx`select admin_publish_owner_workspace_v12(
       fixture_id('ok1'),repeat('d',64),jsonb_build_object(
-      'implementationId',fixture_id('ok1'),'months',jsonb_build_array(
-         jsonb_build_object('reservations',jsonb_build_array(jsonb_build_object('id',id)))),
+      'implementationId',fixture_id('ok1'),'propertyName','Imóvel','situation','operacao','code','Imóvel',
+      'publishedAt','2026-12-01T12:00:00Z','fee',20,'months',jsonb_build_array(
+        jsonb_build_object('competence',to_char(checkin_date,'YYYY-MM'),'total',100,'ownerTotal',80,
+          'airbnbReceived',0,'expenses',0,'transferred',0,'closingAmount',80,'balance',80,
+          'reservations',jsonb_build_array(jsonb_build_object('id',id,'code','Reserva','channel','direta',
+            'checkin',checkin_date,'checkout',checkout_date,'total',100,'stayo',20,'owner',80,
+            'directReceipt',null,'directConfirmed',false)))),
        'history','[]'::jsonb)) as id from payout_reservations where implementation_id=fixture_id('ok1')`,
   );
   assert.ok(published.id);
@@ -812,6 +831,7 @@ async function checks(db) {
   await access(db, true, "d");
   assert.equal((await as(db, "service_role", externalScope)).active, true);
   await privacy(db, as, true);
+  await checkExports(db, as, true);
   await blocked(db, "service_role", manual);
   await blocked(db, "finance", finalize);
   await assert.rejects(resume(db), { code: "55000", message: /Escopo C1 divergente/ });
@@ -836,14 +856,11 @@ async function checks(db) {
   await resume(db);
   assert.equal((await as(db, "service_role", externalScope)).active, true);
   await privacy(db, as, true);
+  await checkExports(db, as, true);
   assert.equal((await as(db, "admin", scope)).active, false);
   await access(db, true, "d");
-  // The original request also fails the existing financial fingerprint check
-  // after the underlying reservations move. A direct write cannot bypass C1.
-  await assert.rejects(
-    as(db, "finance", (tx) => tx.unsafe(finalize)),
-    { code: "P0001", message: /fechamento ou a chave mudou/ },
-  );
+  // The held context denies extraction before comparing any financial fingerprint.
+  await blocked(db, "finance", finalize);
   await blocked(db, "service_role", "update payout_payment_requests set expires_at=now()");
   await blocked(db, "finance", publish);
   await blocked(db, "service_role", upload);
@@ -881,4 +898,16 @@ async function checks(db) {
     "ok 7 - deactivation held, exact reconciliation, operational resume with external and payment holds",
   );
 }
-if (process.argv[1] === fileURLToPath(import.meta.url)) await isolated();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await isolated();
+  await isolated(async (db, readLog) => {
+    await fixture(db);
+    const installer = await db.reserve();
+    try {
+      await installer.unsafe(read("docs/proposals/c1/containment.sql")).simple();
+    } finally {
+      installer.release();
+    }
+    await checkTransitions(db, { as, snapshot, reconcileFixture, readLog });
+  });
+}
