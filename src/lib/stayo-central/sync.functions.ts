@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { gate, listAll, syncProjectMonth, runUpcomingSync } from "./sync.server";
 import { addSyncTotals, emptySyncTotals } from "./sync-support";
+import { handleOwnerImport } from "./owner-import.server";
 export { monthsFrom } from "./sync-support";
 
 export const syncUpcomingReservations = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
@@ -45,33 +46,21 @@ export const syncCentralReservationsYear = createServerFn({ method: "POST" }).mi
     return { ok: true as const, ...total };
   });
 
-/** Importa apenas proprietários dos imóveis já vinculados; nunca sobrescreve dados do Admin. */
-export const importCentralOwners = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
-  setResponseHeader("Cache-Control", "private, no-store");
-  const http = await gate(context);
-  const { data: projects, error: projectsError } = await context.supabase.from("implementation_projects").select("id, owner_id, core_property_id, core_owner_id").not("core_property_id", "is", null);
-  if (projectsError) throw new Error("Não foi possível ler os vínculos; importação interrompida.");
-  if (!projects?.length) return { linkedProperties: 0, created: 0, linked: 0 };
-  const owners = await listAll(http, "owners");
-  let created = 0, linked = 0;
-  for (const p of projects) {
-    const o = owners.find((x) => x.id === p.core_owner_id) ?? owners.find((x) => JSON.stringify(x.properties ?? []).includes(p.core_property_id));
-    if (!o) continue;
-    const { data: local, error: localError } = await context.supabase.from("owner_records").select("id, phone, email").eq("core_owner_id", o.id).maybeSingle();
-    if (localError) throw new Error("Não foi possível conferir o proprietário; importação interrompida.");
-    let ownerId = local?.id ?? p.owner_id;
-    if (!ownerId) {
-      const { data: ins } = await context.supabase.from("owner_records").insert({ name: o.full_name, phone: o.whatsapp || o.phone || null, email: o.email || null, core_owner_id: o.id }).select("id").single();
-      if (ins) { ownerId = ins.id; created++; } else throw new Error("Falha ao incluir proprietário; a importação não foi concluída.");
-    } else if (!local) {
-      const result = await context.supabase.from("owner_records").update({ core_owner_id: o.id }).eq("id", ownerId).is("core_owner_id", null);
-      if (result.error) throw new Error("Falha ao salvar vínculo do proprietário; confira a importação parcial.");
-    }
-    if (ownerId && (!p.owner_id || !p.core_owner_id)) {
-      const result = await context.supabase.from("implementation_projects").update({ ...(p.owner_id ? {} : { owner_id: ownerId }), ...(p.core_owner_id ? {} : { core_owner_id: o.id }) }).eq("id", p.id);
-      if (result.error) throw new Error("Falha ao vincular proprietário à ficha; confira a importação parcial.");
-      linked++;
-    }
-  }
-  return { linkedProperties: projects.length, created, linked };
-});
+/** Não aceita ator, titular, contatos, filtro ou IDs de ficha do navegador. */
+export const importCentralOwners = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .discriminatedUnion("mode", [
+        z.object({ mode: z.literal("preview") }).strict(),
+        z
+          .object({ mode: z.literal("confirm"), revision: z.string().regex(/^[0-9a-f]{64}$/) })
+          .strict(),
+      ])
+      .parse(input),
+  )
+  .handler(async ({ context, data }) => {
+    setResponseHeader("Cache-Control", "private, no-store");
+    const http = await gate(context, "owners");
+    return handleOwnerImport(context, http, data);
+  });

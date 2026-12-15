@@ -1,3 +1,7 @@
+import { OwnerImportDialog } from "@/components/admin/OwnerImportDialog";
+import { canAccessModule } from "@/config/navigation";
+import { ownerActionAccess } from "@/config/owner-actions";
+import { useAuthSession } from "@/lib/auth/session";
 import { localISODate } from "@/lib/local-date";
 import { propertyLabel } from "@/lib/property-label";
 import { MonthPicker } from "@/components/ui/month-picker";
@@ -5,9 +9,28 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
-import { Plus, Trash2, RefreshCw, RotateCcw, CalendarDays, CreditCard, Coins, Wallet, BedDouble, Globe, FileDown, Users, ArrowUpRight, Search, X, Building2, ArrowRight, CircleCheck, CircleDashed } from "lucide-react";
+import {
+  Plus,
+  Trash2,
+  RefreshCw,
+  RotateCcw,
+  CalendarDays,
+  CreditCard,
+  Coins,
+  Wallet,
+  BedDouble,
+  Globe,
+  FileDown,
+  ArrowUpRight,
+  Search,
+  X,
+  Building2,
+  ArrowRight,
+  CircleCheck,
+  CircleDashed,
+} from "lucide-react";
 import { useServerFn } from "@tanstack/react-start";
-import { syncCentralReservations, importCentralOwners } from "@/lib/stayo-central/sync.functions";
+import { syncCentralReservations } from "@/lib/stayo-central/sync.functions";
 import { AdminPageHeader } from "@/components/admin/AdminPrimitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -55,6 +78,10 @@ const db = () => { const c = getSupabaseBrowserClient(); if (!c) throw new Error
 const monthRange = (m: string) => { const [y = 2026, mo = 1] = m.split("-").map(Number); const end = new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); return [`${m}-01`, end] as const; };
 
 function Page() {
+  const { status, profile } = useAuthSession();
+  const { canOpenProperty, canImportOwners } = ownerActionAccess(
+    status === "authenticated" ? profile : null,
+  );
   const qc = useQueryClient();
   const { q: searchText, imovel: historyProperty, mes: historyMonth } = Route.useSearch();
   const q = searchText ?? "";
@@ -92,7 +119,6 @@ function Page() {
     if (error) toast.error("Não foi possível excluir."); else refresh();
   };
   const syncFn = useServerFn(syncCentralReservations);
-  const ownersFn = useServerFn(importCentralOwners);
   const receiptsFn = useServerFn(listPayoutReceipts);
   const [syncing, setSyncing] = useState(false);
   const [syncResults, setSyncResults] = useState<PeriodResult[]>([]);
@@ -122,11 +148,6 @@ function Page() {
         issues: result.issues.map(i => `${i.code}: ${i.reason}`),
       }));
     } finally { setSyncing(false); }
-  };
-  const runOwners = async () => {
-    setSyncing(true);
-    try { const r = await ownersFn(); toast.success(`${r.linkedProperties} imóvel(is) vinculado(s) · ${r.created} proprietário(s) criado(s), ${r.linked} ficha(s) ligada(s).`); }
-    catch (e) { toast.error(e instanceof Error ? e.message : "Falha ao consultar o Guia."); } finally { setSyncing(false); }
   };
   const auto = data.data?.res.filter((r) => r.payout_flow === "platform_auto") ?? [];
 
@@ -167,7 +188,9 @@ function Page() {
       : <label className="payout-month-field grid gap-2 text-xs font-semibold text-muted-foreground">Mês de referência
         <MonthPicker aria-label="Mês de referência" className="h-11 text-foreground" value={month} onValueChange={setMonth} required /></label>}
       {impl && <div className="payout-filter-actions">
-        <Button variant="outline" size="icon" className="h-11 w-11" disabled={syncing} onClick={runOwners} title="Importar proprietários vinculados" aria-label="Importar proprietários vinculados"><Users /></Button>
+            {canImportOwners && canAccessModule("financial-payout-report", profile?.role) && (
+              <OwnerImportDialog key={profile?.id} compact disabled={syncing} />
+            )}
         <Button className="payout-primary h-11" disabled={!impl || syncing} onClick={() => void runSync()}><RefreshCw className={syncing ? "animate-spin" : ""} />{syncing ? "Atualizando reservas…" : "Atualizar reservas"}</Button>
         <Button variant="outline" className="h-11" disabled={!impl || syncing} onClick={() => void runSync(false, true)} title="Apaga os valores importados do período e traz tudo de novo do STAYO APP"><RotateCcw />Limpar e reimportar</Button>
         {period === "mes" && <Button variant="outline" className="h-11" disabled={!impl || data.isFetching || generating || syncing} onClick={runPdf} title={!pdfReady || !s?.isFinalBalance ? "Há pendências: o PDF sai como parcial, com a lista de registros" : "Baixar relatório mensal definitivo"}><FileDown />{generating ? "Gerando PDF…" : !pdfReady || !s?.isFinalBalance ? "Gerar PDF parcial" : "Gerar PDF"}</Button>}
@@ -179,7 +202,16 @@ function Page() {
     {selectedProperty && <div className="payout-selected-property">
       <PayoutPropertyPhoto url={covers.data?.[impl]} name={propertyTitle} large />
       <div className="min-w-0 flex-1"><p className="text-xs font-medium text-muted-foreground">{selectedProperty.code}</p><h2 className="mt-1 text-xl font-semibold">{propertyTitle}</h2><p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground"><CalendarDays size={14} />{period === "ano" ? `Ano de ${year}` : monthTitle} · competência pela data de check-in</p></div>
-      <Link to="/implantacao/$id" params={{ id: impl }} className="admin-inline-link shrink-0" aria-label={`Abrir ficha de ${propertyTitle}`}>Ficha do imóvel <ArrowUpRight size={15} /></Link>
+          {canOpenProperty && (
+            <Link
+              to="/implantacao/$id"
+              params={{ id: impl }}
+              className="admin-inline-link shrink-0"
+              aria-label={`Abrir ficha de ${propertyTitle}`}
+            >
+              Ficha do imóvel <ArrowUpRight size={15} />
+            </Link>
+          )}
     </div>}
 
     {consolidatedOpen && <ConsolidatedReportDialog open={consolidatedOpen} onOpenChange={setConsolidatedOpen} properties={props.data ?? []} initialMonth={month} initialIds={reportIds} />}
