@@ -53,6 +53,7 @@ vi.mock("./api/token-hash", () => ({ hashToken: async () => "synthetic" }));
 vi.mock("./payout-pix", () => ({ receiptMime: () => "image/png", receiptLimit: 1000 }));
 vi.mock("./payout-payment-readiness", () => ({ assertPayoutPaymentReady: () => true }));
 vi.mock("./pdf/payout-receipt-pdf", () => ({ validateReceiptDocument: vi.fn() }));
+vi.mock("./pdf/payout-annual-pdf", () => ({ generateAnnualPayoutPdf: f.generate }));
 vi.mock("./pdf/payout-pdf", () => ({ generatePayoutPdf: f.generate }));
 vi.mock("./pdf/payout-consolidated-pdf", () => ({ generateConsolidatedPayoutPdf: f.generate }));
 vi.mock("./pdf/payout-signature", () => ({ loadDefaultPayoutSignature: vi.fn() }));
@@ -108,7 +109,9 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.stubGlobal("fetch", f.fetch);
   f.rpc.mockImplementation(async (name: string) => {
-    if (name === "c1_review_scope") return { data: scope, error: null };
+    if (name === "c1_review_scope") return { data: inactiveScope, error: null };
+    if (name === "c1_financial_scope") return { data: scope, error: null };
+    if (name === "c1_payout_export_allowed") return { data: true, error: null };
     if (name === "has_admin_role") return { data: true, error: null };
     if (name === "admin_payout_context") return { data: {}, error: null };
     throw new Error("RPC inesperada " + name);
@@ -155,7 +158,7 @@ describe("C1 · financeiro sem efeitos externos", () => {
           return { data: true, error: null };
         case "admin_payout_context":
           return { data: {}, error: null };
-        case "c1_review_scope":
+        case "c1_financial_scope":
           return { data: inactiveScope, error: null };
         case "c1_begin_upload":
           return { data: null, error: { message: "Vínculo em revisão" } };
@@ -280,6 +283,124 @@ describe("C1 · seleção e emissão de PDFs", () => {
       downloadConsolidatedPayoutPdfs([normal, b], payout.competence, batches as never, "separate"),
     ).rejects.toThrow("Vínculo em revisão");
     expect(f.generate).toHaveBeenCalledTimes(2);
-    expect(f.rpc).toHaveBeenCalledTimes(2);
+    expect(f.rpc.mock.calls.map(([name]) => name)).toEqual([
+      "c1_financial_scope",
+      "c1_payout_export_allowed",
+      "c1_financial_scope",
+    ]);
+  });
+});
+
+describe("C1.2 · retomada operacional sem liberação financeira", () => {
+  const statement = {
+    property: "Unidade sintética",
+    propertyCode: "IMP-TESTE",
+    competence: "2026-11",
+    year: 2026,
+    reservations: [],
+    expenses: [],
+    transfers: [],
+  };
+  it.each([a, b])("não emite mês nem ano para %s mesmo sem reservas", async (implementationId) => {
+    await expect(downloadPayoutPdf(implementationId, statement as never)).rejects.toThrow(
+      "Vínculo em revisão",
+    );
+    await expect(downloadAnnualPayoutPdf(implementationId, statement as never)).rejects.toThrow(
+      "Vínculo em revisão",
+    );
+    expect(f.generate).not.toHaveBeenCalled();
+    expect(f.rpc.mock.calls.map(([name]) => name)).toEqual([
+      "c1_financial_scope",
+      "c1_financial_scope",
+    ]);
+  });
+  it("recusa origem divergente e não transmite os valores ou o arquivo na conferência", async () => {
+    f.rpc
+      .mockResolvedValueOnce({ data: scope, error: null })
+      .mockResolvedValueOnce({ data: false, error: null });
+    await expect(
+      downloadPayoutPdf(
+        normal,
+        {
+          ...statement,
+          expenses: [{ id: id(12), amount_cents: 55 }],
+          transfers: [{ id: id(13) }],
+        } as never,
+        null,
+        [{ id: request, name: "Teste", mime: "application/pdf", url: "https://example.invalid/" }],
+      ),
+    ).rejects.toThrow("Emissão indisponível");
+    expect(f.rpc).toHaveBeenCalledWith("c1_payout_export_allowed", {
+      p_sections: [
+        {
+          project: normal,
+          code: "IMP-TESTE",
+          reservations: [],
+          expenses: [id(12)],
+          transfers: [id(13)],
+          receipts: [request],
+        },
+      ],
+    });
+    expect(f.generate).not.toHaveBeenCalled();
+  });
+  it("não usa a visão operacional se o catálogo financeiro não estiver pronto", async () => {
+    f.rpc.mockResolvedValueOnce({ data: null, error: { code: "PGRST202" } });
+    await expect(downloadAnnualPayoutPdf(normal, statement as never)).rejects.toThrow(
+      "verificar os vínculos",
+    );
+    expect(f.generate).not.toHaveBeenCalled();
+  });
+  it("recusa um caminho de comprovante de outra ficha antes da assinatura", async () => {
+    const query = {
+      eq: () => query,
+      not: () => query,
+      order: async () => ({
+        error: null,
+        data: [{ id: request, transfer_id: id(10), receipt_path: `${a}/${request}/receipt` }],
+      }),
+    };
+    f.from.mockReturnValue({ select: () => query });
+    await expect(
+      invoke(listPayoutReceipts, { ...payout, implementationId: normal }),
+    ).rejects.toThrow("Origem do comprovante");
+  });
+  it("emite o mensal, o anual e o consolidado da ficha livre com conferência final", async () => {
+    const click = vi.fn();
+    vi.stubGlobal("fetch", async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) }));
+    vi.stubGlobal("document", {
+      body: { appendChild: vi.fn() },
+      createElement: () => ({
+        remove: vi.fn(),
+        click,
+        getContext: () => ({
+          clearRect: vi.fn(),
+          fillRect: vi.fn(),
+          getImageData: () => ({ data: [0, 0, 0, 0] }),
+        }),
+      }),
+    });
+    vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "" }));
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:fixture", revokeObjectURL: vi.fn() });
+    f.generate.mockResolvedValue(new Uint8Array([0]));
+    vi.useFakeTimers();
+    try {
+      await downloadPayoutPdf(normal, statement as never);
+      await downloadAnnualPayoutPdf(normal, statement as never);
+      await downloadConsolidatedPayoutPdfs(
+        [normal],
+        statement.competence,
+        [{ properties: [{ ...statement, id: normal, code: statement.propertyCode }] }] as never,
+        "unified",
+      );
+      expect(click).toHaveBeenCalledTimes(3);
+      expect(f.generate).toHaveBeenCalledTimes(3);
+      expect(f.rpc.mock.calls.filter(([name]) => name === "c1_payout_export_allowed")).toHaveLength(
+        6,
+      );
+      vi.runAllTimers();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

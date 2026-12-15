@@ -1,6 +1,6 @@
 import { ReviewStatus, useReviewScope, ReviewNotice } from "./ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
-import { checkReviewSelection } from "@/lib/c1-review-client";
+import { checkFinancialSelection } from "@/lib/c1-review-client";
 import { MonthPicker } from "@/components/ui/month-picker";
 import { CHARGE_SERVICE_PRESETS } from "@/config/charge-services";
 import { useState } from "react";
@@ -34,7 +34,7 @@ export function ChargesWorkspace({ mode = "list", id }: { mode?: "list" | "new" 
  const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [query, setQuery] = useState(""); const [filter, setFilter] = useState("all"); const [propertyFilter,setPropertyFilter]=useState("all"); const [period,setPeriod]=useState("");
  const [preview,setPreview]=useState(false); const [confirm,setConfirm]=useState<ChargeActionInput["action"] | null>(null); const [linkProperty,setLinkProperty]=useState(""); const [share,setShare]=useState<{id:string;url:string}|null>(null);
  const current = draft || q.data?.find(c => c.id === id); const properties = o.data?.properties || [];
-  const review = useReviewScope();
+  const review = useReviewScope("financial");
   const underReview = (implementationId?: string | null) =>
     isUnderReview(review.data, { implementationId });
   const locked =
@@ -370,7 +370,7 @@ export function ChargesWorkspace({ mode = "list", id }: { mode?: "list" | "new" 
                       variant="outline"
                       onClick={async () => {
                         try {
-                          await checkReviewSelection([
+                          await checkFinancialSelection([
                             { implementationId: current.implementationId },
                           ]);
                           await navigator.clipboard.writeText(share.url);

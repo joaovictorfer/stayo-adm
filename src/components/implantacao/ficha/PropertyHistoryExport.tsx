@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { readPropertyHistory } from '@/lib/api/core-client';
-import { checkReviewSelection } from "@/lib/c1-review-client";
+import { checkFinancialSelection } from "@/lib/c1-review-client";
 import { isUnderReview } from "@/lib/c1-review";
 import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { historyStatuses } from '@/lib/property-history';
@@ -15,7 +15,7 @@ import { ownerHistoryRows, type OwnerHistoryRow } from '@/lib/pdf/property-histo
 import type { PropertyHistoryEntry } from '@/types/core';
 
 export function PropertyHistoryExport({ implementationId, property, code, from, to }: { implementationId: string; property: string; code: string; from: string; to: string }) {
-  const review = useReviewScope();
+  const review = useReviewScope("financial");
   if (review.unavailable) return <ReviewStatus review={review} />;
   if (isUnderReview(review.data, { implementationId })) return <ReviewNotice compact />;
   return (
@@ -47,7 +47,7 @@ function HistoryExportDialog({
     if (from && to && from > to) { toast.error('Confira o período selecionado.'); return; }
     setBusy(true);
     try {
-      await checkReviewSelection([{ implementationId }]);
+      await checkFinancialSelection([{ implementationId }]);
       const entries: PropertyHistoryEntry[] = [];
       for (const category of ['compra', 'vistoria']) {
         let offset = 0;

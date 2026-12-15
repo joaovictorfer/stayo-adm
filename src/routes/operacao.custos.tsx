@@ -14,7 +14,13 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { MonthPicker } from "@/components/ui/month-picker";
 import { opStaffQuery } from "@/lib/api/op-execution";
-import { createExpense, deleteExpense, opCostsQuery, setExpenseStatus } from "@/lib/api/op-costs-api";
+import {
+  createExpense,
+  deleteExpense,
+  expenseReceipt,
+  opCostsQuery,
+  setExpenseStatus,
+} from "@/lib/api/op-costs-api";
 import { opPropertiesQuery } from "@/lib/api/op-tasks";
 import { compressImageToBase64 } from "@/lib/image-compress";
 import { computeOpCosts } from "@/lib/op-costs";
@@ -140,7 +146,32 @@ function CustosPage() {
         {tab === "reembolsos" && (q.data.expenses.length === 0 ? <div className="admin-panel"><AdminEmptyState icon={Receipt} title="Nenhum reembolso neste mês" description="Use o botão Reembolso para lançar materiais, transporte ou serviços extras." /></div>
           : <div className="admin-panel divide-y divide-[var(--admin-border)]">{q.data.expenses.map((e) => <div key={e.id} className="grid gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
               <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><b className="text-sm">{e.description}</b><AdminStatusBadge tone={statusTone[e.status]}>{statusLabel[e.status]}</AdminStatusBadge></div>
-                <small className="block text-[var(--admin-muted)]">{formatCalendarDate(e.date)} · {catLabel[e.category] ?? e.category} · {e.staffName ?? "Sem pessoa"} · {e.propertyName ?? "Sem imóvel"}{e.receiptUrl && <> · <a className="underline" href={e.receiptUrl} target="_blank" rel="noreferrer">comprovante</a></>}</small></div>
+                      <small className="block text-[var(--admin-muted)]">
+                        {formatCalendarDate(e.date)} · {catLabel[e.category] ?? e.category} ·{" "}
+                        {e.staffName ?? "Sem pessoa"} · {e.propertyName ?? "Sem imóvel"}
+                        {e.hasReceipt && (
+                          <button
+                            type="button"
+                            className="ml-1 underline"
+                            disabled={review.unavailable || held(e.propertyId, e.taskId)}
+                            onClick={async () => {
+                              try {
+                                const url = await expenseReceipt(e.id);
+                                window.open(url, "_blank", "noopener,noreferrer");
+                              } catch (error) {
+                                toast.error(
+                                  error instanceof Error
+                                    ? error.message
+                                    : "Comprovante indisponível.",
+                                );
+                              }
+                            }}
+                          >
+                            comprovante
+                          </button>
+                        )}
+                      </small>
+                    </div>
               <div className="flex flex-wrap items-center gap-2"><strong className="mr-2 text-sm">{brl(e.amount)}</strong>
                       {review.unavailable ? (
                         <span>A conferir</span>

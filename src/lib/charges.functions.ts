@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
-import { assertNotUnderReview, readReviewScope } from "./c1-review";
+import { assertNotUnderReview, readFinancialScope } from "./c1-review";
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { createClient } from "@supabase/supabase-js";
@@ -40,7 +40,7 @@ async function checkChargeScope(
     .eq("id", id)
     .maybeSingle();
   if (error) throw new Error("Não foi possível verificar a cobrança.");
-  const scope = await readReviewScope(db);
+  const scope = await readFinancialScope(db);
   assertNotUnderReview(scope, { implementationId: data?.implementation_id });
   assertNotUnderReview(scope, { implementationId: destination });
 }

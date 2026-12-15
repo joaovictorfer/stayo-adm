@@ -69,9 +69,20 @@ const remote = (key: number, core: number) => ({
   checkout_date: "2026-12-23",
   status: "confirmed",
   channel: "direta",
+  reservation_code: null,
+  external_reservation_id: null,
+  guest_name: null,
+  is_block: false,
+  cancelled_at: null,
+  updated_at: new Date(Date.UTC(2026, 11, 15) - key).toISOString(),
 });
-const send = (data: unknown) => ({ ok: true, data: { data } });
-const page = (items: unknown[]) => send({ items, page: { has_more: false } });
+const send = (data: unknown) => ({
+  ok: true,
+  status: 200,
+  data: { data, meta: { request_id: "synthetic", api_version: "v1" } },
+});
+const page = (items: unknown[]) =>
+  send({ items, page: { count: items.length, limit: 100, has_more: false, next_cursor: null } });
 
 function fixture(projects: Project[]) {
   const state = {
@@ -119,7 +130,10 @@ function fixture(projects: Project[]) {
             not: async () =>
               state.unknownPopulation
                 ? { data: null, error: { code: "08006" } }
-                : { data: linked.filter((p) => p[key] === value) },
+                : {
+                    data: linked.filter((p) => p[key] === value),
+                    count: linked.filter((p) => p[key] === value).length,
+                  },
             maybeSingle: async () => ({ data: projects.find((p) => p[key] === value) }),
           }),
         }),
@@ -132,7 +146,7 @@ function fixture(projects: Project[]) {
       };
     if (table === "payout_transfers" || table === "op_tasks")
       return {
-        select: () => ({ eq: () => ({ limit: async () => ({ data: [] }) }) }),
+        select: () => ({ eq: () => ({ limit: async () => ({ data: [], count: 0 }) }) }),
       };
     if (table !== "payout_reservations") throw new Error("Tabela inesperada");
     return {
@@ -140,6 +154,7 @@ function fixture(projects: Project[]) {
         eq: (_key: string, impl: string) => ({
           limit: async () => ({
             data: structuredClone(state.rows.filter((r) => r.implementation_id === impl)),
+            count: state.rows.filter((r) => r.implementation_id === impl).length,
           }),
         }),
       }),
@@ -166,6 +181,8 @@ function fixture(projects: Project[]) {
             channel_commission: { cents: 200 },
           },
         });
+      if (path.startsWith("/admin/reservations/"))
+        return { ok: false, kind: "not_found", status: 404, confirmedMissing: true };
       throw new Error("Consulta inesperada");
     },
   );
@@ -275,8 +292,8 @@ describe("C1 · sincronização com fontes isoladas", () => {
         properties: 18,
         imported: 1,
         completedProjects: others.slice(1).map((p) => p.code),
-        partialProjects: ["IMP-00008"],
-        failedProjects: [],
+        partialProjects: [],
+        failedProjects: ["IMP-00008"],
         skippedProjects: ["IMP-00015", "IMP-00023"],
         readFailures: 0,
         writeFailures: writes,
@@ -507,4 +524,74 @@ describe("C1 · sincronização com fontes isoladas", () => {
     expect(mocks.get).not.toHaveBeenCalled();
     expect(f.write).not.toHaveBeenCalled();
   });
+
+  it.each([false, true])(
+    "confirma cancelamento ou ausência operacional por detalhe antes de remover · cancelada %s",
+    async (cancelled) => {
+      const f = fixture([project(8)]);
+      f.state.rows = [row(555, 8)];
+      if (cancelled) {
+        const record = { ...remote(555, 108), status: "cancelled" };
+        mocks.get.mockResolvedValueOnce(page([record])).mockResolvedValueOnce(send(record));
+      }
+      expect(await f.month(8)).toMatchObject({ removed: 1, pendingReview: 0 });
+      expect(mocks.get.mock.calls.at(-1)?.[0]).toBe("/admin/reservations/" + id(555));
+      expect(f.write).toHaveBeenCalledWith("remove", expect.objectContaining({ id: id(455) }));
+    },
+  );
+  it.each([
+    { ok: false, status: 404, kind: "not_found" },
+    { ok: false, status: 503, kind: "unavailable" },
+    { ok: false, status: null, kind: "timeout" },
+    send(remote(555, 108)),
+    send({ ...remote(555, 999), status: "cancelled" }),
+    send({ ...remote(556, 108), status: "cancelled" }),
+    send({}),
+  ])("preserva registro ao receber detalhe inconclusivo %j", async (detail) => {
+    const f = fixture([project(8)]);
+    f.state.rows = [row(555, 8)];
+    mocks.get.mockResolvedValueOnce(page([])).mockResolvedValueOnce(detail);
+    expect(await f.month(8, true)).toMatchObject({ removed: 0, pendingReview: 1, preserved: 1 });
+    expect(f.write).not.toHaveBeenCalled();
+  });
+  it("preserva a origem na mudança de mês e atualiza o mesmo ID no destino", async () => {
+    const f = fixture([project(8)]);
+    f.state.rows = [row(555, 8)];
+    f.state.remote = [
+      { ...remote(555, 108), checkin_date: "2027-01-01", checkout_date: "2027-01-03" },
+    ];
+    expect(await f.month(8, true)).toMatchObject({ pendingReview: 1, removed: 0 });
+    expect(f.write).not.toHaveBeenCalled();
+    expect(
+      await f.invoke(syncCentralReservations, { implementationId: id(8), month: "2027-01" }),
+    ).toMatchObject({ updated: 1, removed: 0, imported: 0 });
+    expect(f.write).toHaveBeenCalledWith("update", expect.objectContaining({ id: id(455) }));
+  });
+  it.each(["unavailable", "denied", "protected"])(
+    "registra a primeira gravação se a segunda perder o escopo · %s",
+    async (failure) => {
+      const f = fixture([project(8)]);
+      f.state.remote = [remote(551, 108), remote(552, 108), remote(553, 108)];
+      f.write.mockImplementationOnce(() => {
+        if (failure === "denied") f.state.scopeDenied = true;
+        if (failure === "unavailable") f.state.scope = null;
+        if (failure === "protected")
+          f.state.scope = { ...active, implementation_ids: [id(8), id(15)] };
+        return { data: { id: id(501) }, error: null };
+      });
+      const result = await (await scheduled()).json();
+      expect(result).toMatchObject({
+        imported: 1,
+        removed: 0,
+        updated: 0,
+        scopeFailures: failure === "protected" ? 0 : 1,
+        authorizationFailures: failure === "denied" ? 1 : 0,
+        readFailures: failure === "unavailable" ? 1 : 0,
+        properties: 0,
+        projectResults: [{ code: "IMP-00008", outcome: "partial", imported: 1 }],
+        partialProjects: ["IMP-00008"],
+      });
+      expect(f.write).toHaveBeenCalledTimes(1);
+    },
+  );
 });

@@ -1,14 +1,9 @@
 // node tests/sql/c1-job.mjs. Run standalone, never against a configured database.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as harness from "./c1.mjs";
-import { job, main, operationsMonth } from "./c1-job-bridge.mjs";
+import { job, main, operationsMonth, previous, readSource } from "./c1-job-bridge.mjs";
 
-const sql = readFileSync(
-  new URL("../../docs/proposals/c1/containment.sql", import.meta.url),
-  "utf8",
-);
 const pilot = ["IMP-00015", "IMP-00023"];
 const free = Array.from({ length: 19 }, (_, i) => "TEST-" + (i + 1)).sort();
 
@@ -30,6 +25,12 @@ async function seed(db) {
     select fixture_id('local-'||period||'-'||n),fixture_id('ok'||n),
       fixture_id('core-'||period||'-'||n),'direta','Sintético',make_date(2026,period,20),make_date(2026,period,23),11000+n
     from generate_series(1,19) n cross join generate_series(11,12) period`;
+  // Have the real checkout trigger seed pending tasks even on machines
+  // that run this scenario after December 2026.
+  await db`update payout_reservations set checkin_date=current_date + 5, checkout_date=current_date + 8
+    where id in (fixture_id('local-12-2'),fixture_id('local-12-4')) and checkout_date <= current_date`;
+  await db`update payout_reservations set checkin_date='2026-12-20', checkout_date='2026-12-23'
+    where id in (fixture_id('local-12-2'),fixture_id('local-12-4')) and checkout_date <> '2026-12-23'`;
   await db.begin(async (tx) => {
     await tx`select set_config('request.jwt.claim.sub',fixture_id('finance')::text,true)`;
     await tx`select admin_adjust_payout_amounts(id,'{"gross":70000}','{"gross":70000}','Ajuste sintético')
@@ -72,7 +73,8 @@ async function seed(db) {
     union all
     select fixture_id('core-'||period||'-'||n),fixture_id('other-core'||n),
       to_char(d,'YYYY-MM-DD'),to_char(d+3,'YYYY-MM-DD'),'direta',20000+n*100+period
-      from generate_series(1,19) n cross join (values (12,date '2026-12-20'),(1,date '2027-01-20'),(2,date '2027-02-20')) m(period,d)`;
+      from generate_series(1,19) n cross join (values (12,date '2026-12-20'),(1,date '2027-01-20'),(2,date '2027-02-20')) m(period,d)
+      order by checkin_date,id`;
   assert.equal(stays.length, 64);
   return stays;
 }
@@ -155,7 +157,8 @@ function assertRound(round, held, baseline = false) {
 
 // A single synthetic settlement on a non-pilot property. Only the controls
 // differ between the main and the two C1 runs. No permission is widened.
-async function settledMonth(db, baseline, stays) {
+async function settledMonth(db, ref, stays) {
+  const baseline = ref === main;
   const [project] =
     await db`select id,code,core_property_id from implementation_projects where id=fixture_id('ok6')`;
   const [payment] =
@@ -170,7 +173,7 @@ async function settledMonth(db, baseline, stays) {
   assert.equal(await read(), 20601);
   await operationsMonth(
     db,
-    baseline,
+    ref,
     stays.map((row) => ({ ...row, amount: row.amount + 1000 })),
     project,
   );
@@ -188,10 +191,11 @@ async function failOne(db, run, stays) {
     check (central_reservation_id<>fixture_id('core-2-8')) not valid`;
   const feb = stays.filter((r) => r.checkin_date.startsWith("2027-02"));
   for (const r of feb) r.amount += 1000;
-  const { pgErrors, result } = await run();
+  const { pgErrors, result, committed } = await run();
   assert.deepEqual(pgErrors, ["23514"]);
   assert.equal(result.status, "degraded");
   assert.equal(result.properties, 18);
+  assert.equal(result.updated, committed.length);
   assert.equal(result.completedProjects.length, 18);
   assert.deepEqual(result.partialProjects, ["TEST-8"]);
   assert.deepEqual(result.skippedProjects.sort(), pilot);
@@ -204,36 +208,196 @@ async function failOne(db, run, stays) {
   await db`alter table payout_reservations drop constraint test_fail_one`;
 }
 
-async function recovery(db, run, stays, original, ids) {
-  await db`select c1.set_active(false,'desativação sintética',c1.scope_version())`;
-  await assert.rejects(db`select c1.resume('sem correção',c1.scope_version())`, { code: "55000" });
-  const held = await run();
-  assertRound(held, true);
+// A technically valid HTTP response with inconsistent pagination must not lead to
+// reconciliation. A financial 404 is not evidence that a reservation disappeared.
+async function uncertainInputs(db, run, stays, original, ids) {
+  const [target] = await db`select fixture_id('other-core2') as property,
+    fixture_id('core-12-2') as central,fixture_id('local-12-2') as id`;
+  const read = async () =>
+    (
+      await db`select to_jsonb(r) as row,
+    (select jsonb_agg(to_jsonb(t) order by id) from op_tasks t where t.payout_reservation_id=r.id) as tasks,
+    (select jsonb_agg(to_jsonb(a) order by id) from payout_reservation_adjustments a where a.reservation_id=r.id) as changes
+    from payout_reservations r where r.id=${target.id}`
+    )[0];
+  const before = await read();
+  assert.equal(before.changes.length, 1);
+  assert.equal(before.tasks.length, 1);
+  const invalid = await run({ badCount: target.property });
+  assert.equal(invalid.result.status, "degraded");
+  assert.deepEqual(invalid.result.failedProjects, ["TEST-2"]);
+  assert.deepEqual(invalid.result.skippedProjects.sort(), pilot);
+  assert.equal(invalid.result.projectResults.find((p) => p.code === "TEST-2").outcome, "failed");
+  assert.equal(invalid.result.readFailures, 1);
+  assert.equal(invalid.result.properties, 18);
+  assert.equal(invalid.result.removed, 0);
+  assert.deepEqual(await read(), before);
   assert.deepEqual(await audit(db), original);
   assert.deepEqual(await persisted(db, stays), ids);
+  const cancelled = await run({ cancel: target.central });
+  assert.deepEqual(cancelled.result.reviewProjects, ["TEST-2"]);
+  assert.equal(cancelled.result.pendingReview, 1);
+  assert.equal(cancelled.result.removed, 0);
+  assert.deepEqual(await read(), before);
+  assert.deepEqual(await audit(db), original);
+  assert.deepEqual(await persisted(db, stays), ids);
+  const missing = await run({ missingReceivable: target.central });
+  const { result } = missing;
+  assert.equal(result.status, "review");
+  assert.equal(result.pendingReview, 1);
+  assert.deepEqual(result.reviewProjects, ["TEST-2"]);
+  assert.deepEqual(result.skippedProjects.sort(), pilot);
+  assert.equal(result.properties, 18);
+  assert.equal(result.reviewUpdates, 1);
+  assert.equal(result.projectResults.find((p) => p.code === "TEST-2").outcome, "review");
+  assert.equal(result.updated + result.reviewUpdates, missing.committed.length);
+  assert.equal(result.failed + result.removed + result.imported, 0);
+  const after = await read();
+  assert.ok(after.row.missing_amounts.includes("inconsistent"));
+  assert.deepEqual(after.tasks, before.tasks);
+  assert.deepEqual(after.changes, before.changes);
+  assert.deepEqual(
+    {
+      ...after.row,
+      missing_amounts: before.row.missing_amounts,
+      updated_at: before.row.updated_at,
+    },
+    before.row,
+  );
+  assert.deepEqual(await audit(db), original);
+  assert.deepEqual(await persisted(db, stays), ids);
+  const next = await run();
+  assertRound(next, true);
+  assert.deepEqual((await read()).row.missing_amounts, before.row.missing_amounts);
+  console.log(
+    "ok - inconsistent page, financial 404 and normal retry preserve IDs, dependencies and amounts",
+  );
+}
+
+// A move into the next competence must preserve the local reservation and
+// the pending task in both directions, including the month scanned first.
+async function move(db, run, stays, original, ids) {
+  const lookup = async () =>
+    (
+      await db`select r.id,r.central_reservation_id as central,t.id as task,
+       to_char(t.due_date,'YYYY-MM-DD') as due
+    from payout_reservations r join op_tasks t on t.payout_reservation_id=r.id
+    where r.id=fixture_id('local-12-4')`
+    )[0];
+  const before = await lookup();
+  const source = stays.find((row) => row.id === before.central);
+  for (const month of ["2027-01", "2026-12"]) {
+    source.checkin_date = month + "-20";
+    source.checkout_date = month + "-23";
+    const moved = await run();
+    assertRound(moved, true);
+    assert.equal(moved.result.imported, 0);
+    assert.equal(moved.result.updated, moved.committed.length);
+    assert.equal(moved.committed.filter((id) => id === before.id).length, 1);
+    assert.deepEqual(await lookup(), { ...before, due: source.checkout_date });
+    assert.deepEqual(await audit(db), original);
+    assert.deepEqual(await persisted(db, stays), ids);
+  }
+  console.log("ok - change of competence in both directions preserves reservation and task IDs");
+}
+
+async function recovery(db, run, stays, original, ids) {
+  // Reconcile only the synthetic fixture, while held. No outside consumer can
+  // observe a partially reconciled state in the isolated transaction.
   await harness.reconcileFixture(db);
   const before = await audit(db);
-  await db`select c1.resume('revisão sintética concluída',c1.scope_version())`;
-  const resumed = await run();
-  assertRound(resumed, false);
-  assert.equal(resumed.result.imported, 0);
-  assert.deepEqual(await persisted(db, stays), ids);
-  const after = await audit(db);
-  assert.deepEqual(after, before);
   for (const key of ["expenses", "adjustments", "history", "excluded"])
-    assert.deepEqual(after[key], original[key]);
+    assert.deepEqual(before[key], original[key]);
   for (const key of ["reservations", "tasks"]) {
     const stable = (rows) => rows.map((r) => ({ ...r, implementation_id: null, updated_at: null }));
-    assert.deepEqual(stable(after[key]), stable(original[key]));
+    assert.deepEqual(stable(before[key]), stable(original[key]));
   }
+  const approved = async () => (await db`select c1.scope_version() as version`)[0].version;
+  await db`select c1.set_active(false,'desativação sintética',${db.json(await approved())})`;
+  const held = await run();
+  assertRound(held, true);
+  assert.deepEqual(await audit(db), before);
+  assert.deepEqual(await persisted(db, stays), ids);
+  await db`select c1.resume('revisão sintética concluída',${db.json(await approved())})`;
   const [state] = await db`select (not active and not resume_pending and external_hold) as safe,
     (select count(*) from payout_reservations r join implementation_projects p on p.id=r.implementation_id
      where p.code in ('IMP-00015','IMP-00023') and p.core_property_id = case
          when p.code='IMP-00023' then fixture_id('core-a') else fixture_id('core-d') end)::int as reconciled
      from c1.control`;
   assert.deepEqual(state, { safe: true, reconciled: 7 });
+
+  // The first two December writes in IMP-00023 are separate transactions.
+  // Force PostgreSQL to reject the second one after the first committed.
+  const pair = await db`select r.id,r.central_reservation_id as central from payout_reservations r
+    where implementation_id=fixture_id('a') and checkin_date between '2026-12-01' and '2026-12-31' order by checkin_date`;
+  assert.equal(pair.length, 2);
+  const refused = stays.find((r) => r.id === pair[1].central);
+  refused.amount += 900;
+  await db`alter table payout_reservations add constraint test_resumed_write
+    check (central_reservation_id<>fixture_id('central6') or gross_cents=50000) not valid`;
+  const first = await run();
+  assert.deepEqual(first.pgErrors, ["23514"]);
+  assert.deepEqual(
+    first.attempts.filter((id) => pair.some((p) => id === p.id)),
+    pair.map((p) => p.id),
+  );
+  assert.ok(first.committed.includes(pair[0].id));
+  assert.ok(!first.committed.includes(pair[1].id));
+  assert.equal(first.result.status, "degraded");
+  assert.deepEqual(first.result.partialProjects, ["IMP-00023"]);
+  assert.deepEqual(first.result.completedProjects.sort(), [...free, "IMP-00015"].sort());
+  assert.deepEqual(
+    first.result.projectResults.find((p) => p.code === "IMP-00023"),
+    {
+      code: "IMP-00023",
+      outcome: "partial",
+      updated: 1,
+      imported: 0,
+      removed: 0,
+      identityUpdates: 0,
+      reviewUpdates: 0,
+    },
+  );
+  assert.equal(first.result.writeFailures, 1);
+  assert.equal(first.result.failed, 1);
+  assert.equal(first.result.updated, first.committed.length);
+  assert.equal(first.result.imported + first.result.removed, 0);
+  assert.equal(new Set(first.committed).size, first.committed.length);
+  assert.deepEqual(await audit(db), before);
+  assert.deepEqual(await persisted(db, stays), ids);
+  await db`select c1.resuspend('falha sintética no primeiro ciclo',${db.json(await approved())})`;
+  const [after] = await db`select active,external_hold,resume_pending,
+    (select array_agg(event order by id) from c1.changes) as events,
+    (select count(*)::int from implementation_projects p join c1.targets() t on p.id=t.id
+      where p.core_property_id=t.official and p.code=t.code) as correct
+    from c1.control`;
+  assert.deepEqual(after, {
+    active: true,
+    external_hold: true,
+    resume_pending: false,
+    events: ["activate", "deactivate", "resume", "resuspend"],
+    correct: 2,
+  });
+  await db`alter table payout_reservations drop constraint test_resumed_write`;
+  const safe = await run();
+  assertRound(safe, true);
+  assert.deepEqual(
+    safe.result.projectResults
+      .filter((p) => p.outcome === "protected")
+      .map((p) => p.code)
+      .sort(),
+    pilot,
+  );
+  assert.deepEqual(await persisted(db, stays), ids);
+  assert.deepEqual(await audit(db), before);
   console.log(
-    "Recovery passed: inverted hold, 7 reservation IDs, 5 task IDs, 2 expenses, access held",
+    JSON.stringify({
+      firstAfterResume: first.result.properties,
+      updated: first.result.updated,
+      partial: first.result.partialProjects.length,
+      resuspended: safe.result.skippedProjects.length,
+      continued: safe.result.properties,
+    }),
   );
 }
 
@@ -267,32 +431,77 @@ async function locks(db, baseline) {
   }
 }
 
-async function scenario(db, mode) {
-  const baseline = mode === "main",
-    held = mode === "on";
+async function money(db) {
+  const [totals] = await db`select
+    sum(r.gross_cents) filter(where p.code like 'TEST-%' and r.checkin_date>='2026-12-01')::int as gross,
+    sum(r.gross_cents) filter(where p.code in ('IMP-00015','IMP-00023'))::int as pilot,
+    (select sum(amount_cents)::int from property_expenses) as expenses
+    from payout_reservations r join implementation_projects p on p.id=r.implementation_id`;
+  assert.deepEqual(totals, { gross: 1247073, pilot: 370000, expenses: 200 });
+  return totals;
+}
+
+// Compare the server summary with the rows returned after COMMIT, grouped from
+// the database itself. Every scenario here requires zero removes and no retries
+// that count the same local reservation twice in one POST.
+async function verifyResults(db, { result, committed }) {
+  const actual = await db`select p.code,count(r.id)::int as writes
+    from implementation_projects p left join payout_reservations r on r.implementation_id=p.id
+      and r.id=any(${db.array(committed)}::uuid[])
+    where p.operational_status='operacao' and p.core_property_id is not null group by p.code`;
+  assert.equal(new Set(committed).size, committed.length);
+  const results = result.projectResults;
+  assert.equal(results.length, 21);
+  assert.equal(actual.length, results.length);
+  for (const project of actual) {
+    const item = results.find((r) => r.code === project.code);
+    assert.equal(item.removed, 0);
+    assert.equal(
+      item.imported + item.updated + item.identityUpdates + item.reviewUpdates,
+      project.writes,
+    );
+  }
+  for (const key of ["imported", "updated", "removed", "reviewUpdates", "identityUpdates"])
+    assert.equal(
+      results.reduce((total, r) => total + r[key], 0),
+      result[key],
+    );
+}
+
+async function scenario(db, mode, ref, held) {
+  const baseline = ref === main;
   const stays = await seed(db);
   const original = await audit(db);
   if (!baseline) {
     const installer = await db.reserve();
     try {
-      await installer.unsafe(sql).simple();
+      await installer.unsafe(readSource(ref, "docs/proposals/c1/containment.sql")).simple();
     } finally {
       installer.release();
     }
   }
-  if (held) await db`select c1.set_active(true,'Teste do job',c1.scope_version())`;
-  const run = job(db, baseline, stays);
+  if (held) {
+    const [review] = await db`select c1.scope_version() as version`;
+    await db`select c1.set_active(true,'Teste do job',${db.json(review.version)})`;
+  }
+  const handler = job(db, ref, stays);
+  const run = async (options) => {
+    const response = await handler(options);
+    if (!ref) await verifyResults(db, response);
+    return response;
+  };
   const selected =
     await db`select core_property_id from implementation_projects where code like 'TEST-%'
     or (not ${held} and code in ('IMP-00015','IMP-00023'))`;
   let ids;
-  for (let iteration = 1; iteration <= 2; iteration++) {
-    const round = await run();
+  // First cycle inserts new data. Three steady cycles per latency follow.
+  for (const [index, latency] of [0, 0, 0, 0, 2, 2, 2].entries()) {
+    const round = await run({ latency });
     assertRound(round, held, baseline);
     assert.deepEqual(round.projects.sort(), selected.map((p) => p.core_property_id).sort());
     const current = await persisted(db, stays);
     if (held) assert.deepEqual(await audit(db), original);
-    if (iteration === 1) {
+    if (index === 0) {
       ids = current;
       assert.equal(round.result.imported, 38);
     } else {
@@ -307,10 +516,15 @@ async function scenario(db, mode) {
       scopes,
       result: { properties, imported, updated },
     } = round;
+    assert.equal(writes, held ? 57 : 62);
+    assert.equal(imported + updated, writes);
+    assert.equal(round.committed.length, writes);
+    assert.equal(scopes, baseline ? 0 : 1 + writes);
     console.log(
       JSON.stringify({
         mode,
-        iteration,
+        iteration: index + 1,
+        latency,
         ms,
         calls,
         scopes,
@@ -319,15 +533,27 @@ async function scenario(db, mode) {
         properties,
         imported,
         updated,
+        ...(await money(db)),
       }),
     );
   }
   console.log(JSON.stringify({ mode, ...(await locks(db, baseline)) }));
-  await settledMonth(db, baseline, stays);
-  if (held) {
+  await settledMonth(db, ref, stays);
+  if (held && !ref) {
+    await uncertainInputs(db, run, stays, original, ids);
+    await move(db, run, stays, original, ids);
     await failOne(db, run, stays);
     await recovery(db, run, stays, original, ids);
   }
 }
-console.log("Main benchmark at", main);
-for (const mode of ["main", "off", "on"]) await harness.isolated((db) => scenario(db, mode));
+const variants = [
+  ["main", main, false],
+  ["C1.1-off", previous, false],
+  ["C1.1-on", previous, true],
+  ["C1.2-off", null, false],
+  ["C1.2-on", null, true],
+];
+console.log("Benchmark references", main, previous);
+const selected = variants.filter(([mode]) => !process.argv[2] || process.argv[2] === mode);
+assert.ok(selected.length, "Unknown variant");
+for (const args of selected) await harness.isolated((db) => scenario(db, ...args));

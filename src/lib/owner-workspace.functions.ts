@@ -9,13 +9,26 @@ import {
   isUnderReview,
   isReviewError,
   readExternalScope,
-  readReviewScope,
+  readFinancialScope,
   REVIEW_MESSAGE,
   type ReviewScope,
 } from "./c1-review";
 import type { OwnerWorkspaceSnapshot } from '@/types/core';
 import { ownerMonthProjection, publicChannel, publicReservationCode } from "./owner-workspace";
 import type { PayoutPdfReservation } from './pdf/payout-pdf';
+
+// The proposal is not installed in the live catalogue. Keep the versioned
+// declarations local and never fall back to a legacy RPC on schema mismatch.
+type WorkspaceClient = {
+  rpc(
+    name:
+      | "owner_workspace_for_account_v12"
+      | "owner_workspace_resolve_v12"
+      | "admin_publish_owner_workspace_v12",
+    params: Record<string, unknown>,
+  ): PromiseLike<{ data: unknown; error: unknown }>;
+};
+const workspaceClient = (client: { rpc: unknown }) => client as WorkspaceClient;
 
 const idInput = z.object({ implementationId: z.string().uuid() });
 const tokenInput = z.object({ token: z.string().regex(/^[a-f0-9]{64}$/) });
@@ -48,7 +61,7 @@ async function buildWorkspace(
     .eq("id", data.implementationId)
     .single();
   if (project.error || !project.data.owner_id) throw new Error('Vincule o proprietário antes de publicar');
-  assertNotUnderReview(await readReviewScope(s), {
+  assertNotUnderReview(await readFinancialScope(s), {
     implementationId: project.data.id,
     corePropertyId: project.data.core_property_id,
   });
@@ -90,7 +103,7 @@ async function buildWorkspace(
     guest_name: "",
     guest_cpf: null,
   }));
-  const scope = await readReviewScope(s);
+  const scope = await readFinancialScope(s);
   assertNotUnderReview(scope, { implementationId: p.id, corePropertyId: p.core_property_id });
   for (const row of rows) assertNotUnderReview(scope, { reservationId: row.id });
   return { implementationId: p.id, propertyName: p.nickname || [p.condominium_name,p.unit].filter(Boolean).join(' ') || p.code, code: p.code, situation: p.operational_status, publishedAt: new Date().toISOString(), fee,
@@ -197,7 +210,13 @@ function publicSnapshot(value: unknown) {
       status: publicStatus,
     };
   });
-  return { ...snapshot, history };
+  return {
+    ...snapshot,
+    propertyName: "Imóvel",
+    code: /^IMP-[0-9]{1,9}$/.test(snapshot.code) ? snapshot.code : "Imóvel",
+    situation: "operacao",
+    history,
+  };
 }
 
 export const publishOwnerWorkspace = createServerFn({ method: "POST" })
@@ -210,7 +229,7 @@ export const publishOwnerWorkspace = createServerFn({ method: "POST" })
       b.toString(16).padStart(2, "0"),
     ).join("");
     const digest = await hash(token);
-    const scope = await readReviewScope(context.supabase);
+    const scope = await readFinancialScope(context.supabase);
     if (inReview(scope, data.snapshot)) throw new Error(REVIEW_MESSAGE);
     // An old preview must never reintroduce another project's rows, even while inactive.
     const current = await buildWorkspace(context.supabase, data.snapshot);
@@ -224,12 +243,12 @@ export const publishOwnerWorkspace = createServerFn({ method: "POST" })
       throw new Error("Os dados da ficha mudaram. Atualize e confira a prévia antes de publicar.");
     }
     const snapshot = publicSnapshot(checked);
-    const r = await context.supabase.rpc("admin_publish_owner_workspace", {
+    const r = await workspaceClient(context.supabase).rpc("admin_publish_owner_workspace_v12", {
       p_implementation_id: snapshot.implementationId,
       p_hash: digest,
       p_snapshot: snapshot,
     });
-    if (r.error)
+    if (r.error || typeof r.data !== "string")
       throw new Error(
         isReviewError(r.error) ? REVIEW_MESSAGE : "Não foi possível publicar o portal.",
       );
@@ -245,43 +264,38 @@ export const revokeOwnerWorkspace = createServerFn({ method:'POST' }).middleware
 });
 
 export const readOwnerWorkspace = createServerFn({ method: "POST" })
-  .inputValidator(tokenInput)
-  .handler(
-    async ({ data }): Promise<(OwnerWorkspaceSnapshot & { coverUrl: string | null }) | null> => {
-      setResponseHeader("Cache-Control", "private, no-store");
-      const url = process.env["SUPABASE_URL"];
-      const key = process.env["SUPABASE_PUBLISHABLE_KEY"];
-      if (!url || !key) throw new Error("Portal indisponível");
-      const client = createClient(url, key, {
-        auth: { persistSession: false, autoRefreshToken: false },
-        global: {
-          fetch: (input, init) => {
-            const headers = new Headers(init?.headers);
-            if (key.startsWith("sb_") && headers.get("Authorization") === `Bearer ${key}`)
-              headers.delete("Authorization");
-            headers.set("apikey", key);
-            return fetch(input, { ...init, headers });
-          },
+  .inputValidator(tokenInput.extend({ linkVersion: z.literal(12).optional() }))
+  .handler(async ({ data }): Promise<{ authenticationRequired: true } | null> => {
+    setResponseHeader("Cache-Control", "private, no-store");
+    // A cached client expects a whole statement. It already handles NULL as unavailable.
+    if (data.linkVersion !== 12) return null;
+    const url = process.env["SUPABASE_URL"];
+    const key = process.env["SUPABASE_PUBLISHABLE_KEY"];
+    if (!url || !key) throw new Error("Portal indisponível");
+    const client = createClient(url, key, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: {
+        fetch: (input, init) => {
+          const headers = new Headers(init?.headers);
+          if (key.startsWith("sb_") && headers.get("Authorization") === `Bearer ${key}`)
+            headers.delete("Authorization");
+          headers.set("apikey", key);
+          return fetch(input, { ...init, headers });
         },
-      });
-      const r = await client.rpc("owner_workspace_resolve", { p_hash: await hash(data.token) });
-      if (r.error) throw new Error("Não foi possível abrir o portal");
-      if (!r.data) return null;
-      const snapshot = publicSnapshot(r.data);
-      // Privileged storage signing is allowed only after the dedicated capability was verified.
-      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-      if (inReview(await readExternalScope(supabaseAdmin), snapshot)) return null;
-      const cover = await supabaseAdmin.rpc("implementation_effective_cover", {
-        p_implementation_id: snapshot.implementationId,
-      });
-      const path = (cover.data as { path?: string } | null)?.path;
-      const signed = path
-        ? await supabaseAdmin.storage.from("implementation-covers").createSignedUrl(path, 600)
-        : null;
-      if (inReview(await readExternalScope(supabaseAdmin), snapshot)) return null;
-      return { ...snapshot, coverUrl: signed?.data?.signedUrl ?? null };
-    },
-  );
+      },
+    });
+    const r = await workspaceClient(client).rpc("owner_workspace_resolve_v12", {
+      p_hash: await hash(data.token),
+    });
+    if (r.error) throw new Error("Não foi possível conferir o acesso ao portal.");
+    if (r.data === null) return null;
+    const result = z
+      .object({ authenticationRequired: z.literal(true) })
+      .strict()
+      .safeParse(r.data);
+    if (!result.success) throw new Error("Não foi possível conferir o acesso ao portal.");
+    return result.data;
+  });
 
 export const revealOwnerGuestCpf = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -302,18 +316,19 @@ export const readAccountOwnerWorkspace = createServerFn({ method: "POST" })
       .select("role")
       .eq("id", context.userId)
       .maybeSingle();
-    if (
-      account.error ||
-      !account.data ||
-      !["titular", "coproprietario"].includes(account.data.role)
-    )
-      return null;
-    const r = await context.supabase.rpc("owner_workspace_for_account", {
+    if (account.error) throw new Error("Não foi possível conferir a conta.");
+    if (!account.data || !["titular", "coproprietario"].includes(account.data.role)) return null;
+    const r = await workspaceClient(context.supabase).rpc("owner_workspace_for_account_v12", {
       p_implementation_id: data.implementationId,
     });
     if (r.error) throw new Error("Não foi possível consultar o portal publicado");
-    if (!r.data) return null;
-    const snapshot = publicSnapshot(r.data);
+    if (r.data === null) return null;
+    let snapshot: OwnerWorkspaceSnapshot;
+    try {
+      snapshot = publicSnapshot(r.data);
+    } catch {
+      throw new Error("Não foi possível validar o demonstrativo publicado.");
+    }
     if (snapshot.implementationId !== data.implementationId) return null;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     return inReview(await readExternalScope(supabaseAdmin), snapshot) ? null : snapshot;

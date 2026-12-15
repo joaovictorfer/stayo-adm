@@ -2,7 +2,7 @@ import { OwnerImportDialog } from "@/components/admin/OwnerImportDialog";
 import { useAuthSession } from "@/lib/auth/session";
 import { ReviewStatus, useReviewScope, ReviewNotice } from "@/components/admin/ReviewNotice";
 import { isUnderReview } from "@/lib/c1-review";
-import { checkReviewSelection } from "@/lib/c1-review-client";
+import { checkFinancialSelection } from "@/lib/c1-review-client";
 import { payoutReviewBlockers, payoutTarget } from "@/lib/payout-review";
 import { localISODate } from "@/lib/local-date";
 import { propertyLabel } from "@/lib/property-label";
@@ -99,7 +99,7 @@ function Page() {
     auth.status === "authenticated" &&
     auth.profile?.active &&
     (auth.profile.role === "admin" || auth.profile.role === "super_admin");
-  const review = useReviewScope();
+  const review = useReviewScope("financial");
   const selectedProperty = props.data?.find((p) => p.id === chosenImpl);
   const impl = selectedProperty?.id ?? "";
   const reviewing = selectedProperty && isUnderReview(review.data, payoutTarget(selectedProperty));
@@ -125,7 +125,7 @@ function Page() {
   const remove = async (table: "payout_reservations" | "property_expenses" | "payout_transfers", id: string) => {
     if (locked || !confirm("Excluir este lançamento?")) return;
     try {
-      await checkReviewSelection([
+      await checkFinancialSelection([
         { implementationId: impl, reservationId: table === "payout_reservations" ? id : null },
       ]);
     } catch (error) {
@@ -158,15 +158,32 @@ function Page() {
         const result = await syncFn({ data: { implementationId: impl, month: selectedMonth, fresh } });
           if (!result.ok && result.reason === "under_review") {
             void review.refetch();
-            throw new Error("Vínculo em revisão. Competência ignorada.");
+            if (result.outcome !== "partial")
+              throw new Error("Vínculo em revisão. Competência ignorada.");
           }
-        if (!result.ok) throw new Error("Ficha não vinculada ao STAYO APP.");
+          if (!result.ok && result.reason === "not_linked")
+            throw new Error("Ficha não vinculada ao STAYO APP.");
         for (const key of [["payout", impl, selectedMonth], ["payout-annual", impl], ["op-movements"], ["op-tasks"], ["op-cleaning"]]) void qc.invalidateQueries({ queryKey: key });
         return result;
       }, result => setSyncResults(previous => [...previous.filter(r => r.month !== result.month), result].sort((a, b) => a.month.localeCompare(b.month))), result => ({
-          failed: result.failed > 0 || result.skippedReservations > 0,
-        detail: `${result.found} reserva(s) · ${result.imported} nova(s), ${result.updated} atualizada(s)${result.preserved ? ` · ${result.preserved} preservada(s) por falha` : ""}${result.protected ? ` · ${result.protected} protegida(s) por pagamento ou serviço concluído` : ""}${result.kept ? ` · ${result.kept} ajuste(s) manual(is) preservado(s)` : ""}${result.removed ? ` · ${result.removed} cancelada(s)/movida(s) retirada(s)` : ""}`,
-        issues: result.issues.map(i => `${i.code}: ${i.reason}`),
+          failed:
+            !result.ok ||
+            result.failed > 0 ||
+            result.skippedReservations > 0 ||
+            result.pendingReview > 0,
+          detail: `${result.found} reserva(s) · ${result.imported} nova(s), ${result.updated} atualizada(s)${result.preserved ? ` · ${result.preserved} preservada(s) para conferência` : ""}${result.protected ? ` · ${result.protected} protegida(s) por pagamento ou serviço concluído` : ""}${result.kept ? ` · ${result.kept} ajuste(s) manual(is) preservado(s)` : ""}${result.removed ? ` · ${result.removed} retirada(s) após confirmação no Guia` : ""}`,
+          issues: [
+            ...(!result.ok
+              ? ["Vínculo em revisão. Sincronização interrompida após gravações."]
+              : []),
+            ...(result.identityUpdates
+              ? [`${result.identityUpdates} atualização(ões) de identidade.`]
+              : []),
+            ...(result.reviewUpdates
+              ? [`${result.reviewUpdates} pendência(s) registrada(s).`]
+              : []),
+            ...result.issues.map((i) => `${i.code}: ${i.reason}`),
+          ],
       }));
     } finally { setSyncing(false); }
   };
@@ -188,7 +205,7 @@ function Page() {
     if (locked || !selectedProperty || !data.data) return false;
     setGenerating(true);
     try {
-      await checkReviewSelection([payoutTarget(selectedProperty)]);
+      await checkFinancialSelection([payoutTarget(selectedProperty)]);
       const snapshot = data.data;
       const owner = selectedProperty.owner_id ? await db().from("owner_records").select("name").eq("id", selectedProperty.owner_id).maybeSingle() : null;
       if (owner?.error) throw owner.error;
@@ -293,8 +310,8 @@ function Page() {
         <div className="space-y-1" role="status">
           <ReviewNotice compact />
           <p className="text-sm">
-            Apenas consulta. Sincronização, lançamentos, ajustes, relatórios e pagamentos estão
-            suspensos até a conferência do imóvel.
+            Apenas consulta neste módulo. Fechamento, relatórios e pagamentos dependem de liberação
+            financeira, mesmo após a retomada operacional.
           </p>
         </div>
       )}
@@ -471,7 +488,7 @@ function useSaver(implementationId: string, onSaved: () => void) {
     run: async (fn: () => PromiseLike<{ error: unknown }>, reset: () => void) => {
       setBusy(true);
       try {
-        await checkReviewSelection([{ implementationId }]);
+        await checkFinancialSelection([{ implementationId }]);
         const { error } = await fn();
         if (error) throw error;
         reset();

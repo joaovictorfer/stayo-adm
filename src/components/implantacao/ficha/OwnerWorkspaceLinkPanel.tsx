@@ -8,11 +8,11 @@ import { prepareOwnerWorkspace, publishOwnerWorkspace, listOwnerWorkspaceLinks, 
 import { OwnerWorkspace } from '@/components/portal/OwnerWorkspace';
 import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { isReviewError, isUnderReview } from "@/lib/c1-review";
-import { checkReviewSelection } from "@/lib/c1-review-client";
+import { checkFinancialSelection } from "@/lib/c1-review-client";
 import type { OwnerWorkspaceSnapshot } from '@/types/core';
 
 export function OwnerWorkspaceLinkPanel({ implementationId }: { implementationId:string }) {
-  const scope = useReviewScope();
+  const scope = useReviewScope("financial");
   if (scope.unavailable) return <ReviewStatus review={scope} />;
   if (isUnderReview(scope.data, { implementationId })) return <ReviewNotice />;
   // Desmontar a prévia também descarta o link local quando o imóvel muda ou entra em revisão.
@@ -31,7 +31,7 @@ function WorkspaceEditor({ implementationId }: { implementationId: string }) {
     setBusy(true);
     try {
       const result = await publish({ data: { snapshot } });
-      await checkReviewSelection([{ implementationId }]);
+      await checkFinancialSelection([{ implementationId }]);
       setToken(result.token);
       await links.refetch();
       toast.success("Portal publicado. O link anterior foi revogado.");
@@ -49,7 +49,7 @@ function WorkspaceEditor({ implementationId }: { implementationId: string }) {
   }
   async function share(action: "copy" | "open") {
     try {
-      await checkReviewSelection([{ implementationId }]);
+      await checkFinancialSelection([{ implementationId }]);
       if (action === "open") window.open(url, "_blank", "noopener,noreferrer");
       else {
         await navigator.clipboard.writeText(url);
@@ -67,7 +67,7 @@ function WorkspaceEditor({ implementationId }: { implementationId: string }) {
       <div className="flex items-start gap-3 rounded-lg bg-muted/40 p-4">
         <ShieldCheck className="size-5 shrink-0 text-primary" />
         <p className="text-sm text-muted-foreground">
-          Link de leitura válido por 90 dias. Quem receber o link poderá ver períodos e valores.
+          O link de acesso vale por 90 dias. Apenas a conta autorizada pode ver o demonstrativo.
           Confira o histórico antes de publicar. Não inclua nomes nem documentos de hóspedes.
         </p>
       </div>

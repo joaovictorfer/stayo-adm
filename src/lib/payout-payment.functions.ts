@@ -1,4 +1,4 @@
-import { assertNotUnderReview, isReviewError, readReviewScope } from "./c1-review";
+import { assertNotUnderReview, isReviewError, readFinancialScope } from "./c1-review";
 import { propertyLabel } from "@/lib/property-label";
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
@@ -10,10 +10,10 @@ import { validateReceiptDocument } from "./pdf/payout-receipt-pdf";
 import { assertPayoutPaymentReady } from "./payout-payment-readiness";
 
 async function checkPayoutScope(
-  db: Parameters<typeof readReviewScope>[0],
+  db: Parameters<typeof readFinancialScope>[0],
   implementationId: string,
 ) {
-  assertNotUnderReview(await readReviewScope(db), { implementationId });
+  assertNotUnderReview(await readFinancialScope(db), { implementationId });
 }
 
 async function assertServerPayoutReady(supabase: any, implementationId: string, competence: string) {
@@ -26,8 +26,8 @@ async function assertServerPayoutReady(supabase: any, implementationId: string, 
 const selection = z.object({ implementationId: z.string().uuid(), competence: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) });
 export const preparePayoutPayment = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth]).inputValidator(input => selection.parse(input)).handler(async ({ data, context }) => {
   setResponseHeader("Cache-Control", "no-store");
-  await assertServerPayoutReady(context.supabase, data.implementationId, data.competence);
     await checkPayoutScope(context.supabase, data.implementationId);
+    await assertServerPayoutReady(context.supabase, data.implementationId, data.competence);
   const { data: row, error } = await context.supabase.rpc("admin_prepare_payout", { p_implementation_id: data.implementationId, p_competence: data.competence });
   if (error) throw new Error(error.message);
   const request = row as unknown as PayoutPaymentRequest;
@@ -51,8 +51,8 @@ export const finalizePayoutPayment = createServerFn({ method: "POST" }).middlewa
   if (allowed !== true) throw new Error("Acesso financeiro restrito.");
   const { data: request, error } = await context.supabase.from("payout_payment_requests").select("id,implementation_id,competence,transfer_id,created_by").eq("id", data.requestId).single();
   if (error || !request || request.created_by !== context.userId) throw new Error("Repasse indisponível.");
+    await checkPayoutScope(context.supabase, request.implementation_id);
     if (request.transfer_id) {
-      await checkPayoutScope(context.supabase, request.implementation_id);
       return { transferId: request.transfer_id };
     }
   await assertServerPayoutReady(context.supabase, request.implementation_id, request.competence);
@@ -115,7 +115,8 @@ export const listPayoutReceipts = createServerFn({ method: "POST" }).middleware(
   if (error) throw new Error("Não foi possível consultar comprovantes.");
     const receipts = await Promise.all(
       rows.map(async (row) => {
-    if (!row.receipt_path) throw new Error("Comprovante ausente.");
+        if (row.receipt_path !== `${data.implementationId}/${row.id}/receipt` || !row.transfer_id)
+          throw new Error("Origem do comprovante não confirmada.");
     const { data: url, error } = await context.supabase.storage.from("payout-receipts").createSignedUrl(row.receipt_path, 300);
     if (error) throw new Error("Não foi possível abrir comprovante.");
     return { id: row.id, transferId: row.transfer_id, name: row.receipt_name ?? "Comprovante", mime: row.receipt_mime ?? "application/pdf", url: url.signedUrl };

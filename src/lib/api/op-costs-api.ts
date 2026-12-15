@@ -1,4 +1,4 @@
-import { checkReviewSelection } from "../c1-review-client";
+import { checkFinancialSelection, checkReviewSelection } from "../c1-review-client";
 import { queryOptions } from "@tanstack/react-query";
 
 import { supabase } from "../../integrations/supabase/client";
@@ -10,7 +10,12 @@ const label = (p: { code: string; nickname: string | null; condominium_name: str
 const PROJ = "implementation_projects(code, nickname, condominium_name, unit)";
 const range = (month: string) => { const [y = 2026, m = 1] = month.split("-").map(Number); const last = new Date(y, m, 0).getDate(); return [`${month}-01`, `${month}-${String(last).padStart(2, "0")}`] as const; };
 
-export type ExpenseRow = CostExpense & { description: string; category: string; taskId: string | null; receiptUrl: string | null };
+export type ExpenseRow = CostExpense & {
+  description: string;
+  category: string;
+  taskId: string | null;
+  hasReceipt: boolean;
+};
 
 export const opCostsQuery = (month: string) => queryOptions({
   queryKey: ["op-costs", month],
@@ -26,13 +31,12 @@ export const opCostsQuery = (month: string) => queryOptions({
       propertyId: r.implementation_id, propertyName: label(r.implementation_projects as never),
       team: ((r.op_task_team ?? []) as { staff_id: string; share: number; op_staff: { name: string } | null }[]).map((m) => ({ staffId: m.staff_id, name: m.op_staff?.name ?? "—", share: Number(m.share) })),
     }));
-    const paths = (e.data ?? []).map((r) => r.receipt_path).filter(Boolean) as string[];
-    const signed = paths.length ? (await supabase.storage.from("op-task-photos").createSignedUrls(paths, 3600)).data ?? [] : [];
-    const urls = new Map(signed.map((s) => [s.path, s.signedUrl]));
     const expenses: ExpenseRow[] = (e.data ?? []).map((r) => ({
       id: r.id, date: r.expense_date, amount: Number(r.amount), status: r.status as ExpenseRow["status"], description: r.description, category: r.category,
       propertyId: r.implementation_id, propertyName: label(r.implementation_projects as never), staffId: r.staff_id,
-      staffName: (r.op_staff as { name: string } | null)?.name ?? null, taskId: r.task_id, receiptUrl: r.receipt_path ? urls.get(r.receipt_path) ?? null : null,
+        staffName: (r.op_staff as { name: string } | null)?.name ?? null,
+        taskId: r.task_id,
+        hasReceipt: !!r.receipt_path,
     }));
     return { tasks, expenses };
   },
@@ -79,4 +83,22 @@ export async function deleteExpense(id: string) {
   await checkExpense(id);
   const { error } = await supabase.from("op_expenses").delete().eq("id", id);
   fail(error, "Não foi possível excluir.");
+}
+
+// Do not pre-sign an entire month or reuse a URL cached before a transition.
+export async function expenseReceipt(id: string) {
+  const { data, error } = await supabase
+    .from("op_expenses")
+    .select("implementation_id,task_id,receipt_path")
+    .eq("id", id)
+    .single();
+  if (error || !data?.receipt_path) throw new Error("Comprovante indisponível.");
+  const target = [{ implementationId: data.implementation_id, taskId: data.task_id }];
+  await checkFinancialSelection(target);
+  const result = await supabase.storage
+    .from("op-task-photos")
+    .createSignedUrl(data.receipt_path, 60);
+  if (result.error || !result.data?.signedUrl) throw new Error("Comprovante indisponível.");
+  await checkFinancialSelection(target);
+  return result.data.signedUrl;
 }

@@ -15,7 +15,20 @@ import { hasCurrentFinanceContract } from "../finance-contract-version";
 const projectId = "11111111-1111-4111-8111-111111111111";
 const propertyId = "22222222-2222-4222-8222-222222222222";
 const reservationId = "33333333-3333-4333-8333-333333333333";
-const remote = { id: reservationId, property_id: propertyId, status: "confirmed", channel: "direta", guest_name: "Titular Simulado", checkin_date: "2026-10-07", checkout_date: "2026-10-10" };
+const remote = {
+  id: reservationId,
+  reservation_code: null,
+  external_reservation_id: null,
+  is_block: false,
+  cancelled_at: null,
+  updated_at: "2026-10-05T12:00:00Z",
+  property_id: propertyId,
+  status: "confirmed",
+  channel: "direta",
+  guest_name: "Titular Simulado",
+  checkin_date: "2026-10-07",
+  checkout_date: "2026-10-10",
+};
 const statement = {
   reservation: { id: reservationId },
   property: { id: propertyId },
@@ -49,6 +62,16 @@ let transfers: any[];
 let tasks: any[];
 let remoteItems: any[];
 let malformedPage: boolean;
+const page = () => ({
+  ok: true,
+  data: {
+    meta: { request_id: "test", api_version: "v1" },
+    data: {
+      items: remoteItems,
+      page: { limit: 100, count: remoteItems.length, has_more: malformedPage, next_cursor: null },
+    },
+  },
+});
 let statementBody: Omit<typeof statement, "titular_guest"> & {
   titular_guest: Omit<typeof statement.titular_guest, "cpf" | "document" | "identity"> & {
     cpf: string | null;
@@ -95,9 +118,28 @@ async function runSync(fresh = false) {
     from: (table: string) => {
       if (table === "implementation_projects") return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: projectId, core_property_id: propertyId }, error: null }) }) }) };
       if (table === "implementation_contract_conditions") return { select: () => ({ eq: () => ({ limit: () => ({ maybeSingle: async () => ({ data: { payout_mode: "stayo" } }) }) }) }) };
-      if (table === "payout_transfers" || table === "op_tasks") return { select: () => ({ eq: () => ({ limit: async () => ({ data: table === "payout_transfers" ? transfers : tasks, error: null }) }) }) };
+      if (table === "payout_transfers" || table === "op_tasks")
+        return {
+          select: () => ({
+            eq: () => ({
+              limit: async () => ({
+                data: table === "payout_transfers" ? transfers : tasks,
+                count: table === "payout_transfers" ? transfers.length : tasks.length,
+                error: null,
+              }),
+            }),
+          }),
+        };
       return {
-        select: () => ({ eq: (_key: string, id: string) => ({ limit: async () => ({ data: rows.filter(r => r.implementation_id === id), error: null }) }) }),
+        select: () => ({
+          eq: (_key: string, id: string) => ({
+            limit: async () => ({
+              data: rows.filter((r) => r.implementation_id === id),
+              count: rows.filter((r) => r.implementation_id === id).length,
+              error: null,
+            }),
+          }),
+        }),
         update: (patch: Record<string, unknown>) =>
           matchedRow((index) => {
             rows[index] = { ...rows[index], ...patch };
@@ -136,7 +178,7 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     mocks.get.mockImplementation(async (path: string) => {
       if (path.endsWith("/statement")) return { ok: statementOk, data: { data: statementBody } };
       if (path.includes("/finance/receivables/")) return financeOk ? { ok: true, data: { data: financeBody } } : { ok: false, kind: "unavailable", status: 503 };
-      return { ok: true, data: { data: { items: remoteItems, page: { has_more: malformedPage } } } };
+      return page();
     });
   });
 
@@ -157,18 +199,28 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     expect(rows[0].gross_cents).toBe(777);
   });
 
-  it("reserva sem recebível no financeiro (404) não entra e sai do relatório", async () => {
+  it("404 financeiro preserva a reserva existente e suspende o fechamento", async () => {
     await runSync();
     expect(rows).toHaveLength(1);
     mocks.get.mockImplementation(async (path: string) => {
       if (path.endsWith("/statement")) return { ok: true, data: { data: statement } };
       if (path.includes("/finance/receivables/")) return { ok: false, kind: "not_found", status: 404 };
-      return { ok: true, data: { data: { items: remoteItems, page: { has_more: false } } } };
+      return page();
     });
-    const result = await runSync();
-    expect(rows).toHaveLength(0);
-    expect(result).toMatchObject({ removed: 1, imported: 0, found: 0 });
-    await runSync();
+    const before = structuredClone(rows[0]);
+    tasks = [{ payout_reservation_id: before.id, status: "pendente" }];
+    const result = await runSync(true);
+    expect(rows).toEqual([{ ...before, missing_amounts: ["inconsistent"] }]);
+    expect(result).toMatchObject({
+      removed: 0,
+      imported: 0,
+      found: 1,
+      reviewUpdates: 1,
+      pendingReview: 1,
+    });
+    expect(await runSync()).toMatchObject({ reviewUpdates: 0, pendingReview: 1 });
+    rows = [];
+    expect(await runSync()).toMatchObject({ imported: 0, pendingReview: 1 });
     expect(rows).toHaveLength(0);
   });
 
@@ -201,6 +253,24 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     expect(rows[0].missing_amounts).toContain("gross");
   });
 
+  it("fresh financeiro de outra reserva mantém valores e pendências anteriores", async () => {
+    await runSync();
+    rows[0].missing_amounts = ["gross"];
+    financeBody = { ...receivable(550000), reservation_id: propertyId };
+    expect(await runSync(true)).toMatchObject({ readFailures: 1, preserved: 1 });
+    expect(rows[0]).toMatchObject({
+      gross_cents: 100000,
+      missing_amounts: ["gross", "inconsistent"],
+    });
+  });
+  it("falha no recebível mantém valor legado conhecido e ajuste em fresh", async () => {
+    await runSync();
+    rows[0].gross_cents = 88000;
+    rows[0].notes = null;
+    financeOk = false;
+    expect(await runSync(true)).toMatchObject({ readFailures: 1, preserved: 1 });
+    expect(rows[0].gross_cents).toBe(88000);
+  });
   it("falha só do statement preserva CPF e aceita a leitura financeira v1.2 válida", async () => {
     await runSync();
     rows[0].guest_cpf = "52998224725";
@@ -246,7 +316,13 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
   });
   it("campo legado ausente preserva valor salvo em vez de zerar", async () => {
     await runSync(); rows[0].notes = null; const before = rows[0].gross_cents; financeOk = false;
-    mocks.get.mockImplementation(async (path: string) => path.endsWith("/statement") ? { ok: true, data: { data: { finance: { status: "unavailable" } } } } : path.includes("/finance/") ? { ok: false, kind: "unavailable" } : { ok: true, data: { data: { items: [remote], page: { has_more: false } } } });
+    mocks.get.mockImplementation(async (path: string) =>
+      path.endsWith("/statement")
+        ? { ok: true, data: { data: { finance: { status: "unavailable" } } } }
+        : path.includes("/finance/")
+          ? { ok: false, kind: "unavailable" }
+          : page(),
+    );
     await runSync(); expect(rows[0].gross_cents).toBe(before); expect(rows[0].missing_amounts).toContain("gross");
   });
 

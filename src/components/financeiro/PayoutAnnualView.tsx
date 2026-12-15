@@ -1,4 +1,4 @@
-import { checkReviewSelection } from "@/lib/c1-review-client";
+import { checkFinancialSelection } from "@/lib/c1-review-client";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -37,7 +37,7 @@ export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId }
     if (!data.data || !a) return;
     setGenerating(true);
     try {
-      await checkReviewSelection([{ implementationId: impl }]);
+      await checkFinancialSelection([{ implementationId: impl }]);
       const c = getSupabaseBrowserClient();
       const owner = ownerId && c ? await c.from("owner_records").select("name, document").eq("id", ownerId).maybeSingle() : null;
       if (owner?.error) throw owner.error;

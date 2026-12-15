@@ -26,7 +26,7 @@ const propertyName = (p: DashboardPayoutProperty) =>
 /** Painel da tela inicial: saldos de repasse do mês anterior, derivados (nunca gravados). */
 export function DashboardPayoutPanel({ properties, covers }: { properties: DashboardPayoutProperty[]; covers: Record<string, string> }) {
   const month = previousCompetence();
-  const scope = useReviewScope();
+  const scope = useReviewScope("financial");
   const excluded = payoutReviewBlockers(scope.data, properties);
   const ids = properties.filter((p) => !excluded.includes(p)).map((p) => p.id);
   const y = Number(month.slice(0, 4));

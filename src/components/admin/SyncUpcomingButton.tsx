@@ -25,6 +25,9 @@ export function SyncUpcomingButton() {
         r.skippedProjects?.length &&
           `Fichas ignoradas por vínculo em revisão — ${r.skippedProjects.join(", ")}.`,
         r.skippedReservations && `${r.skippedReservations} reserva(s) protegida(s) ignorada(s).`,
+        r.protectedProjects?.length &&
+          `Fichas com histórico protegido — ${r.protectedProjects.join(", ")}.`,
+        r.pendingReview && `${r.pendingReview} reserva(s) para revisão. Confira os repasses.`,
         r.partialProjects?.length &&
           `Fichas com processamento parcial — ${r.partialProjects.join(", ")}.`,
       ].filter(Boolean);
@@ -45,7 +48,8 @@ export function SyncUpcomingButton() {
         if (problem) {
           sessionStorage.removeItem("stayo-sync-upcoming-at");
         } else {
-          if (r.imported) toast.success(`${r.imported} reserva(s) nova(s) do Guia.`);
+          if (r.imported && !r.pendingReview)
+            toast.success(`${r.imported} reserva(s) nova(s) do Guia.`);
         }
         return;
       }
@@ -53,7 +57,7 @@ export function SyncUpcomingButton() {
         qc.invalidateQueries({ queryKey: [k] });
       const parts = [`${r.imported} nova(s)`, `${r.updated} atualizada(s)`];
       if (r.removed) parts.push(`${r.removed} removida(s) por cancelamento`);
-      if (!problem && !r.partialProjects.length)
+      if (!problem && !r.partialProjects.length && !r.pendingReview)
         toast.success(`${r.properties} imóvel(is) processado(s) · ${parts.join(", ")}.`);
       if (r.kept)
         toast.warning(

@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader, getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { isUnderReview, readReviewScope } from "./c1-review";
+import { isUnderReview, readFinancialScope } from "./c1-review";
 import { hashToken } from "./api/token-hash";
 import { amountFor, buildOrder, payerSchema } from "./charge-payments";
 
@@ -17,7 +17,7 @@ async function loadContext(token: string) {
     .eq("token_hash", await hashToken(token))
     .maybeSingle();
   if (!charge || charge.state !== "open" || charge.revoked_at || !charge.expires_at || new Date(charge.expires_at) <= new Date()) throw new Error("Link indisponível.");
-  const review = await readReviewScope(supabaseAdmin);
+  const review = await readFinancialScope(supabaseAdmin);
   if (isUnderReview(review, { implementationId: charge.implementation_id }))
     throw new Error("Link indisponível.");
   return { db: supabaseAdmin, charge };

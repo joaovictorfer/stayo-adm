@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAuthSession } from "@/lib/auth/session";
-import { getCurrentReviewScope } from "@/lib/c1-review-client";
+import { getCurrentReviewScope, getFinancialReviewScope } from "@/lib/c1-review-client";
 import type { ReviewScope } from "@/lib/c1-review";
 export { ReviewNotice, ReviewStatus } from "./ReviewNoticeBadge";
 
@@ -23,12 +23,12 @@ export function currentReview(query: ReviewQuery, enabled: boolean, authenticati
 }
 
 // Display state only. Mutations still recheck at the API and database.
-export function useReviewScope() {
+export function useReviewScope(mode: "operational" | "financial" = "operational") {
   const { status, profile } = useAuthSession();
   const enabled = status === "not_required" || (status === "authenticated" && !!profile?.active);
   const query = useQuery({
-    queryKey: ["c1-review", profile?.id, status],
-    queryFn: getCurrentReviewScope,
+    queryKey: ["c1-review", profile?.id, status, mode],
+    queryFn: mode === "financial" ? getFinancialReviewScope : getCurrentReviewScope,
     enabled,
     refetchInterval: 30_000,
     refetchOnWindowFocus: "always",

@@ -1,4 +1,4 @@
-import { checkReviewSelection } from "@/lib/c1-review-client";
+import { checkFinancialSelection } from "@/lib/c1-review-client";
 import { localISODate } from "@/lib/local-date";
 import { useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
@@ -54,11 +54,22 @@ export function PayoutPaymentPanel({ implementationId, competence, balance, comp
   const email = ownerReportEmail({ ownerName: owner.data?.name ?? payment?.request.snapshot.recipient.name ?? "", propertyName: propertyName ?? "", competence });
   const copy = async (text: string, label: string) => {
     try {
-      await checkReviewSelection([{ implementationId }]);
+      await checkFinancialSelection([{ implementationId }]);
       await navigator.clipboard.writeText(text);
       toast.success(`${label} copiado.`);
     } catch {
       toast.error("Não foi possível copiar. Confira o vínculo do imóvel.");
+    }
+  };
+  const openReceipt = async (requestId: string) => {
+    try {
+      const current = await read({ data: { implementationId, competence } });
+      const receipt = current.find((row) => row.id === requestId);
+      if (!receipt) throw new Error("Comprovante indisponível.");
+      await checkFinancialSelection([{ implementationId }]);
+      window.open(receipt.url, "_blank", "noopener,noreferrer");
+    } catch {
+      toast.error("Não foi possível abrir o comprovante. Confira o vínculo e o acesso financeiro.");
     }
   };
   const hasReceipt = (receipts.data?.length ?? 0) > 0;
@@ -124,7 +135,21 @@ export function PayoutPaymentPanel({ implementationId, competence, balance, comp
       {complete && paid && <Button className="payout-primary" disabled={generating} onClick={() => void download()}><FileDown size={17} />{generating ? "Gerando…" : hasReceipt ? "Baixar relatório final com comprovante" : "Baixar relatório final"}</Button>}
     </div>
     {receipts.isError && <p role="alert" className="mt-2 text-sm text-destructive">Acesso financeiro restrito ou comprovantes indisponíveis.</p>}
-    {hasReceipt && <div className="mt-3 grid gap-2">{receipts.data!.map(receipt => <a key={receipt.id} href={receipt.url} target="_blank" rel="noreferrer" className="admin-inline-link"><FileCheck size={16} />{receipt.name}</a>)}</div>}
+      {hasReceipt && (
+        <div className="mt-3 grid gap-2">
+          {receipts.data!.map((receipt) => (
+            <button
+              key={receipt.id}
+              type="button"
+              onClick={() => void openReceipt(receipt.id)}
+              className="admin-inline-link"
+            >
+              <FileCheck size={16} />
+              {receipt.name}
+            </button>
+          ))}
+        </div>
+      )}
 
     <Dialog open={!!payment} onOpenChange={o => { if (!o && !busy) setPayment(null); }}><DialogContent className="payout-pix-dialog"><DialogHeader className="payout-pix-header"><span className="payout-pix-heading-icon">{stage === "pix" ? <QrCode size={23} /> : stage === "receipt" ? <Upload size={23} /> : <Check size={23} />}</span><div className="min-w-0"><DialogTitle className="payout-pix-title">{stage === "pix" ? "Pagamento por Pix" : stage === "receipt" ? "Anexar comprovante" : "Repasse concluído"}</DialogTitle><DialogDescription className="payout-pix-recipient">{payment?.request.snapshot.recipient.name}</DialogDescription></div></DialogHeader>
       {payment && <div className="payout-pix-body animate-in fade-in-0 slide-in-from-bottom-2 duration-300" key={stage}>

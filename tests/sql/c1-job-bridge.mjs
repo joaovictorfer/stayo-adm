@@ -7,10 +7,17 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import ts from "typescript";
 import { createClient } from "@supabase/supabase-js";
 
 export const main = "e10184905c807ee7f941e59423ba8c401e231cc9";
+export const previous = "fafa23cb5a7847589a2e9fbc56c6f6380e488759";
+export function readSource(ref, file) {
+  return ref
+    ? execFileSync("git", ["show", ref + ":" + file], { cwd: root, encoding: "utf8" })
+    : readFileSync(join(root, file), "utf8");
+}
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const deps = createRequire(import.meta.url);
 const host = "https://job.invalid";
@@ -39,16 +46,22 @@ async function execute(tx, url, method, body) {
     if (value === "not.is.null") where.push(tx`${tx(key)} is not null`);
     else {
       assert.ok(value.startsWith("eq."));
-      where.push(tx`${tx(key)} = ${value.slice(3)}`);
+      // Keep all six fractional digits of PostgREST timestamps. The driver's
+      // JS Date encoder would otherwise truncate the optimistic version to ms.
+      where.push(
+        key === "updated_at"
+          ? tx`updated_at = ${value.slice(3)}::text::timestamptz`
+          : tx`${tx(key)} = ${value.slice(3)}`,
+      );
     }
   }
   const filter = where.reduce((a, b) => tx`${a} and ${b}`);
   if (method === "GET") {
-    const rows = await tx`select to_jsonb(r) as row from (
+    const rows = await tx`select to_jsonb(r) as row, count(*) over() as total from (
       select ${fields === "*" ? tx`*` : tx(fields.split(","))} from ${tx(table)}
-       where ${filter} order by 1 limit ${limit}
-    ) r`;
-    return rows.map((r) => r.row);
+       where ${filter} order by 1
+    ) r limit ${limit}`;
+    return { data: rows.map((r) => r.row), count: Number(rows[0]?.total ?? 0) };
   }
   assert.equal(table, "payout_reservations");
   // An accidental table-wide change in the handler must not look like a successful test.
@@ -73,18 +86,29 @@ function supabase(db, counters, operations = false) {
           assert.equal(url.origin, host);
           assert.ok(url.pathname.startsWith("/rest/v1/"));
           if (url.pathname.endsWith("c1_review_scope")) counters.scopes++;
-          if (url.pathname.endsWith("payout_reservations") && init.method !== "GET")
+          if (counters.options?.latency) await sleep(counters.options.latency);
+          const write = url.pathname.endsWith("payout_reservations") && init.method !== "GET";
+          if (write) {
             counters.writes++;
-          const rows = await db.begin(async (tx) => {
+            counters.attempts?.push(url.searchParams.get("id")?.slice(3));
+          }
+          const reply = await db.begin(async (tx) => {
             if (operations) {
               await tx`set local role authenticated`;
               await tx`select set_config('request.jwt.claim.sub',fixture_id('operations')::text,true)`;
             } else await tx`set local role service_role`;
             return execute(tx, url, init.method, init.body);
           });
-          const single = new Headers(init.headers).get("accept")?.includes("vnd.pgrst.object");
+          const rows = init.method === "GET" ? reply.data : reply;
+          if (write) counters.committed?.push(...rows.map((r) => r.id));
+          const headers = new Headers(init.headers);
+          const single = headers.get("accept")?.includes("vnd.pgrst.object");
           if (single) assert.equal(rows.length, 1);
-          return Response.json(single ? rows[0] : rows);
+          const exact = headers.get("prefer")?.includes("count=exact");
+          const range = rows.length ? "0-" + (rows.length - 1) : "*";
+          return Response.json(single ? rows[0] : rows, {
+            headers: exact ? { "Content-Range": range + "/" + reply.count } : {},
+          });
         } catch (error) {
           if (!error.severity) counters.protocol.push(error.message);
           else counters.pgErrors.push(error.code);
@@ -98,19 +122,21 @@ function supabase(db, counters, operations = false) {
 // Use TypeScript as the loader so main is read straight from its reviewed Git object.
 // The only integration seams are the database transport above, synthetic Core and the clock.
 // All modules reachable from the entry point must be local or explicitly permitted.
-function loadHandler(baseline, client, core, secret) {
+function loadHandler(ref, client, fetcher, secret) {
   class JobDate extends Date {
     constructor(...params) {
       super(...(params.length ? params : ["2026-12-15T15:00:00Z"]));
     }
   }
-  const modules = new Map([
-    ["src/lib/stayo-central/http.server", { createCentralHttp: () => core }],
-    ["src/integrations/supabase/client.server", { supabaseAdmin: client }],
-  ]);
+  const modules = new Map([["src/integrations/supabase/client.server", { supabaseAdmin: client }]]);
   const sandbox = {
     Date: JobDate,
     Request,
+    DOMException,
+    AbortSignal,
+    setTimeout,
+    clearTimeout,
+    Headers,
     Response,
     Buffer,
     URL,
@@ -122,9 +148,7 @@ function loadHandler(baseline, client, core, secret) {
     if (["zod", "node:crypto", "@tanstack/react-router"].includes(name)) return deps(name);
     assert.match(name, /^src\/[a-zA-Z0-9.\/-]+$/);
     const file = name + ".ts";
-    const source = baseline
-      ? execFileSync("git", ["show", main + ":" + file], { cwd: root, encoding: "utf8" })
-      : readFileSync(join(root, file), "utf8");
+    const source = readSource(ref, file);
     const js = ts.transpileModule(source, {
       compilerOptions: {
         module: ts.ModuleKind.CommonJS,
@@ -140,79 +164,114 @@ function loadHandler(baseline, client, core, secret) {
     runInNewContext(js, { ...sandbox, exports: out, require: requireLocal }, { filename: file });
     return out;
   }
+  // Exercise the real HTTP envelope parser from the selected revision. The VM
+  // has no ambient fetch and only the injected transport can answer requests.
+  const http = "src/lib/stayo-central/http.server";
+  const core = load(http).createCentralHttp({ token: "synthetic", fetcher });
+  modules.set(http, { createCentralHttp: () => core });
   // Do not charge Git or compilation time to either variant.
   const { syncProjectMonth } = load("src/lib/stayo-central/sync.server");
   const post = load("src/routes/api/public/jobs/sync-reservations").Route.options.server.handlers
     .POST;
-  return { syncProjectMonth, post };
+  return { syncProjectMonth, post, core };
 }
 
 function syntheticCore(stays, counters) {
   const byID = new Map(stays.map((row) => [row.id, row]));
-  const reply = (data) => ({ ok: true, data: { data } });
-  return {
-    get: async (path, _schema, params) => {
-      counters.core++;
-      if (path === "/admin/reservations") {
-        const property = params.property_id;
-        counters.projects.push(property);
-        return reply({
-          items: stays.filter((r) => r.property_id === property),
-          page: { has_more: false },
-        });
-      }
-      const match = path.match(/^\/admin\/reservations\/([a-f\d-]+)\/statement$/);
-      const row = byID.get(match?.[1] ?? path.replace(/^\/finance\/receivables\//, ""));
-      if (!row) {
-        counters.protocol.push("unexpected Core request");
-        return { ok: false, kind: "not_found" };
-      }
-      if (match)
-        return reply({
-          reservation: { id: row.id },
-          property: { id: row.property_id },
-          titular_guest: {
-            status: "resolved",
-            name: "Sintético",
-            document_visibility: "sensitive_scope",
-            document_status: "non_cpf_document",
-            cpf: null,
-            document: "SYNTHETIC",
-            identity: { version: 1, source: "reservation", source_id: row.id },
-          },
-        });
+  const meta = { request_id: "synthetic", api_version: "v1" };
+  const headers = { "x-api-version": "v1", "x-request-id": meta.request_id };
+  const reply = (data) => Response.json({ data, meta }, { headers });
+  return async (input, init) => {
+    counters.core++;
+    if (counters.options?.latency) await sleep(counters.options.latency);
+    const url = new URL(input);
+    const path = url.pathname.replace(/^\/api\/v1/, "");
+    if (init.method !== "GET" || url.origin !== "https://guia.stayogramado.com.br") {
+      counters.protocol.push("unexpected Core method or origin");
+      return new Response(null, { status: 400 });
+    }
+    if (path === "/admin/reservations") {
+      const property = url.searchParams.get("property_id");
+      counters.projects.push(property);
+      const limit = Number(url.searchParams.get("limit"));
+      if (limit !== 100 || url.searchParams.has("cursor"))
+        counters.protocol.push("unexpected page");
+      const items = stays
+        .filter((r) => r.property_id === property)
+        .map((row, i) => ({
+          id: row.id,
+          property_id: row.property_id,
+          channel: row.channel,
+          reservation_code: null,
+          external_reservation_id: null,
+          guest_name: null,
+          checkin_date: row.checkin_date,
+          checkout_date: row.checkout_date,
+          updated_at: new Date(Date.UTC(2026, 11, 15, 12, 0, 0, 999 - i)).toISOString(),
+          status: counters.options?.cancel === row.id ? "cancelled" : "confirmed",
+          cancelled_at: counters.options?.cancel === row.id ? "2026-12-14T12:00:00Z" : null,
+          is_block: false,
+        }));
+      const count = items.length + Number(counters.options?.badCount === property);
+      return reply({ items, page: { limit, count, has_more: false, next_cursor: null } });
+    }
+    const match = path.match(/^\/admin\/reservations\/([a-f\d-]+)\/statement$/);
+    const row = byID.get(match?.[1] ?? path.replace(/^\/finance\/receivables\//, ""));
+    if (!row) {
+      counters.protocol.push("unexpected Core request");
+      return new Response(null, { status: 400 });
+    }
+    if (match)
       return reply({
-        reservation_id: row.id,
-        financial_completeness: "complete",
-        field_status: {
-          gross: "known",
-          cleaning: "confirmed_zero",
-          channel_commission: "confirmed_zero",
+        reservation: { id: row.id },
+        property: { id: row.property_id },
+        titular_guest: {
+          status: "resolved",
+          name: "Sintético",
+          document_visibility: "sensitive_scope",
+          document_status: "non_cpf_document",
+          cpf: null,
+          document: "SYNTHETIC",
+          identity: { version: 1, source: "reservation", source_id: row.id },
         },
-        values: {
-          gross: { cents: row.amount },
-          cleaning: { cents: 0 },
-          channel_commission: { cents: 0 },
-        },
-        missing_fields: [],
-        direct_payout: { payout_status: "not_applicable" },
       });
-    },
+    if (counters.options?.missingReceivable === row.id)
+      return Response.json(
+        { error: { code: "not_found" }, meta },
+        {
+          status: 404,
+          headers,
+        },
+      );
+    return reply({
+      reservation_id: row.id,
+      financial_completeness: "complete",
+      field_status: {
+        gross: "known",
+        cleaning: "confirmed_zero",
+        channel_commission: "confirmed_zero",
+      },
+      values: {
+        gross: { cents: row.amount },
+        cleaning: { cents: 0 },
+        channel_commission: { cents: 0 },
+      },
+      missing_fields: [],
+      direct_payout: { payout_status: "not_applicable" },
+    });
   };
 }
 
-export function job(db, baseline, stays) {
+export function job(db, ref, stays) {
   const counters = {};
   const secret = randomUUID();
-  const { post } = loadHandler(
-    baseline,
-    supabase(db, counters),
-    syntheticCore(stays, counters),
-    secret,
-  );
+  const { post } = loadHandler(ref, supabase(db, counters), syntheticCore(stays, counters), secret);
   const path = host + "/api/public/jobs/sync-reservations";
-  return async () => {
+  return async (options = {}) => {
     Object.assign(counters, {
+      options,
+      attempts: [],
+      committed: [],
       calls: 0,
       scopes: 0,
       writes: 0,
@@ -236,7 +295,8 @@ export function job(db, baseline, stays) {
 }
 
 /** Exercise the monthly writer as operations. Run only inside the harness transaction. */
-export async function operationsMonth(db, baseline, stays, project) {
+export async function operationsMonth(db, ref, stays, project) {
+  const baseline = ref === main;
   const counters = {
     calls: 0,
     scopes: 0,
@@ -247,8 +307,12 @@ export async function operationsMonth(db, baseline, stays, project) {
     pgErrors: [],
   };
   const client = supabase(db, counters, true);
-  const core = syntheticCore(stays, counters);
-  const { syncProjectMonth } = loadHandler(baseline, client, core, randomUUID());
+  const { syncProjectMonth, core } = loadHandler(
+    ref,
+    client,
+    syntheticCore(stays, counters),
+    randomUUID(),
+  );
   const visibility = await client
     .from("payout_transfers")
     .select("competence")

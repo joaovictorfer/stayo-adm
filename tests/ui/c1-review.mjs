@@ -47,10 +47,11 @@ window.mode='pending';
 const blocked={active:true,implementation_ids:["local","other"],core_property_ids:["core","other-core"],reservation_ids:["stay"],task_ids:[],central_reservation_ids:[]};
 const off={active:false,implementation_ids:[],core_property_ids:[],reservation_ids:[],task_ids:[],central_reservation_ids:[]};
 export const getCurrentReviewScope=async()=>{
- if(window.mode==='pending') await new Promise(resolve=>window.release=resolve);
+ if(window.mode==='pending') await (window.ready??=new Promise(resolve=>window.release=resolve));
  if(window.mode==='error') throw new Error('Simulação');
  return window.mode==='blocked'?blocked:off;
 };
+export const getFinancialReviewScope=getCurrentReviewScope;
 const forbid=()=>{window.effects++;throw new Error("Unexpected side effect")};
 window.effects=0;
 export const createFileRoute=()=>x=>x, Link=({children})=>children,useServerFn=f=>f;
@@ -62,7 +63,7 @@ export const useBoardTasks=()=>({rows:[],pending:false}),kindLabel={},taskDone=(
 export const listImplementationCoverUrls=async()=>({});
 const rows={data:[],error:null,select:()=>rows,in:()=>rows,eq:()=>rows,gte:()=>rows,lte:()=>rows};
 export const supabase={from:()=>rows},getSupabaseBrowserClient=()=>supabase;
-export const checkReviewSelection=forbid,toggleReservationPreparation=forbid,assignRoutine=forbid,markDirty=forbid,scheduleCleaning=forbid,syncCentralReservations=forbid,downloadConsolidatedPayoutPdfs=forbid,payoutPdfDocument=forbid,payoutPdfBalance=forbid,payoutPdfSplit=forbid,appLinkAvailability=forbid,searchAppProperties=forbid,linkAppProperty=forbid;
+export const checkFinancialSelection=forbid,checkReviewSelection=forbid,toggleReservationPreparation=forbid,assignRoutine=forbid,markDirty=forbid,scheduleCleaning=forbid,syncCentralReservations=forbid,downloadConsolidatedPayoutPdfs=forbid,payoutPdfDocument=forbid,payoutPdfBalance=forbid,payoutPdfSplit=forbid,appLinkAvailability=forbid,searchAppProperties=forbid,linkAppProperty=forbid;
 `;
 const out = await build({
   stdin: { contents: fixture, resolveDir: process.cwd(), loader: "jsx" },

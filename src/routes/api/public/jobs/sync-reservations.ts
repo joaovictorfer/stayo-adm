@@ -39,7 +39,7 @@ export const Route = createFileRoute("/api/public/jobs/sync-reservations")({
             ...result,
             issueCount: issues.length,
             ok: result.status === "completed",
-            partial: result.status === "contained" || result.status === "degraded",
+            partial: result.status !== "completed" && !outage,
           },
           { status: outage ? 503 : 200, headers: { "Cache-Control": "private, no-store" } },
         );

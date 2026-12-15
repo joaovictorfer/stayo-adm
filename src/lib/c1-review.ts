@@ -53,18 +53,20 @@ export function readExternalScope(db: { rpc: unknown }): Promise<ReviewScope> {
   return readScope(db, "c1_external_scope");
 }
 
+// Operational resumption never authorizes an export. Missing RPCs are not a release.
+export function readFinancialScope(db: { rpc: unknown }): Promise<ReviewScope> {
+  return readScope(db, "c1_financial_scope");
+}
+
+type ScopeRpc = "c1_review_scope" | "c1_external_scope" | "c1_financial_scope";
+
 function hasExactPair(ids: string[]) {
   return ids.length === 2 && ids[0] !== ids[1];
 }
 
-async function readScope(
-  db: { rpc: unknown },
-  name: "c1_review_scope" | "c1_external_scope",
-): Promise<ReviewScope> {
+async function readScope(db: { rpc: unknown }, name: ScopeRpc): Promise<ReviewScope> {
   const client = db as {
-    rpc(
-      name: "c1_review_scope" | "c1_external_scope",
-    ): PromiseLike<{ data: unknown; error: unknown }>;
+    rpc(name: ScopeRpc): PromiseLike<{ data: unknown; error: unknown }>;
   };
   let denied = false;
   try {

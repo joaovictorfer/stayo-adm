@@ -1,4 +1,4 @@
-import { checkReviewSelection } from "../c1-review-client";
+import { checkPayoutExport } from "../c1-review-client";
 import { assertPayoutSelectionComplete } from "../payout-review";
 import type { ConsolidatedPdfInput } from "./payout-consolidated-pdf";
 import officialLogo from "../../assets/stayo-logo-white.png.asset.json";
@@ -44,14 +44,36 @@ function reportTargets(
   ];
 }
 
+/** The database validates the ownership of these persisted references, including
+ * expenses and transfers. A missing ID can never authorize an export. */
+function reportReferences(
+  project: string,
+  code: string,
+  report: Pick<PayoutPdfInput, "reservations" | "expenses" | "transfers">,
+  receipts: { id: string }[] = [],
+) {
+  const keys = (rows: object[]) =>
+    rows?.map((row) => ("id" in row && typeof row.id === "string" ? row.id : ""));
+  return {
+    project,
+    code,
+    reservations: keys(report.reservations),
+    expenses: keys(report.expenses),
+    transfers: keys(report.transfers),
+    receipts: keys(receipts),
+  };
+}
+
 export async function downloadPayoutPdf(
   implementationId: string,
   input: Omit<PayoutPdfInput, "palette" | "assets">,
   coverUrl?: string | null,
-  receipts: { name: string; mime: string; url: string }[] = [],
+  receipts: { id: string; name: string; mime: string; url: string }[] = [],
 ) {
   const targets = reportTargets(implementationId, input.reservations);
-  await checkReviewSelection(targets);
+  await checkPayoutExport(targets, [
+    reportReferences(implementationId, input.propertyCode, input, receipts),
+  ]);
   const [logo, body, heading, signature] = await Promise.all([bytes(officialLogo.url), bytes(bodyFont.url), bytes(headingFont.url), loadDefaultPayoutSignature()]);
   let cover: Uint8Array | undefined;
   if (coverUrl) {
@@ -70,7 +92,9 @@ export async function downloadPayoutPdf(
   const report = await generatePayoutPdf({ ...input, signature, palette, assets: { logo, bodyFont: body, headingFont: heading, ...(cover ? { cover } : {}) } });
   const attachments = await Promise.all(receipts.map(async receipt=>({ ...receipt, bytes:await bytes(receipt.url) })));
   const pdf = attachments.length ? await appendPayoutReceipts(report, attachments, palette.navy) : report;
-  await checkReviewSelection(targets);
+  await checkPayoutExport(targets, [
+    reportReferences(implementationId, input.propertyCode, input, receipts),
+  ]);
   const url = URL.createObjectURL(new Blob([new Uint8Array(pdf)], { type: "application/pdf" }));
   const anchor = document.createElement("a"); anchor.href = url;
   anchor.download = `STAYO-Repasse-${input.property.replace(/[^\p{L}\p{N}]+/gu, "-")}-${input.competence}.pdf`;
@@ -81,11 +105,11 @@ export async function downloadAnnualPayoutPdf(
   input: Omit<import("./payout-annual-pdf").AnnualPdfInput, "palette" | "assets">,
 ) {
   const targets = reportTargets(implementationId, input.reservations);
-  await checkReviewSelection(targets);
+  await checkPayoutExport(targets, [reportReferences(implementationId, input.propertyCode, input)]);
   const { generateAnnualPayoutPdf } = await import("./payout-annual-pdf");
   const [logo, body, heading, signature] = await Promise.all([bytes(officialLogo.url), bytes(bodyFont.url), bytes(headingFont.url), loadDefaultPayoutSignature()]);
   const pdf = await generateAnnualPayoutPdf({ ...input, signature, palette: printPalette(), assets: { logo, bodyFont: body, headingFont: heading } });
-  await checkReviewSelection(targets);
+  await checkPayoutExport(targets, [reportReferences(implementationId, input.propertyCode, input)]);
   const url = URL.createObjectURL(new Blob([new Uint8Array(pdf)], { type: "application/pdf" }));
   const anchor = document.createElement("a"); anchor.href = url;
   anchor.download = `Informe-anual-${input.year}-${input.property.replace(/[^\p{L}\p{N}]+/gu, "-")}.pdf`;
@@ -104,7 +128,10 @@ export async function downloadConsolidatedPayoutPdfs(
   const sections = batches.flatMap((batch) => batch.properties);
   assertPayoutSelectionComplete(ids, sections);
   const targets = sections.flatMap((property) => reportTargets(property.id, property.reservations));
-  await checkReviewSelection(targets);
+  await checkPayoutExport(
+    targets,
+    sections.map((property) => reportReferences(property.id, property.code, property)),
+  );
   const { generateConsolidatedPayoutPdf } = await import("./payout-consolidated-pdf");
   const [logo, body, heading, signature] = await Promise.all([bytes(officialLogo.url), bytes(bodyFont.url), bytes(headingFont.url), loadDefaultPayoutSignature()]);
   const palette = printPalette();
@@ -122,7 +149,10 @@ export async function downloadConsolidatedPayoutPdfs(
       pdf,
     });
   }
-  await checkReviewSelection(targets);
+  await checkPayoutExport(
+    targets,
+    sections.map((property) => reportReferences(property.id, property.code, property)),
+  );
   for (const { fileLabel, pdf } of prepared) {
     const url = URL.createObjectURL(new Blob([new Uint8Array(pdf)], { type: "application/pdf" }));
     const anchor = document.createElement("a");

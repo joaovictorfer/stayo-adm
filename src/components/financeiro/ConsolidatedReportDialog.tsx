@@ -1,6 +1,6 @@
 import { ReviewStatus, useReviewScope, ReviewNotice } from "@/components/admin/ReviewNotice";
 import { isReviewError, isUnderReview } from "@/lib/c1-review";
-import { checkReviewSelection } from "@/lib/c1-review-client";
+import { checkFinancialSelection } from "@/lib/c1-review-client";
 import {
   assertPayoutSelectionComplete,
   payoutReviewBlockers,
@@ -62,7 +62,7 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
   const [generating, setGenerating] = useState(false);
   const [edits, setEdits] = useState<ConsolidatedEdits>({ hidden: [], overrides: {}, extras: [] });
   const selected = properties.filter(p => ids.includes(p.id));
-  const review = useReviewScope();
+  const review = useReviewScope("financial");
   const blocked = payoutReviewBlockers(review.data, selected);
   const importRows = allImportRows.filter((row) => ids.includes(row.id));
   const skipped = importRows.filter((row) => row.status === "skipped");
@@ -108,7 +108,7 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
     setSaving(true);
     try {
       assertPayoutSelectionComplete(ids, selected);
-      await checkReviewSelection(selected.map(payoutTarget));
+      await checkFinancialSelection(selected.map(payoutTarget));
       const [, last] = range(month);
       const { error } = await db().from("property_expenses").insert(selected.map((p, i) => ({ implementation_id: p.id, occurred_on: last, category: "implantacao", description: deduction.desc.trim() || "Taxa de implantação", amount_cents: shares[i] ?? 0, charged_to_owner: true })).filter(r => r.amount_cents > 0));
       if (error) throw error;
@@ -131,7 +131,7 @@ export function ConsolidatedReportDialog({ open, onOpenChange, properties, initi
     if (!data.data || issuingBlocked) return;
     setGenerating(true);
     try {
-      await checkReviewSelection(selected.map(payoutTarget));
+      await checkFinancialSelection(selected.map(payoutTarget));
       const { downloadConsolidatedPayoutPdfs } = await import("@/lib/pdf/payout-download");
       const batches = payoutReportBatches(data.data, edits, format);
       await downloadConsolidatedPayoutPdfs(ids, month, batches, format);

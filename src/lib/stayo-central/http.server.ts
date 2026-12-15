@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { missingReservationEnvelope } from "./contracts";
 import { CENTRAL_BASE_URL, type CentralFilters, type CentralResource, type CentralResult, type CentralFailure, listEnvelope, filtersSchema, referenceSchema } from "./contracts";
 export interface HttpOptions { token?: string; baseUrl?: string; fetcher?: typeof fetch; wait?: (ms:number)=>Promise<void>; random?: ()=>number; now?: ()=>number; timeoutMs?: number; log?: (entry:{ endpoint:string; status:number|null; attempt:number; requestId:string|null; kind:string })=>void }
 export function createCentralHttp(options: HttpOptions) {
@@ -20,6 +21,14 @@ export function createCentralHttp(options: HttpOptions) {
    if(!response.ok){
     const status=response.status;const kind=status===401?"unauthorized":status===403?"forbidden":status===404?"not_found":status===429?"rate_limited":status>=500?"unavailable":"invalid_response";
     const ra=response.headers.get("Retry-After");const parsedDelay=ra===null?null:/^\d+$/.test(ra)?Number(ra)*1000:Date.parse(ra)-now();const delay=parsedDelay!==null&&Number.isFinite(parsedDelay)?Math.max(0,parsedDelay):null;
+        if (
+          status === 404 &&
+          response.headers.get("X-Api-Version") === "v1" &&
+          rid &&
+          /^\/admin\/reservations\/[0-9a-f-]{36}$/.test(path) &&
+          (await confirmsMissing(response, rid, timeoutMs - (now() - attemptStarted)))
+        )
+          return { ...failure(kind, status, rid), confirmedMissing: true };
     void response.body?.cancel().catch(()=>{});options.log?.({endpoint:path.replace(/[0-9a-f-]{36}/g,":id"),status,attempt,requestId:rid,kind});
     if(attempt<3&&(status>=500||status===429)) {const backoff=500*2**(attempt-1)+Math.floor(random()*250);const pause=Math.max(backoff,delay??0);if(pause>15000||now()-operationStarted+pause>=50000)return failure(kind,status,rid,pause);await wait(pause);continue;}
     return failure(kind,status,rid,delay);
@@ -45,4 +54,24 @@ export function createCentralHttp(options: HttpOptions) {
   }return failure("pagination");
  }
  return {get,pages};
+}
+
+// Uma página 404 do proxy ou um 404 financeiro não confirmam ausência operacional.
+async function confirmsMissing(response: Response, requestId: string, remaining: number) {
+  if (remaining <= 0) return false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const payload = await Promise.race([
+      response.json(),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), remaining);
+      }),
+    ]);
+    const result = missingReservationEnvelope.safeParse(payload);
+    return result.success && result.data.meta.request_id === requestId;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }

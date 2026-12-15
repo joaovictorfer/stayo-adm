@@ -1,4 +1,4 @@
-import { assertNotUnderReview, isReviewError, readReviewScope } from "./c1-review";
+import { assertNotUnderReview, isReviewError, readFinancialScope } from "./c1-review";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { createServerFn } from "@tanstack/react-start";
@@ -34,7 +34,7 @@ async function checkExpense(
   db: SupabaseClient<Database>,
   expense: z.infer<typeof operationalExpenseSchema>["data"],
 ) {
-  const scope = await readReviewScope(db);
+  const scope = await readFinancialScope(db);
   if (!scope.active) return;
   const unavailable = () =>
     new Error("Vínculo em revisão. Confira a origem da despesa antes do envio.");
@@ -74,7 +74,7 @@ async function checkExpense(
   ) {
     throw unavailable();
   }
-  assertNotUnderReview(await readReviewScope(db), {
+  assertNotUnderReview(await readFinancialScope(db), {
     implementationId: data.id,
     corePropertyId: data.core_property_id,
     taskId,

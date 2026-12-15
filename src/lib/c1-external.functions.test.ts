@@ -100,7 +100,7 @@ beforeEach(() => {
   );
   auth.supabase.rpc.mockImplementation((name: string) => {
     if (name === "has_admin_role") return reply(true);
-    if (name === "c1_review_scope") return reply(active);
+    if (name === "c1_financial_scope") return reply(active);
     throw new Error("RPC fora da simulação");
   });
   admin.rpc.mockImplementation((name: string) => {
@@ -134,7 +134,7 @@ describe("C1 no portal de repasses", () => {
     const mixed = { ...snapshot(free), months: [{ reservations: [{ id: id(5) }] }] };
     await expect(call(publishOwnerWorkspace, { snapshot: mixed })).rejects.toThrow(REVIEW_MESSAGE);
     expect(auth.supabase.rpc.mock.calls.map(([name]) => name)).not.toContain(
-      "admin_publish_owner_workspace",
+      "admin_publish_owner_workspace_v12",
     );
   });
 
@@ -157,7 +157,7 @@ describe("C1 no portal de repasses", () => {
       reply(
         name === "has_admin_role"
           ? true
-          : name === "admin_publish_owner_workspace"
+          : name === "admin_publish_owner_workspace_v12"
             ? id(13)
             : active,
       ),
@@ -169,7 +169,7 @@ describe("C1 no portal de repasses", () => {
       id: id(13),
     });
     expect(
-      auth.supabase.rpc.mock.calls.filter(([name]) => name === "admin_publish_owner_workspace"),
+      auth.supabase.rpc.mock.calls.filter(([name]) => name === "admin_publish_owner_workspace_v12"),
     ).toHaveLength(1);
   });
 
@@ -181,12 +181,12 @@ describe("C1 no portal de repasses", () => {
       await expect(call(revealOwnerGuestCpf, { token, reservationId })).resolves.toBeNull();
     }
     expect(auth.supabase.rpc.mock.calls.map(([name]) => name)).toEqual([
-      "owner_workspace_for_account",
+      "owner_workspace_for_account_v12",
     ]);
     expect(admin.rpc).toHaveBeenCalledWith("c1_external_scope");
   });
 
-  it("projeta os mesmos valores por conta e link sem transportar campos pessoais legados", async () => {
+  it("restringe os valores à conta e recusa um snapshot antigo retornado pela RPC de link", async () => {
     const old = {
       ...snapshot(free),
       history: [
@@ -237,49 +237,85 @@ describe("C1 no portal de repasses", () => {
     auth.supabase.from.mockReturnValue(records({ role: "coproprietario" }));
     auth.supabase.rpc.mockReturnValue(reply(old));
     const fromAccount = await call(readAccountOwnerWorkspace, { implementationId: free });
-    const fromLink = await call(readOwnerWorkspace, { token });
+    await expect(call(readOwnerWorkspace, { token, linkVersion: 12 })).rejects.toThrow(
+      "conferir o acesso",
+    );
     expect(fromAccount).toMatchObject({
       months: [{ reservations: [{ total: 100, stayo: 20, owner: 80 }] }],
       history: [{ title: "Atualização", status: "registrado" }],
     });
-    expect(fromLink).toEqual({ ...(fromAccount as object), coverUrl: null });
-    expect(JSON.stringify(fromLink)).not.toContain("PRIVATE-MARKER");
-    expect(JSON.stringify(fromLink)).not.toMatch(/guestName|cpfMasked|guest_document/);
+    expect(JSON.stringify(fromAccount)).not.toContain("PRIVATE-MARKER");
+    expect(JSON.stringify(fromAccount)).not.toMatch(/guestName|cpfMasked|guest_document/);
   });
 
   it("mantém os acessos externos em espera durante a retomada operacional", async () => {
     auth.supabase.from.mockReturnValue(records({ role: "titular" }));
     auth.supabase.rpc.mockReturnValue(reply(snapshot(id(2))));
-    resolveLink.mockReturnValue(reply(snapshot(id(2))));
+    resolveLink.mockReturnValue(reply(null));
     admin.rpc.mockImplementation((name: string) => {
       if (name === "c1_review_scope") return reply(inactiveScope);
       if (name === "c1_external_scope") return reply(active);
       throw new Error("Não deve assinar ou servir a capa");
     });
     await expect(call(readAccountOwnerWorkspace, { implementationId: id(2) })).resolves.toBeNull();
-    await expect(call(readOwnerWorkspace, { token })).resolves.toBeNull();
+    await expect(call(readOwnerWorkspace, { token, linkVersion: 12 })).resolves.toBeNull();
     expect(admin.rpc).not.toHaveBeenCalledWith("c1_review_scope");
     expect(admin.storage.from).not.toHaveBeenCalled();
   });
 
-  it("evita assinar capa por link em revisão e falha fechado com escopo ilegível", async () => {
-    resolveLink.mockReturnValue(reply(snapshot(id(1))));
+  it("pede autenticação sem encaminhar o token, assinar capa ou usar o serviço privilegiado", async () => {
+    resolveLink.mockReturnValue(reply({ authenticationRequired: true }));
     await expect(call(readOwnerWorkspace, { token })).resolves.toBeNull();
-    admin.rpc.mockReturnValueOnce(reply(null));
-    await expect(call(readOwnerWorkspace, { token })).rejects.toThrow(REVIEW_UNAVAILABLE);
+    expect(resolveLink).not.toHaveBeenCalled();
+    await expect(call(readOwnerWorkspace, { token, linkVersion: 12 })).resolves.toEqual({
+      authenticationRequired: true,
+    });
+    expect(resolveLink).toHaveBeenCalledWith("owner_workspace_resolve_v12", {
+      p_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    expect(resolveLink.mock.calls[0]?.[1].p_hash).not.toEqual(token);
+    expect(admin.rpc).not.toHaveBeenCalled();
     expect(admin.storage.from).not.toHaveBeenCalled();
+    resolveLink.mockReturnValue(reply({ authenticationRequired: true, amount: 123 }));
+    await expect(call(readOwnerWorkspace, { token, linkVersion: 12 })).rejects.toThrow(
+      "conferir o acesso",
+    );
   });
 
-  it("reconfere o estado externo antes de liberar e só permite acesso quando livre", async () => {
-    resolveLink.mockReturnValue(reply(snapshot(id(1))));
-    const off = reply(inactiveScope);
-    admin.rpc
-      .mockReturnValueOnce(off)
-      .mockReturnValueOnce(reply(null))
-      .mockReturnValueOnce(reply(active));
-    await expect(call(readOwnerWorkspace, { token })).resolves.toBeNull();
-    admin.rpc.mockReturnValueOnce(off).mockReturnValueOnce(reply(null)).mockReturnValueOnce(off);
-    await expect(call(readOwnerWorkspace, { token })).resolves.toMatchObject(snapshot(id(1)));
+  it("recusa respostas da conta com projeto divergente, escopo indisponível ou papel restrito", async () => {
+    auth.supabase.from.mockReturnValue(records({ role: "representante_legal" }));
+    await expect(call(readAccountOwnerWorkspace, { implementationId: free })).resolves.toBeNull();
+    expect(auth.supabase.rpc).not.toHaveBeenCalled();
+    auth.supabase.from.mockReturnValue(records({ role: "titular" }));
+    auth.supabase.rpc
+      .mockReturnValueOnce(reply(snapshot(id(1))))
+      .mockReturnValueOnce(reply(snapshot(free)));
+    await expect(call(readAccountOwnerWorkspace, { implementationId: free })).resolves.toBeNull();
+    admin.rpc.mockReturnValueOnce(reply(null));
+    await expect(call(readAccountOwnerWorkspace, { implementationId: free })).rejects.toThrow(
+      REVIEW_UNAVAILABLE,
+    );
+  });
+
+  it("não tenta RPCs legadas com banco anterior", async () => {
+    const missing = { data: null, error: { code: "PGRST202" } };
+    resolveLink.mockReturnValue(missing);
+    auth.supabase.from.mockReturnValue(records({ role: "titular" }));
+    auth.supabase.rpc.mockReturnValue(missing);
+    await expect(call(readOwnerWorkspace, { token, linkVersion: 12 })).rejects.toThrow(
+      "conferir o acesso",
+    );
+    await expect(call(readAccountOwnerWorkspace, { implementationId: free })).rejects.toThrow(
+      "consultar o portal",
+    );
+    expect(resolveLink.mock.calls.map(([name]) => name)).toEqual(["owner_workspace_resolve_v12"]);
+    expect(auth.supabase.rpc.mock.calls.map(([name]) => name)).toEqual([
+      "owner_workspace_for_account_v12",
+    ]);
+    await expect(call(publishOwnerWorkspace, { snapshot: snapshot(free) })).rejects.toThrow();
+    expect(auth.supabase.rpc.mock.calls.map(([name]) => name)).not.toContain(
+      "admin_publish_owner_workspace",
+    );
   });
 });
 
