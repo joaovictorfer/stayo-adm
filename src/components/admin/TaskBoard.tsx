@@ -1,3 +1,5 @@
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { isUnderReview } from "@/lib/c1-review";
 import { localISODate } from "@/lib/local-date";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -32,6 +34,7 @@ export function useBoardTasks() {
 
 export function TaskBoard({ mode }: { mode: "tarefas" | "manutencao" }) {
   const { rows: all, pending, adminError, coreError } = useBoardTasks();
+  const review = useReviewScope();
   const [status, setStatus] = useState<Status>("abertas");
   const [kind, setKind] = useState("todos");
   const [q, setQ] = useState("");
@@ -51,6 +54,11 @@ export function TaskBoard({ mode }: { mode: "tarefas" | "manutencao" }) {
     <span className="min-w-0"><b className="block truncate text-sm">{t.title}</b>
       <small className="flex items-center gap-1 truncate text-[var(--admin-muted)]">{t.scheduledTime && <><Clock3 className="h-3 w-3" />{t.scheduledTime} · </>}{t.propertyName ?? "Sem imóvel"} · {kindLabel(t.kind)}{t.responsibleName ? ` · ${t.responsibleName}` : ""}</small></span>
     <span className="flex flex-wrap gap-2">
+        {isUnderReview(review.data, {
+          implementationId: t.implementationId,
+          corePropertyId: t.propertyId,
+          taskId: t.id,
+        }) && <ReviewNotice compact />}
       <AdminStatusBadge tone="neutral">{t.source === "admin" ? "Admin" : "STAYO APP"}</AdminStatusBadge>
       <AdminStatusBadge tone={taskDone(t) ? "success" : late(t) ? "warning" : "info"}>{taskDone(t) ? (/cancel/i.test(t.status) ? "Cancelada" : "Concluída") : late(t) ? "Atrasada" : t.status === "em_andamento" ? "Em andamento" : "Em aberto"}</AdminStatusBadge>
     </span>
@@ -60,7 +68,14 @@ export function TaskBoard({ mode }: { mode: "tarefas" | "manutencao" }) {
     <div className="space-y-5">
       <AdminPageHeader eyebrow="Operação" title={mode === "tarefas" ? "Tarefas" : "Manutenção"}
         description={mode === "tarefas" ? "Rotinas de limpeza, vistoria e apoio por imóvel. Tarefas do Admin são editáveis; as do STAYO APP seguem em leitura." : "Chamados e reparos dos imóveis."}
-        actions={<Button onClick={() => openTask(null)}><Plus className="size-4" />Nova tarefa</Button>} />
+        actions={
+          <Button disabled={review.unavailable} onClick={() => openTask(null)}>
+            <Plus className="size-4" />
+            Nova tarefa
+          </Button>
+        }
+      />
+      <ReviewStatus review={review} />
       <div className="portfolio-metrics">
         <PortfolioMetric icon={ListChecks} value={pending ? "—" : base.filter((t) => !taskDone(t)).length} label="Em aberto" tone="info" />
         <PortfolioMetric icon={AlertTriangle} value={pending ? "—" : base.filter(late).length} label="Atrasadas" tone="warning" />

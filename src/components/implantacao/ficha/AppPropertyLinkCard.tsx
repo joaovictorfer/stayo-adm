@@ -1,3 +1,5 @@
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { isUnderReview } from "@/lib/c1-review";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -9,6 +11,7 @@ import { compareProperty, type AppPropertyCandidate } from "../../../lib/stayo-c
 import type { ImplementationProject } from "../../../types/core";
 
 const MSG: Record<string, string> = {
+  under_review: "Vínculo em revisão. Vinculação temporariamente indisponível.",
   forbidden: "Você não tem permissão para consultar o STAYO APP.",
   not_configured: "Integração com o STAYO APP ainda não configurada.",
   connection_disabled: "A busca será liberada quando a conexão com o STAYO APP for homologada.",
@@ -20,10 +23,21 @@ const failMsg = (k: string) => MSG[k] ?? "Não foi possível consultar o STAYO A
 
 export function AppPropertyLinkCard({ implementation }: { implementation: ImplementationProject }) {
   const qc = useQueryClient();
+  const review = useReviewScope();
+  const held = isUnderReview(review.data, {
+    implementationId: implementation.id,
+    corePropertyId: implementation.corePropertyId,
+  });
+  const heldCandidate = (corePropertyId: string) => isUnderReview(review.data, { corePropertyId });
   const availFn = useServerFn(appLinkAvailability);
   const searchFn = useServerFn(searchAppProperties);
   const linkFn = useServerFn(linkAppProperty);
-  const avail = useQuery({ queryKey: ["app-link-availability"], queryFn: () => availFn(), staleTime: 60_000, enabled: !implementation.corePropertyId });
+  const avail = useQuery({
+    queryKey: ["app-link-availability"],
+    queryFn: () => availFn(),
+    staleTime: 60_000,
+    enabled: !review.unavailable && !held && !implementation.corePropertyId,
+  });
   const [query, setQuery] = useState(`${implementation.condominiumName ?? ""} ${implementation.unit ?? ""}`.trim());
   const [state, setState] = useState<{ phase: "idle" | "searching" | "results" | "error"; items: AppPropertyCandidate[]; error?: string }>({ phase: "idle", items: [] });
   const [picked, setPicked] = useState<AppPropertyCandidate | null>(null);
@@ -34,6 +48,16 @@ export function AppPropertyLinkCard({ implementation }: { implementation: Implem
   const box = "rounded-[var(--radius-card)] border bg-white p-4 sm:p-5";
   const border = { borderColor: "var(--stayo-border)" };
 
+  if (review.unavailable) return <ReviewStatus review={review} />;
+  if (held)
+    return (
+      <section className={box} style={border}>
+        <ReviewNotice compact />
+        <p className="mt-1 text-sm text-muted-foreground">
+          A vinculação está temporariamente indisponível.
+        </p>
+      </section>
+    );
   if (implementation.corePropertyId) {
     return (
       <section className={box} style={border}>
@@ -54,7 +78,7 @@ export function AppPropertyLinkCard({ implementation }: { implementation: Implem
   const rows = picked ? compareProperty({ condominium: implementation.condominiumName, unit: implementation.unit, address: implementation.address }, picked) : [];
   const diffs = rows.filter((r) => r.differs).length;
   const confirm = async () => {
-    if (!picked) return;
+    if (!picked || heldCandidate(picked.id)) return;
     setSaving(true); setLinkError(null);
     try {
       const r = await linkFn({ data: { implementationId: implementation.id, corePropertyId: picked.id, acknowledged: ack } });
@@ -78,14 +102,23 @@ export function AppPropertyLinkCard({ implementation }: { implementation: Implem
           {state.phase === "error" && <p className="text-sm text-[var(--stayo-danger,#b42318)]">{state.error}</p>}
           {state.phase === "results" && !state.items.length && <p className="text-sm text-[var(--stayo-ink-muted)]">Nenhum imóvel encontrado no STAYO APP com essa busca.</p>}
           {state.phase === "results" && state.items.map((c) => (
-            <button key={c.id} type="button" onClick={() => { setPicked(c); setAck(false); setLinkError(null); }}
+              <button
+                key={c.id}
+                type="button"
+                disabled={heldCandidate(c.id)}
+                onClick={() => {
+                  setPicked(c);
+                  setAck(false);
+                  setLinkError(null);
+                }}
               className="rounded-lg border p-3 text-left" style={{ borderColor: picked?.id === c.id ? "var(--stayo-navy)" : "var(--stayo-border)" }}>
               <p className="font-medium">{c.name ?? "Sem nome"} {c.code ? `· ${c.code}` : ""}</p>
               <p className="text-xs text-[var(--stayo-ink-muted)]">{[c.address, c.city].filter(Boolean).join(" · ")}</p>
+                {heldCandidate(c.id) && <ReviewNotice compact />}
               {c.linkedToCode && <p className="mt-1 text-xs font-medium text-[var(--stayo-danger,#b42318)]">Já vinculado à ficha {c.linkedToCode}</p>}
             </button>
           ))}
-          {picked && (
+          {picked && !heldCandidate(picked.id) && (
             <div className="rounded-lg border p-3" style={border}>
               <div className="grid grid-cols-[auto_1fr_1fr] gap-x-3 gap-y-1 text-sm">
                 <span /><span className="text-xs font-semibold">Ficha</span><span className="text-xs font-semibold">STAYO APP</span>

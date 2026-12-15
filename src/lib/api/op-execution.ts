@@ -1,7 +1,9 @@
+import { checkReviewSelection } from "../c1-review-client";
 import { queryOptions } from "@tanstack/react-query";
 
 import { supabase } from "../../integrations/supabase/client";
-import { base64ToBlob } from "../image-compress";
+import { atomicOperation } from "./c1-operations";
+import { uploadChecklistPhoto } from "../c1-assets.functions";
 import { blockerMessage, validateTeam } from "../op-execution-rules";
 
 /** Execução operacional no Admin (Fase 3): equipe, checklist, fotos, início e conclusão. */
@@ -77,36 +79,62 @@ export const opExecutionQuery = (taskId: string) => queryOptions({
 
 export async function saveTeam(taskId: string, team: { staff_id: string; share: number; is_lead: boolean }[]) {
   const problem = validateTeam(team); if (problem) throw new Error(problem);
-  const del = await supabase.from("op_task_team").delete().eq("task_id", taskId);
-  fail(del.error, "Não foi possível salvar a equipe.");
-  if (team.length) { const { error } = await supabase.from("op_task_team").insert(team.map((m) => ({ ...m, task_id: taskId }))); fail(error, "Não foi possível salvar a equipe."); }
+  await checkReviewSelection([{ taskId }]);
+  const error = await atomicOperation("c1_save_team", {
+    p_task: taskId,
+    p_team: team,
+    p_assign: false,
+  });
+  fail(error, "Não foi possível salvar a equipe.");
 }
 
 /** Troca o modelo do checklist; recusa se algum item já foi marcado, para não perder execução. */
 export async function applyTemplate(taskId: string, templateId: string | null, hasProgress: boolean) {
   if (hasProgress) throw new Error("O checklist já tem itens marcados; não é possível trocar o modelo.");
-  const del = await supabase.from("op_task_checklist").delete().eq("task_id", taskId);
-  fail(del.error, "Não foi possível trocar o checklist.");
-  await supabase.from("op_tasks").update({ checklist_template_id: templateId }).eq("id", taskId);
-  if (!templateId) return;
-  const { data, error } = await supabase.from("op_checklist_template_items").select("area, label, requires_photo, sort_order").eq("template_id", templateId).order("sort_order");
-  fail(error, "Não foi possível ler o modelo.");
-  if (data?.length) { const ins = await supabase.from("op_task_checklist").insert(data.map((d) => ({ ...d, task_id: taskId }))); fail(ins.error, "Não foi possível copiar o checklist."); }
+  await checkReviewSelection([{ taskId }]);
+  const error = await atomicOperation("c1_apply_template", {
+    p_task: taskId,
+    p_template: templateId,
+  });
+  if (error?.message?.includes("checklist_em_uso"))
+    throw new Error("O checklist já tem registros de execução. Atualize a tarefa.");
+  fail(error, "Não foi possível trocar o checklist.");
+}
+
+async function checkItem(itemId: string, expectedTask?: string) {
+  const { data, error } = await supabase
+    .from("op_task_checklist")
+    .select("task_id")
+    .eq("id", itemId)
+    .single();
+  if (error || !data || (expectedTask && data.task_id !== expectedTask)) {
+    throw new Error("Não foi possível conferir a tarefa do item.");
+  }
+  await checkReviewSelection([{ taskId: data.task_id }]);
+  return data.task_id;
 }
 
 export async function toggleItem(itemId: string, checked: boolean, by: string) {
-  const { error } = await supabase.from("op_task_checklist").update({ checked_at: checked ? new Date().toISOString() : null, checked_by: checked ? by : null }).eq("id", itemId);
+  const taskId = await checkItem(itemId);
+  const { error } = await supabase
+    .from("op_task_checklist")
+    .update({
+      checked_at: checked ? new Date().toISOString() : null,
+      checked_by: checked ? by : null,
+    })
+    .eq("id", itemId)
+    .eq("task_id", taskId)
+    .select("id")
+    .single();
   fail(error, "Não foi possível marcar o item.");
 }
 export async function uploadItemPhoto(taskId: string, itemId: string, base64: string) {
-  const path = `${taskId}/${itemId}/${crypto.randomUUID()}.jpg`;
-  const up = await supabase.storage.from("op-task-photos").upload(path, base64ToBlob(base64), { contentType: "image/jpeg" });
-  if (up.error) throw new Error("Não foi possível enviar a foto.");
-  const { error } = await supabase.from("op_task_checklist").update({ photo_path: path }).eq("id", itemId);
-  fail(error, "Não foi possível registrar a foto.");
+  await checkItem(itemId, taskId);
+  await uploadChecklistPhoto({ data: { taskId, itemId, base64 } });
 }
 export async function setTaskStatus(taskId: string, status: "em_andamento" | "concluida" | "pendente", items: { checked_at: string | null; requires_photo: boolean; photo_path: string | null }[]) {
   if (status === "concluida") { const m = blockerMessage(items); if (m) throw new Error(m); }
+  await checkReviewSelection([{ taskId }]);
   const { error } = await supabase.from("op_tasks").update({ status }).eq("id", taskId);
   fail(error, "Não foi possível atualizar a tarefa.");
 }

@@ -1,3 +1,5 @@
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { isUnderReview } from "@/lib/c1-review";
 import { PayoutAdjustmentsHistory } from "../components/implantacao/ficha/PayoutAdjustmentsHistory";
 import { isPropertyOperating } from '@/lib/property-operation';
 import { AppPropertyLinkCard } from "../components/implantacao/ficha/AppPropertyLinkCard";
@@ -231,6 +233,12 @@ function ImplementationDetailPage() {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, [id, qcVis]);
   const implementation = query.data;
+  const review = useReviewScope();
+  const underReview = isUnderReview(review.data, {
+    implementationId: id,
+    corePropertyId: implementation?.corePropertyId,
+  });
+  const registrationLocked = underReview || review.isPending || review.isError;
   const draftQuery = useQuery({
     queryKey: ["opportunity-draft-state", id],
     queryFn: () => getOpportunityDraftState(id),
@@ -454,7 +462,9 @@ function ImplementationDetailPage() {
         <ErrorRows onRetry={() => void query.refetch()} />
       ) : !implementation ? (
         <NotFoundPanel message="Implantação não encontrada" />
-      ) : wizardStep ? (
+      ) : wizardStep && review.isPending ? (
+        <ReviewStatus review={review} />
+      ) : wizardStep && !registrationLocked ? (
         <OpportunityJourney
           implementation={implementation}
           step={wizardStep}
@@ -538,14 +548,20 @@ function ImplementationDetailPage() {
               <Button
                 size="sm"
                 className="size-10 min-h-10 px-0 sm:w-auto sm:px-3"
-                disabled={resuming}
+                disabled={resuming || registrationLocked}
                 onClick={() => void resumeRegistration()}
               >
                 <Pencil /> <span className="sr-only sm:not-sr-only">{resuming ? "Abrindo…" : draftQuery.data?.isDraft ? "Continuar cadastro" : "Editar cadastro"}</span>
               </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="icon" className="size-10" aria-label="Mais ações">
+                  <Button
+                    disabled={registrationLocked}
+                    variant="outline"
+                    size="icon"
+                    className="size-10"
+                    aria-label="Mais ações"
+                  >
                     <MoreHorizontal />
                   </Button>
                 </DropdownMenuTrigger>
@@ -575,6 +591,8 @@ function ImplementationDetailPage() {
             </div>
           </header>
 
+          {underReview && <ReviewNotice />}
+          <ReviewStatus review={review} />
           <FichaNav
             current={section}
             onChange={goSection}
@@ -594,7 +612,19 @@ function ImplementationDetailPage() {
                   const rows: SheetRow[] = [
                     { section: "proposta", label: "Comercial", status: latestProposal ? `Proposta v${latestProposal.version} ${proposalStatusLabel[latestProposal.status].toLowerCase()}` : "Proposta não criada", tone: !latestProposal ? "muted" : latestProposal.status === "draft" ? "warn" : "ok" },
                     { section: "proposta", label: "Contrato", status: contractStageLabel[currentContractStage()], tone: "muted" },
-                    { section: "imovel", label: "Imóvel", status: propertyPendencyCount ? `${propertyPendencyCount} ${propertyPendencyCount === 1 ? "pendência" : "pendências"} em aberto` : "Dados principais completos", tone: propertyPendencyCount ? "warn" : "ok" },
+                    {
+                      section: "imovel",
+                      label: "Imóvel",
+                      status: review.unavailable
+                        ? "Vínculo a conferir"
+                        : underReview
+                          ? "Vínculo em revisão"
+                          : propertyPendencyCount
+                            ? `${propertyPendencyCount} ${propertyPendencyCount === 1 ? "pendência" : "pendências"} em aberto`
+                            : "Dados principais completos",
+                      tone:
+                        review.unavailable || underReview || propertyPendencyCount ? "warn" : "ok",
+                    },
                     { section: "implantacao", label: "Implantação", status: itemsQuery.isPending || inventoryQ.isPending ? "—" : items.length ? `${done} de ${items.length} ${items.length === 1 ? "item concluído" : "itens concluídos"}` : inventoryTotal ? `Inventário: ${inventoryAnswered} de ${inventoryTotal} respondidos` : "Sem itens", tone: items.length ? (readiness.pendingBlockers ? "danger" : done === items.length ? "ok" : "progress") : inventoryTotal ? (inventoryAnswered === inventoryTotal ? "ok" : "progress") : "muted" },
                     { section: "proprietario", label: "Proprietário", status: !implementation.ownerName ? "Não informado" : intakeSubmitted ? "Cadastro recebido" : "Cadastro aguardando", tone: !implementation.ownerName ? "warn" : intakeSubmitted ? "ok" : "warn" },
                   ];
@@ -604,7 +634,14 @@ function ImplementationDetailPage() {
                         <NextStepCard action={action} onGo={goSection} />
                         <JourneyCard status={implementation.status} />
                         <div id="portal-owner-panel">
-                          <OwnerPortalPanel implementationId={implementation.id} ownerId={implementation.ownerId} ownerName={implementation.ownerName ?? null} hideSubmission />
+                          {!registrationLocked && (
+                            <OwnerPortalPanel
+                              implementationId={implementation.id}
+                              ownerId={implementation.ownerId}
+                              ownerName={implementation.ownerName ?? null}
+                              hideSubmission
+                            />
+                          )}
                         </div>
                         <ReadinessCountersCard
                           loading={inventoryQ.isPending}
@@ -634,7 +671,7 @@ function ImplementationDetailPage() {
                               }
                               changeStatus.mutate(status);
                             }}
-                            pending={changeStatus.isPending}
+                                pending={changeStatus.isPending || registrationLocked}
                           />
                         </Collapsible>
                         </div>
@@ -718,7 +755,9 @@ function ImplementationDetailPage() {
                 <div className="flex flex-col gap-4">
                   <PropertyHistory implementationId={implementation.id} property={propertyName} code={implementation.code} defaultPhase={implementation.status === 'ativo' ? 'operacao' : 'implantacao'} />
                   <Collapsible title="Etapas da implantação" summary="Preparação e conclusão das etapas">
-                    <ImplementationTimeline implementationId={implementation.id} />
+                    <fieldset disabled={registrationLocked} className="min-w-0">
+                      <ImplementationTimeline implementationId={implementation.id} />
+                    </fieldset>
                   </Collapsible>
                   <Collapsible
                     title="Avançado"

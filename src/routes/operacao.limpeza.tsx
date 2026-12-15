@@ -1,3 +1,5 @@
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { isUnderReview } from "@/lib/c1-review";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BedDouble, Brush, CheckCircle2, Sparkles, TriangleAlert, UserRound } from "lucide-react";
@@ -34,6 +36,7 @@ type Filter = "todos" | CleaningState;
 
 function CleaningPage() {
   const today = localISODate();
+  const review = useReviewScope();
   const qc = useQueryClient();
   const board = useQuery(cleaningBoardQuery(today));
   const staff = useQuery(opStaffQuery());
@@ -45,21 +48,50 @@ function CleaningPage() {
     onSuccess: () => { toast.success("Profissional vinculado."); refresh(); }, onError: (e) => toast.error((e as Error).message) });
 
   const rows = board.data?.rows ?? [];
-  const count = (s: CleaningState) => rows.filter((r) => r.status.state === s).length;
-  const shown = useMemo(() => [...(filter === "todos" ? rows : rows.filter((r) => r.status.state === filter))]
-    .sort((a, b) => order[a.status.state] - order[b.status.state] || a.property.localeCompare(b.property)), [rows, filter]);
+  const held = (implementationId: string, taskId?: string) =>
+    isUnderReview(review.data, { implementationId, taskId });
+  const count = (s: CleaningState) =>
+    review.unavailable ? "—" : rows.filter((r) => !held(r.id) && r.status.state === s).length;
+  const shown = useMemo(
+    () =>
+      [
+        ...(filter === "todos"
+          ? rows
+          : rows.filter(
+              (r) =>
+                !isUnderReview(review.data, { implementationId: r.id }) &&
+                r.status.state === filter,
+            )),
+      ].sort(
+        (a, b) =>
+          order[a.status.state] - order[b.status.state] || a.property.localeCompare(b.property),
+      ),
+    [rows, filter, review.data],
+  );
   const open = board.data?.open ?? [];
-  const unassigned = open.filter((r) => !r.staffId).length;
+  const unassigned = open.filter((r) => !r.staffId && !held(r.implementationId, r.id)).length;
   const activeStaff = (staff.data ?? []).filter((s) => s.active);
 
   return <div className="space-y-5">
     <AdminPageHeader eyebrow="Operação" title="Limpeza dos imóveis" description="Marque o que está limpo ou sujo. Cada saída de hóspede gera uma limpeza; sem nova reserva, o imóvel segue pronto." actions={<SyncUpcomingButton />} />
-    <div className="portfolio-metrics">
+      <ReviewStatus review={review} />
+      <div className="portfolio-metrics">
       <PortfolioMetric icon={Sparkles} value={count("pronto")} label="Prontos" tone="success" />
       <PortfolioMetric icon={Brush} value={count("sujo")} label="Sujos" tone={count("sujo") ? "warning" : "success"} />
       <PortfolioMetric icon={BedDouble} value={count("ocupado")} label="Ocupados" tone="info" />
-      <PortfolioMetric icon={UserRound} value={unassigned} label="Rotinas sem profissional" tone={unassigned ? "warning" : "success"} />
+        <PortfolioMetric
+          icon={UserRound}
+          value={review.unavailable ? "—" : unassigned}
+          label="Rotinas sem profissional"
+          tone={unassigned ? "warning" : "success"}
+        />
     </div>
+      {rows.some((row) => held(row.id)) && (
+        <p role="status" className="text-sm text-[var(--admin-warning)]">
+          Os indicadores excluem os imóveis em revisão. Consulte os registros no filtro Todos. A
+          marcação de limpeza e a atribuição de equipe estão suspensas nesses imóveis.
+        </p>
+      )}
     <ModuleTabs value={filter} onChange={setFilter} options={[
       { value: "todos", label: `Todos (${rows.length})` }, { value: "sujo", label: `Sujos (${count("sujo")})` },
       { value: "pronto", label: `Prontos (${count("pronto")})` }, { value: "ocupado", label: `Ocupados (${count("ocupado")})` },
@@ -70,10 +102,17 @@ function CleaningPage() {
       : shown.length === 0 ? <div className="admin-panel"><AdminEmptyState icon={Sparkles} title="Nenhum imóvel nesta situação" description="Troque o filtro para ver os demais." /></div>
       : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{shown.map((r) => {
           const info = stateInfo[r.status.state];
+            const readOnly = review.unavailable || held(r.id, r.next?.id);
           return <article key={r.id} className="admin-panel flex flex-col gap-3 p-4">
             <header className="flex items-start justify-between gap-2">
               <div className="min-w-0"><h2 className="truncate font-[var(--stayo-font-display)] text-base">{r.property}</h2><small className="text-xs text-[var(--admin-muted)]">{r.code}</small></div>
-              <AdminStatusBadge tone={info.tone}>{info.label}</AdminStatusBadge>
+                  {review.unavailable ? (
+                    <span>A conferir</span>
+                  ) : readOnly ? (
+                    <ReviewNotice compact />
+                  ) : (
+                    <AdminStatusBadge tone={info.tone}>{info.label}</AdminStatusBadge>
+                  )}
             </header>
             <dl className="grid grid-cols-2 gap-2 text-xs">
               <div><dt className="text-[var(--admin-muted)]">Última limpeza</dt><dd className="font-medium">{dm(r.status.lastCleaning)}</dd></div>
@@ -82,8 +121,26 @@ function CleaningPage() {
               <div><dt className="text-[var(--admin-muted)]">Próxima limpeza</dt><dd className="font-medium">{r.next ? `${dm(r.next.dueDate)}${r.next.staffName ? ` · ${r.next.staffName}` : ""}` : "—"}</dd></div>
             </dl>
             <div className="mt-auto flex gap-2">
-              <Button size="sm" className="flex-1" onClick={() => setCleaning(r)}><CheckCircle2 className="size-4" />Marcar limpo</Button>
-              {r.status.state !== "sujo" && <Button size="sm" variant="outline" disabled={dirty.isPending} onClick={() => dirty.mutate(r.id)}><TriangleAlert className="size-4" />Sujo</Button>}
+                  <Button
+                    size="sm"
+                    className="flex-1"
+                    disabled={readOnly}
+                    onClick={() => setCleaning(r)}
+                  >
+                    <CheckCircle2 className="size-4" />
+                    Marcar limpo
+                  </Button>
+                  {r.status.state !== "sujo" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={readOnly || dirty.isPending}
+                      onClick={() => dirty.mutate(r.id)}
+                    >
+                      <TriangleAlert className="size-4" />
+                      Sujo
+                    </Button>
+                  )}
             </div>
           </article>;
         })}</div>}
@@ -96,8 +153,24 @@ function CleaningPage() {
       {open.length === 0 ? <p className="p-4 text-sm text-[var(--admin-muted)]">Nenhuma limpeza em aberto. Novas reservas geram a limpeza do dia da saída automaticamente.</p>
         : <div className="divide-y divide-[var(--admin-border)]">{open.map((t) => <div key={t.id} className="grid grid-cols-[3.25rem_minmax(0,1fr)] items-center gap-3 px-4 py-3 sm:grid-cols-[3.25rem_minmax(0,1fr)_14rem]">
             <strong className={`text-sm tabular-nums ${t.dueDate < today ? "text-[var(--admin-danger)]" : "text-[var(--admin-primary)]"}`}>{dm(t.dueDate)}</strong>
-            <span className="min-w-0"><b className="block truncate text-sm">{t.property}</b><small className="block truncate text-[var(--admin-muted)]">{t.fromReservation ? "Saída de hóspede" : "Limpeza solicitada"}{t.amount != null ? ` · ${t.amount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}` : ""}{t.dueDate < today ? " · atrasada" : ""}</small></span>
-            <select aria-label={`Profissional da limpeza de ${t.property} em ${dm(t.dueDate)}`} className="admin-input col-span-2 h-10 px-3 text-sm sm:col-span-1" value={t.staffId ?? ""} disabled={assign.isPending}
+                <span className="min-w-0">
+                  <b className="block truncate text-sm">{t.property}</b>
+                  {held(t.implementationId, t.id) && <ReviewNotice compact />}
+                  <small className="block truncate text-[var(--admin-muted)]">
+                    {t.fromReservation ? "Saída de hóspede" : "Limpeza solicitada"}
+                    {t.amount != null
+                      ? ` · ${t.amount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`
+                      : ""}
+                    {t.dueDate < today ? " · atrasada" : ""}
+                  </small>
+                </span>
+                <select
+                  aria-label={`Profissional da limpeza de ${t.property} em ${dm(t.dueDate)}`}
+                  className="admin-input col-span-2 h-10 px-3 text-sm sm:col-span-1"
+                  value={t.staffId ?? ""}
+                  disabled={
+                    review.unavailable || assign.isPending || held(t.implementationId, t.id)
+                  }
               onChange={(e) => assign.mutate({ id: t.id, staffId: e.target.value })}>
               <option value="">Sem profissional</option>
               {activeStaff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}

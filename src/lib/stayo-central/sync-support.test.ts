@@ -13,8 +13,42 @@ describe("integridade e concorrência da busca", () => {
   });
   it("interrompe no limite de 20 páginas em vez de aceitar lista truncada", async () => {
     let page = 0;
-    const get = vi.fn(async () => { page++; return { ok: true, data: { data: { items: [{ id: String(page) }], page: { has_more: true, next_cursor: String(page) } } } }; });
-    await expect(listAll({ get }, "reservations")).rejects.toThrow("limite de páginas");
+    const property_id = "55555555-5555-4555-8555-555555555555";
+    const get = vi.fn(async () => {
+      page++;
+      const item = {
+        id: "55555555-5555-4555-8555-" + String(page).padStart(12, "0"),
+        updated_at: new Date(Date.UTC(2026, 9, 15) - page).toISOString(),
+        reservation_code: null,
+        external_reservation_id: null,
+        guest_name: null,
+        property_id,
+        status: "confirmed",
+        cancelled_at: null,
+        is_block: false,
+        checkin_date: "2026-11-01",
+        checkout_date: "2026-11-02",
+        channel: "direta",
+      };
+      return {
+        ok: true,
+        data: {
+          meta: { request_id: "test", api_version: "v1" },
+          data: {
+            items: [item],
+            page: {
+              count: 1,
+              limit: 1,
+              has_more: true,
+              next_cursor: Buffer.from(item.updated_at + "|" + item.id).toString("base64url"),
+            },
+          },
+        },
+      };
+    });
+    await expect(listAll({ get }, "reservations", { property_id, limit: "1" })).rejects.toThrow(
+      "limite de páginas",
+    );
     expect(get).toHaveBeenCalledTimes(20);
   });
   it("rejeita reserva ou cursor repetido e paginação sem continuação", () => {

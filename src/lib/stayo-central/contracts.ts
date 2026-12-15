@@ -19,7 +19,63 @@ export const querySchema = z.object({ resource: centralResourceSchema, filters: 
 export const detailSchema = z.object({ resource: centralResourceSchema, id: z.string().uuid(), checkin: z.boolean().default(false) }).strict().refine(d => !d.checkin || d.resource === "reservations", "Check-in belongs to reservations");
 export const errorKinds = ["not_configured", "connection_disabled", "not_found", "ambiguous_link", "unlinked", "invalid_origin", "unauthorized", "forbidden", "rate_limited", "unavailable", "timeout", "network", "invalid_response", "pagination", "contract_pending"] as const;
 export type CentralErrorKind = typeof errorKinds[number];
-export interface CentralFailure { ok: false; kind: CentralErrorKind; status: number | null; requestId: string | null; retryAfterMs: number | null }
+export interface CentralFailure {
+  ok: false;
+  kind: CentralErrorKind;
+  status: number | null;
+  requestId: string | null;
+  retryAfterMs: number | null;
+  confirmedMissing?: true;
+}
 export interface CentralSuccess<T> { ok: true; data: T; requestId: string | null; status: number }
 export type CentralResult<T> = CentralSuccess<T> | CentralFailure;
-export const messages: Record<CentralErrorKind,string> = { not_configured:"Integração ainda não configurada", connection_disabled:"Conexão autenticada desativada; homologação pendente.", not_found:"Recurso não encontrado na origem.", ambiguous_link:"Vínculo ambíguo ou divergente. Consulta restrita.", unlinked:"Imóvel sem vínculo operacional autorizado.", invalid_origin:"Origem da API fora da configuração oficial.", unauthorized:"Autenticação rejeitada. Verifique ativação, validade ou revogação da credencial.", forbidden:"Permissão insuficiente. Consulta não será repetida.", rate_limited:"Limite de consultas atingido. Aguarde antes de tentar novamente.", unavailable:"API temporariamente indisponível; valores não foram substituídos.", timeout:"A API não respondeu no prazo.", network:"Falha de comunicação com a API.", invalid_response:"Resposta incompatível com o contrato validado.", pagination:"Paginação inconsistente. Rodada não concluída.", contract_pending:"Contrato específico pendente de validação." };
+export const messages: Record<CentralErrorKind, string> = {
+  not_configured: "Integração ainda não configurada",
+  connection_disabled: "Conexão autenticada desativada; homologação pendente.",
+  not_found: "Recurso não encontrado na origem.",
+  ambiguous_link: "Vínculo ambíguo ou divergente. Consulta restrita.",
+  unlinked: "Imóvel sem vínculo operacional autorizado.",
+  invalid_origin: "Origem da API fora da configuração oficial.",
+  unauthorized: "Autenticação rejeitada. Verifique ativação, validade ou revogação da credencial.",
+  forbidden: "Permissão insuficiente. Consulta não será repetida.",
+  rate_limited: "Limite de consultas atingido. Aguarde antes de tentar novamente.",
+  unavailable: "API temporariamente indisponível; valores não foram substituídos.",
+  timeout: "A API não respondeu no prazo.",
+  network: "Falha de comunicação com a API.",
+  invalid_response: "Resposta incompatível com o contrato validado.",
+  pagination: "Paginação inconsistente. Rodada não concluída.",
+  contract_pending: "Contrato específico pendente de validação.",
+};
+
+// Projeção da lista do Guia, baseada em api-v1/serializers e api-v1/pagination.
+// Campos de identidade abaixo são consumidos somente no servidor interno.
+const coreTimestamp = z
+  .string()
+  .datetime({ offset: true })
+  .regex(/T\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/)
+  .refine((v) => Number.isFinite(Date.parse(v)));
+
+export const syncReservationSchema = z
+  .object({
+    id: z.string().uuid().toLowerCase(),
+    property_id: z.string().uuid().toLowerCase(),
+    status: z.enum(["confirmed", "pending", "cancelled", "in_progress", "finished"]),
+    cancelled_at: coreTimestamp.nullable(),
+    is_block: z.boolean(),
+    updated_at: coreTimestamp,
+    checkin_date: z.string().date(),
+    checkout_date: z.string().date(),
+    guest_name: z.string().nullable(),
+    reservation_code: z.string().nullable(),
+    external_reservation_id: z.string().nullable(),
+    channel: z.string().nullable(),
+  })
+  .refine((r) => r.checkout_date > r.checkin_date && (!r.cancelled_at || r.status === "cancelled"));
+
+export const syncReservationList = listEnvelope(syncReservationSchema);
+export type SyncReservation = z.infer<typeof syncReservationSchema>;
+
+export const missingReservationEnvelope = z.object({
+  error: z.object({ code: z.literal("not_found") }),
+  meta: metaSchema,
+});

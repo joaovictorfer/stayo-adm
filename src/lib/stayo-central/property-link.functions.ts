@@ -1,3 +1,4 @@
+import { isReviewError, isUnderReview, readReviewScope } from "../c1-review";
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
@@ -5,7 +6,16 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { CentralErrorKind } from "./contracts";
 import type { AppPropertyCandidate } from "./property-link";
 
-type Failure = { ok: false; kind: CentralErrorKind | "linked_elsewhere" | "needs_ack" | "same_already" | "not_ready" };
+type Failure = {
+  ok: false;
+  kind:
+    | CentralErrorKind
+    | "linked_elsewhere"
+    | "needs_ack"
+    | "same_already"
+    | "not_ready"
+    | "under_review";
+};
 const fail = (kind: Failure["kind"]): Failure => ({ ok: false, kind });
 
 /** Mesmo gate dos demais leitores: só administradores; consumidor fica desligado até a homologação. */
@@ -65,6 +75,7 @@ export const linkAppProperty = createServerFn({ method: "POST" }).middleware([re
     setResponseHeader("Cache-Control", "no-store");
     const r = await consumerFor(context);
     if ("error" in r) return r.error!;
+    if (isUnderReview(await readReviewScope(context.supabase), data)) return fail("under_review");
     const { adminPropertySchema, providerEnvelope } = await import("./provider-contracts");
     // Relê o imóvel na origem: nunca grava um id que o APP não confirmou agora.
     const res: any = await r.http!.get(`/admin/properties/${data.corePropertyId}`, providerEnvelope(adminPropertySchema));
@@ -78,8 +89,28 @@ export const linkAppProperty = createServerFn({ method: "POST" }).middleware([re
     const differences = compareProperty({ condominium: project.condominium_name, unit: project.unit, address: project.address }, cand).filter((x) => x.differs).length;
     const decision = decideLink({ currentCoreId: project.core_property_id, candidateId: cand.id, linkedToOtherCode: cand.linkedToCode, differences, acknowledged: data.acknowledged });
     if (!decision.ok) return fail(decision.reason);
-    const { error: upErr } = await context.supabase.from("implementation_projects").update({ core_property_id: cand.id }).eq("id", data.implementationId);
+    const scope = await readReviewScope(context.supabase);
+    if (
+      isUnderReview(scope, {
+        implementationId: project.id,
+        corePropertyId: project.core_property_id,
+      }) ||
+      isUnderReview(scope, { corePropertyId: cand.id })
+    ) {
+      return fail("under_review");
+    }
+    // Compare the previous link too. A stale dialog cannot replace a newer decision.
+    const mutation = context.supabase
+      .from("implementation_projects")
+      .update({ core_property_id: cand.id })
+      .eq("id", project.id);
+    const expected = project.core_property_id
+      ? mutation.eq("core_property_id", project.core_property_id)
+      : mutation.is("core_property_id", null);
+    const { error: upErr, data: changed } = await expected.select("id").maybeSingle();
+    if (isReviewError(upErr)) return fail("under_review");
     if (upErr) return fail(upErr.code === "23505" ? "linked_elsewhere" : "forbidden");
+    if (!changed) return fail("linked_elsewhere");
     await context.supabase.from("audit_logs").insert({ actor_id: context.userId, event: "core.property_linked", entity_type: "implementation", entity_id: data.implementationId, metadata: { differences } });
     return { ok: true as const };
   });

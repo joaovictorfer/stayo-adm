@@ -35,7 +35,16 @@ function MeuDiaPage() {
   const today = new Date(); const end = new Date(); end.setDate(end.getDate() + (range === "hoje" ? 0 : 6));
   const from = new Date(); from.setDate(from.getDate() - 3); // inclui atrasadas recentes
   const key = ["meu-dia", token, range];
-  const q = useQuery({ queryKey: key, queryFn: () => getMyDay({ data: { token, from: iso(range === "hoje" ? from : today), to: iso(end) } }), retry: false });
+  const q = useQuery({
+    queryKey: key,
+    queryFn: () =>
+      getMyDay({ data: { token, from: iso(range === "hoje" ? from : today), to: iso(end) } }),
+    retry: false,
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
+  });
   const refresh = () => qc.invalidateQueries({ queryKey: ["meu-dia", token] });
   const status = useMutation({ mutationFn: (v: { taskId: string; status: "em_andamento" | "concluida" }) => setMyTaskStatus({ data: { token, ...v } }), onSuccess: (_, v) => { toast.success(v.status === "concluida" ? "Tarefa concluída" : "Tarefa iniciada"); void refresh(); }, onError: (e: Error) => toast.error(e.message) });
   const tasks = (q.data?.tasks ?? []).filter((t) => range === "semana" || t.dueDate === iso(today) || t.status !== "concluida");

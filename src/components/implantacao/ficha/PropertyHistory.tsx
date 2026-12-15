@@ -1,3 +1,5 @@
+import { useReviewScope } from "@/components/admin/ReviewNotice";
+import { isUnderReview } from "@/lib/c1-review";
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
@@ -16,6 +18,8 @@ import { PropertyTimelineChecklist } from './PropertyTimelineChecklist';
 const icons = { implantacao: Building2, reserva: CalendarDays, compra: ShoppingBag, manutencao: Wrench, higienizacao: Sparkles, vistoria: ClipboardCheck, ocorrencia: Flag };
 const initialFilters: HistoryFilters = { search: '', phase: '', category: '', status: '', from: '', to: '', ascending: false };
 export function PropertyHistory({ implementationId, defaultPhase, property, code }: { implementationId: string; defaultPhase: 'implantacao' | 'operacao'; property: string; code: string }) {
+  const review = useReviewScope();
+  const locked = review.unavailable || isUnderReview(review.data, { implementationId });
   const read = useServerFn(readPropertyHistory);
   const save = useServerFn(recordPropertyHistory);
   const qc = useQueryClient();
@@ -34,7 +38,7 @@ export function PropertyHistory({ implementationId, defaultPhase, property, code
   const active = Boolean(filters.search || filters.phase || filters.category || filters.status || filters.from || filters.to);
   const dateInvalid = Boolean(filters.from && filters.to && filters.from > filters.to);
   async function complete(entry: PropertyHistoryEntry) {
-    if (busy || !entry.caseId) return;
+    if (locked || busy || !entry.caseId) return;
     setBusy(entry.id);
     try {
       const current = await read({ data: { implementationId, caseId: entry.caseId, filters: initialFilters, offset: 0 } });
@@ -49,14 +53,70 @@ export function PropertyHistory({ implementationId, defaultPhase, property, code
     finally { await Promise.all([qc.invalidateQueries({ queryKey: ['property-history', implementationId] }), qc.invalidateQueries({ queryKey: ['property-history-case'] })]); setBusy(null); }
   }
   return <section className="min-w-0 text-foreground" aria-label="Histórico do imóvel">
-    <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4"><h2 className="text-xl font-semibold">Histórico do imóvel</h2><div className="flex flex-wrap gap-2"><PropertyHistoryExport implementationId={implementationId} property={property} code={code} from={filters.from} to={filters.to} /><Button onClick={() => setSelected(null)}><Plus className="size-4" />Novo registro</Button></div></header>
-    <PropertyTimelineChecklist implementationId={implementationId} />
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+        <h2 className="text-xl font-semibold">Histórico do imóvel</h2>
+        <div className="flex flex-wrap gap-2">
+          <PropertyHistoryExport
+            implementationId={implementationId}
+            property={property}
+            code={code}
+            from={filters.from}
+            to={filters.to}
+          />
+          <Button disabled={locked} onClick={() => setSelected(null)}>
+            <Plus className="size-4" />
+            Novo registro
+          </Button>
+        </div>
+      </header>
+      <fieldset disabled={locked} className="min-w-0">
+        <PropertyTimelineChecklist implementationId={implementationId} />
+      </fieldset>
     {q.isError ? <div className="py-6"><p className="text-destructive">Não foi possível carregar o histórico.</p><Button variant="outline" onClick={() => q.refetch()}>Tentar novamente</Button></div> : q.isLoading ? <p className="py-6 text-muted-foreground">Carregando histórico…</p> : <>
       {Boolean(q.data?.warnings.length) && <p role="alert" className="my-3 text-sm text-destructive">Histórico incompleto: falha ao consultar {q.data?.warnings.join(', ')}.</p>}
       {pending.length > 0 && <section className="border-b py-5" aria-label="Acontecimentos pendentes"><h3 className="mb-3 text-sm font-semibold">Acontecimentos pendentes <span className="ml-1 text-muted-foreground">({pending.length})</span></h3><ul className="divide-y">{pending.map(e => {
         const outstanding = historyOutstanding(e);
         const canComplete = Boolean(e.caseId) && !validateHistoryQuantities(e.category, 'concluido', e.expectedQty, e.receivedQty, e.checkedQty);
-        return <li key={e.id} className="flex items-center gap-2 py-2"><Button variant="ghost" className="h-auto min-h-12 min-w-0 flex-1 justify-start gap-3 px-2 py-2 text-left" onClick={() => setSelected(e)}><span className="min-w-0 flex-1"><span className="block whitespace-normal break-words text-sm font-medium">{e.title}</span><span className="mt-1 block whitespace-normal text-xs text-muted-foreground">{historyStatuses[e.status as keyof typeof historyStatuses] ?? e.status}{outstanding.delivery > 0 ? ` · ${outstanding.delivery} a entregar` : ''}{outstanding.checking > 0 ? ` · ${outstanding.checking} a conferir` : ''}{e.room ? ` · ${e.room}` : ''}</span></span></Button><Button variant="outline" size="sm" disabled={Boolean(busy)} onClick={() => canComplete ? void complete(e) : setSelected(e)}>{busy === e.id ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> : canComplete ? <Check className="size-4" /> : <ClipboardCheck className="size-4" />}{canComplete ? 'Concluir' : 'Conferir'}</Button></li>;
+                  return (
+                    <li key={e.id} className="flex items-center gap-2 py-2">
+                      <Button
+                        variant="ghost"
+                        className="h-auto min-h-12 min-w-0 flex-1 justify-start gap-3 px-2 py-2 text-left"
+                        onClick={() => setSelected(e)}
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block whitespace-normal break-words text-sm font-medium">
+                            {e.title}
+                          </span>
+                          <span className="mt-1 block whitespace-normal text-xs text-muted-foreground">
+                            {historyStatuses[e.status as keyof typeof historyStatuses] ?? e.status}
+                            {outstanding.delivery > 0
+                              ? ` · ${outstanding.delivery} a entregar`
+                              : ""}
+                            {outstanding.checking > 0
+                              ? ` · ${outstanding.checking} a conferir`
+                              : ""}
+                            {e.room ? ` · ${e.room}` : ""}
+                          </span>
+                        </span>
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={locked || Boolean(busy)}
+                        onClick={() => (canComplete ? void complete(e) : setSelected(e))}
+                      >
+                        {busy === e.id ? (
+                          <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
+                        ) : canComplete ? (
+                          <Check className="size-4" />
+                        ) : (
+                          <ClipboardCheck className="size-4" />
+                        )}
+                        {canComplete ? "Concluir" : "Conferir"}
+                      </Button>
+                    </li>
+                  );
       })}</ul></section>}
       <div className="flex flex-wrap items-center justify-between gap-2 py-4"><Button variant="ghost" className="justify-start px-0 font-semibold" aria-expanded={showActivity || active} onClick={() => setShowActivity(!showActivity)}><ChevronDown className={`size-4 ${showActivity || active ? 'rotate-180' : ''}`} />Atividades anteriores <span className="text-xs font-normal text-muted-foreground">({q.data?.total ?? 0})</span></Button><Button variant={showFilters ? 'secondary' : 'ghost'} size="sm" aria-expanded={showFilters} onClick={() => { setShowFilters(!showFilters); setShowActivity(true); }}><SlidersHorizontal className="size-4" />Filtros{active && <span className="size-1.5 rounded-full bg-primary" />}</Button></div>
       {showFilters && <div className="grid gap-3 border-b pb-4 sm:grid-cols-2 xl:grid-cols-3">

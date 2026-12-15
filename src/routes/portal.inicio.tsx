@@ -23,14 +23,11 @@ import {
   ExternalLink,
   ShieldCheck,
   BellRing,
-  CircleCheckBig,
   CalendarRange,
   House,
   ClipboardCheck,
   Wrench,
   WalletCards,
-  BedDouble,
-  TrendingUp,
   RefreshCw,
   WifiOff,
   ChevronDown,
@@ -67,14 +64,11 @@ import { OwnerOverview, type OverviewMeeting } from "../components/portal/OwnerO
 import { getSupabaseBrowserClient } from "../lib/api/supabase-client";
 import type { Attachment } from "../lib/api/attachments";
 import {
-  commercialTermsQuery,
   ownerOnboardingSubmissionQuery,
   ownerQuery,
   ownerTasksQuery,
   proposalsByImplementationQuery,
   proposalShareLinkQuery,
-  propertyQuery,
-  reservationsListQuery,
 } from "../lib/api/queries";
 import {
   getPropertyDetails,
@@ -730,50 +724,6 @@ function ReadyTransition({ implementation }: { implementation: ImplementationPro
         </div>
       </dl>
     </section>
-  );
-}
-
-function OperationalOverview({ reservationCount }: { reservationCount: number }) {
-  const indicators = [
-    {
-      label: "Reservas",
-      value: reservationCount > 0 ? String(reservationCount) : "Sem dados",
-      icon: BedDouble,
-    },
-    { label: "Ocupação", value: "Aguardando dados", icon: CalendarRange },
-    { label: "Receita do mês", value: "Aguardando dados", icon: TrendingUp },
-    { label: "Próximo repasse", value: "Aguardando dados", icon: WalletCards },
-  ];
-  return (
-    <div className="portal-operation-overview">
-      <section className="portal-operation-welcome">
-        <div>
-          <p className="portal-milestones-eyebrow">Seu imóvel em operação</p>
-          <h2>Acompanhamento que continua com você</h2>
-          <p>
-            Agora, além do histórico da implantação, este espaço reúne o dia a dia do seu imóvel
-            conforme os dados oficiais ficam disponíveis.
-          </p>
-        </div>
-        <BadgeCheck aria-hidden="true" />
-      </section>
-      <div className="portal-operation-metrics">
-        {indicators.map(({ label, value, icon: Icon }) => (
-          <div key={label}>
-            <Icon aria-hidden="true" />
-            <span>{label}</span>
-            <strong>{value}</strong>
-          </div>
-        ))}
-      </div>
-      <PortalEmptyState
-        positive
-        icon={<CircleCheckBig />}
-        title="Operação acompanhada de perto"
-        description="Os primeiros indicadores aparecerão aqui assim que houver movimentação oficial do imóvel."
-        nextStep="Você não precisa fazer nada agora. A equipe Stayo mantém esta área atualizada para você."
-      />
-    </div>
   );
 }
 
@@ -1479,7 +1429,6 @@ export function OwnerHomeContent({
   previewImplementationId?: string;
 }) {
   const [activeTab, setActiveTab] = useState("visao-geral");
-  const [consolidated, setConsolidated] = useState(false);
   const [selectedImplementationId, setSelectedImplementationId] = useState(() =>
     previewImplementationId
       ? previewImplementationId
@@ -1493,9 +1442,12 @@ export function OwnerHomeContent({
   const implementationsQ = useQuery({
     queryKey: ["owner-portal", "implementations", ownerId, previewImplementationId ?? "all"],
     queryFn: listOwnerImplementations,
-    staleTime: 30_000,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
   });
-  const allImplementations = implementationsQ.data ?? [];
+  const allImplementations = implementationsQ.isError ? [] : (implementationsQ.data ?? []);
   const ownerImplementations = previewImplementationId
     ? allImplementations.filter((item) => item.id === previewImplementationId)
     : allImplementations;
@@ -1503,34 +1455,65 @@ export function OwnerHomeContent({
     ownerImplementations.find((item) => item.id === selectedImplementationId) ??
     ownerImplementations[0];
 
-  const publishedWorkspace=useQuery({queryKey:['owner-published-workspace',ownerId,implementation?.id],enabled:Boolean(implementation?.id)&&!preview,
-    queryFn:()=>readAccountOwnerWorkspace({data:{implementationId:implementation?.id??''}}),retry:false});
-
   const portalPhase = getOwnerPortalPhase(implementation);
   const permissions = ownerPortalPermissions(account?.role ?? "titular");
   const portalModules = getOwnerPortalModules(portalPhase).filter(
     (module) => module !== "finance" || permissions.canViewFinance,
   );
-  const corePropertyId =
-    portalPhase === "operation" ? (implementation?.corePropertyId ?? null) : null;
-  const propertyQ = useQuery({
-    ...propertyQuery(corePropertyId ?? ""),
-    enabled: Boolean(corePropertyId),
+  // The generic reservation feed is not an owner-scoped API. Only request the
+  // published statement for this account and this implementation.
+  const canRequestWorkspace =
+    !preview &&
+    account?.ownerId === ownerId &&
+    permissions.canViewFinance &&
+    portalPhase === "operation" &&
+    Boolean(implementation?.id);
+  const publishedWorkspace = useQuery({
+    queryKey: ["owner-published-workspace-v12", ownerId, account?.role, implementation?.id],
+    enabled: canRequestWorkspace,
+    queryFn: () =>
+      readAccountOwnerWorkspace({ data: { implementationId: implementation?.id ?? "" } }),
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
   });
-  const reservationsQ = useQuery({
-    ...reservationsListQuery(),
-    enabled: portalPhase === "operation",
-  });
+  const statement = !canRequestWorkspace ? (
+    <PortalEmptyState
+      icon={<LockKeyhole />}
+      title="Acesso restrito"
+      description="O demonstrativo exige uma conta autorizada para este imóvel."
+    />
+  ) : publishedWorkspace.isPending || publishedWorkspace.isFetching ? (
+    <PortalSkeleton rows={4} />
+  ) : publishedWorkspace.isError ? (
+    <PortalEmptyState
+      icon={<WifiOff />}
+      title="Não conseguimos consultar o demonstrativo"
+      description="Tente novamente para conferir as informações publicadas."
+      action={{ label: "Tentar novamente", onClick: () => void publishedWorkspace.refetch() }}
+    />
+  ) : !publishedWorkspace.data ||
+    publishedWorkspace.data.implementationId !== implementation?.id ? (
+    <PortalEmptyState
+      icon={<LockKeyhole />}
+      title="Demonstrativo indisponível"
+      description="Confira a publicação e o acesso a este imóvel com a equipe STAYO."
+    />
+  ) : (
+    <OwnerWorkspace
+      key={publishedWorkspace.data.implementationId}
+      snapshot={publishedWorkspace.data}
+    />
+  );
+
   const submissionQ = useQuery({
     ...ownerOnboardingSubmissionQuery(implementation?.id ?? ""),
     enabled: Boolean(implementation?.id),
   });
   const proposalsQ = useQuery({
     ...proposalsByImplementationQuery(implementation?.id ?? ""),
-    enabled: Boolean(implementation?.id),
-  });
-  const commercialTermsQ = useQuery({
-    ...commercialTermsQuery(implementation?.id ?? ""),
     enabled: Boolean(implementation?.id),
   });
   const proposalVersions = [...(proposalsQ.data ?? [])].sort((a, b) => b.version - a.version);
@@ -1604,14 +1587,6 @@ export function OwnerHomeContent({
   });
 
   const pending = (tasksQ.data ?? []).filter((t) => t.status === "pending");
-  const allReservations = reservationsQ.data?.data ?? [];
-  const dashboardReservations = consolidated
-    ? allReservations
-    : allReservations.filter((r) => r.propertyId === corePropertyId);
-  const adminFeePercent =
-    commercialTermsQ.data?.find(
-      (term) => term.chargeType === "percentage" && /administra/i.test(term.label),
-    )?.value ?? null;
   const firstName = ownerQ.data?.name?.split(" ")[0] ?? "proprietário";
   const accessLabel = account
     ? `${ownerRoleLabels[account.role]}${
@@ -1662,20 +1637,6 @@ export function OwnerHomeContent({
           selectedId={implementation?.id ?? ""}
           onSelect={selectImplementation}
         />
-      )}
-      {ownerImplementations.length > 1 && portalPhase === "operation" && (
-        <div className="owner-dash-view-toggle" role="group" aria-label="Visão do painel">
-          <button
-            type="button"
-            aria-pressed={!consolidated}
-            onClick={() => setConsolidated(false)}
-          >
-            Por imóvel
-          </button>
-          <button type="button" aria-pressed={consolidated} onClick={() => setConsolidated(true)}>
-            Consolidado
-          </button>
-        </div>
       )}
       <PortalPhaseIndicator phase={portalPhase} />
       {portalPhase === "ready" && implementation && (
@@ -1728,31 +1689,15 @@ export function OwnerHomeContent({
         </div>
 
         <TabsContent value="visao-geral" className="tab-content-anim space-y-6">
-          {publishedWorkspace.data && permissions.canViewFinance && <OwnerWorkspace snapshot={publishedWorkspace.data}/>}
+          {portalPhase === "operation" && statement}
           <OwnerDashboard
             phase={portalPhase}
             permissions={permissions}
             propertyName={propertyName(implementation)}
-            consolidated={consolidated}
-            propertyCount={ownerImplementations.length}
-            reservations={dashboardReservations}
-            reservationsPending={reservationsQ.isPending && portalPhase === "operation"}
-            reservationsError={reservationsQ.isError}
-            onRetryReservations={() => void reservationsQ.refetch()}
-            adminFeePercent={adminFeePercent}
             pendingTasks={pending}
             timeline={timelineQ.data ?? []}
             goTo={setActiveTab}
           />
-          {portalPhase === "operation" && (
-            <OperationalOverview
-              reservationCount={
-                reservationsQ.data?.data.filter(
-                  (reservation) => reservation.propertyId === corePropertyId,
-                ).length ?? 0
-              }
-            />
-          )}
           <OwnerOverview
             propertyLabel={[propertyName(implementation), implementation?.code]
               .filter(Boolean)
@@ -1773,64 +1718,7 @@ export function OwnerHomeContent({
           {portalPhase === "operation" && (
             <>
               <TabsContent value="reservations" className="tab-content-anim space-y-6">
-                {reservationsQ.isPending ? (
-                  <PortalSkeleton rows={4} />
-                ) : reservationsQ.isError ? (
-                  <PortalEmptyState
-                    icon={<BedDouble />}
-                    title="Não conseguimos consultar as reservas agora"
-                    description="Nada foi perdido. Esta área voltará a carregar assim que a conexão for restabelecida."
-                    nextStep="Tente novamente em alguns instantes."
-                  />
-                ) : (reservationsQ.data?.data ?? []).filter(
-                    (reservation) => reservation.propertyId === corePropertyId,
-                  ).length === 0 ? (
-                  <PortalEmptyState
-                    icon={<BedDouble />}
-                    title="As próximas reservas aparecerão aqui"
-                    description="Ainda não há reservas oficiais para mostrar neste imóvel."
-                    nextStep="Quando uma reserva for confirmada, você verá datas, canal, status e valores permitidos nesta área."
-                  />
-                ) : (
-                  <section
-                    className="portal-operational-list"
-                    aria-labelledby="owner-reservations-title"
-                  >
-                    <div className="portal-operational-heading">
-                      <p className="portal-milestones-eyebrow">Operação</p>
-                      <h2 id="owner-reservations-title">Reservas do imóvel</h2>
-                      <p>Informações essenciais, sem expor dados privados dos hóspedes.</p>
-                    </div>
-                    <ul>
-                      {(reservationsQ.data?.data ?? [])
-                        .filter((reservation) => reservation.propertyId === corePropertyId)
-                        .map((reservation) => (
-                          <li key={reservation.id}>
-                            <div>
-                              <strong>
-                                {new Intl.DateTimeFormat("pt-BR").format(
-                                  new Date(reservation.checkin),
-                                )}{" "}
-                                —{" "}
-                                {new Intl.DateTimeFormat("pt-BR").format(
-                                  new Date(reservation.checkout),
-                                )}
-                              </strong>
-                              <span>
-                                {reservation.channel ?? reservation.source ?? "Canal não informado"}{" "}
-                                · {reservation.status}
-                              </span>
-                            </div>
-                            <span>
-                              {reservation.amount == null
-                                ? "Valor não disponível"
-                                : portalCurrency.format(reservation.amount)}
-                            </span>
-                          </li>
-                        ))}
-                    </ul>
-                  </section>
-                )}
+                {statement}
               </TabsContent>
               <TabsContent value="calendar" className="tab-content-anim space-y-6">
                 <OperationalPlaceholder module="calendar" />
@@ -1839,7 +1727,7 @@ export function OwnerHomeContent({
                 <OperationalPlaceholder module="maintenance" />
               </TabsContent>
               <TabsContent value="finance" className="tab-content-anim space-y-6">
-                <OperationalPlaceholder module="finance" />
+                {statement}
               </TabsContent>
             </>
           )}

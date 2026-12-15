@@ -7,11 +7,38 @@ import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { readPropertyHistory } from '@/lib/api/core-client';
+import { checkFinancialSelection } from "@/lib/c1-review-client";
+import { isUnderReview } from "@/lib/c1-review";
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
 import { historyStatuses } from '@/lib/property-history';
 import { ownerHistoryRows, type OwnerHistoryRow } from '@/lib/pdf/property-history-report';
 import type { PropertyHistoryEntry } from '@/types/core';
 
 export function PropertyHistoryExport({ implementationId, property, code, from, to }: { implementationId: string; property: string; code: string; from: string; to: string }) {
+  const review = useReviewScope("financial");
+  if (review.unavailable) return <ReviewStatus review={review} />;
+  if (isUnderReview(review.data, { implementationId })) return <ReviewNotice compact />;
+  return (
+    <HistoryExportDialog
+      key={implementationId}
+      {...{ implementationId, property, code, from, to }}
+    />
+  );
+}
+
+function HistoryExportDialog({
+  implementationId,
+  property,
+  code,
+  from,
+  to,
+}: {
+  implementationId: string;
+  property: string;
+  code: string;
+  from: string;
+  to: string;
+}) {
   const read = useServerFn(readPropertyHistory);
   const [open, setOpen] = useState(false); const [busy, setBusy] = useState(false);
   const [rows, setRows] = useState<OwnerHistoryRow[]>([]); const [excluded, setExcluded] = useState<string[]>([]);
@@ -20,6 +47,7 @@ export function PropertyHistoryExport({ implementationId, property, code, from, 
     if (from && to && from > to) { toast.error('Confira o período selecionado.'); return; }
     setBusy(true);
     try {
+      await checkFinancialSelection([{ implementationId }]);
       const entries: PropertyHistoryEntry[] = [];
       for (const category of ['compra', 'vistoria']) {
         let offset = 0;
@@ -41,9 +69,21 @@ export function PropertyHistoryExport({ implementationId, property, code, from, 
   }
   async function download() {
     setBusy(true);
-    try { const { downloadHistoryPdf } = await import('@/lib/pdf/property-history-download'); await downloadHistoryPdf({ property, code, period, rows: rows.filter(r => !excluded.includes(r.id)) }); toast.success('PDF do histórico gerado.'); setOpen(false); }
-    catch (e) { toast.error(e instanceof Error ? e.message : 'Não foi possível gerar o PDF.'); }
-    finally { setBusy(false); }
+    try {
+      const { downloadHistoryPdf } = await import("@/lib/pdf/property-history-download");
+      await downloadHistoryPdf(implementationId, {
+        property,
+        code,
+        period,
+        rows: rows.filter((r) => !excluded.includes(r.id)),
+      });
+      toast.success("PDF do histórico gerado.");
+      setOpen(false);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Não foi possível gerar o PDF.");
+    } finally {
+      setBusy(false);
+    }
   }
   return <><Button variant="outline" disabled={busy} onClick={() => void prepare()}><FileText className="size-4" />{busy ? 'Preparando…' : 'PDF para proprietário'}</Button>
     <Dialog open={open} onOpenChange={v => { if (!busy) setOpen(v); }}><DialogContent className="flex max-h-[90dvh] max-w-2xl flex-col rounded-lg"><DialogHeader><DialogTitle>Histórico para o proprietário</DialogTitle><DialogDescription>{property} · {period}. Revise os títulos e selecione os registros antes de baixar. Observações internas, contatos e motivos de retificação não serão incluídos.</DialogDescription></DialogHeader>

@@ -1,3 +1,5 @@
+import { ReviewStatus, ReviewNotice, useReviewScope } from "@/components/admin/ReviewNotice";
+import { isUnderReview } from "@/lib/c1-review";
 import { BrazilianDateInput } from "@/components/ui/brazilian-date-input";
 import { formatCalendarDate, localISODate } from "@/lib/local-date";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -12,7 +14,13 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { MonthPicker } from "@/components/ui/month-picker";
 import { opStaffQuery } from "@/lib/api/op-execution";
-import { createExpense, deleteExpense, opCostsQuery, setExpenseStatus } from "@/lib/api/op-costs-api";
+import {
+  createExpense,
+  deleteExpense,
+  expenseReceipt,
+  opCostsQuery,
+  setExpenseStatus,
+} from "@/lib/api/op-costs-api";
 import { opPropertiesQuery } from "@/lib/api/op-tasks";
 import { compressImageToBase64 } from "@/lib/image-compress";
 import { computeOpCosts } from "@/lib/op-costs";
@@ -42,6 +50,12 @@ function CustosPage() {
   const [open, setOpen] = useState(false);
   const [selectedPerson, setSelectedPerson] = useState<string | null>(null);
   const q = useQuery(opCostsQuery(month));
+  const review = useReviewScope();
+  const held = (implementationId: string | null, taskId?: string | null) =>
+    isUnderReview(review.data, { implementationId, taskId });
+  const preliminary =
+    q.data?.tasks.some((t) => held(t.propertyId, t.id)) ||
+    q.data?.expenses.some((e) => held(e.propertyId, e.taskId));
   const qc = useQueryClient();
   const r = useMemo(() => q.data ? computeOpCosts(q.data.tasks, q.data.expenses, month) : null, [q.data, month]);
   const onErr = (e: Error) => toast.error(e.message);
@@ -52,14 +66,35 @@ function CustosPage() {
 
   return <div className="space-y-5">
     <AdminPageHeader eyebrow="Operação" title="Custos operacionais" description="Serviços concluídos pela equipe e reembolsos do mês. Registro interno: não altera repasses nem o financeiro."
-      actions={<div className="flex flex-wrap gap-2"><MonthPicker value={month} onValueChange={setMonth} aria-label="Mês de competência" /><Button onClick={() => setOpen(true)}><Plus className="size-4" />Reembolso</Button></div>} />
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <MonthPicker value={month} onValueChange={setMonth} aria-label="Mês de competência" />
+            <Button disabled={review.unavailable} onClick={() => setOpen(true)}>
+              <Plus className="size-4" />
+              Reembolso
+            </Button>
+          </div>
+        }
+      />
+      <ReviewStatus review={review} />
+      {preliminary && (
+        <p role="status" className="text-sm text-[var(--admin-warning)]">
+          Totais provisórios. Há registros de imóveis em revisão. Os lançamentos dessas fichas estão
+          disponíveis apenas para conferência.
+        </p>
+      )}
     {q.isPending ? <div className="admin-panel p-5 text-sm text-[var(--admin-muted)]">Calculando custos…</div>
       : q.isError || !r ? <div className="admin-panel"><AdminEmptyState title="Custos indisponíveis" description="Não foi possível carregar tarefas e reembolsos." /></div>
       : <>
         <div className="portfolio-metrics lg:!grid-cols-4">
           <PortfolioMetric icon={Wrench} value={brl(r.services)} label={`Serviços · ${r.tasksDone} ${r.tasksDone === 1 ? "tarefa" : "tarefas"}`} tone="info" />
           <PortfolioMetric icon={Receipt} value={brl(r.expenses)} label="Reembolsos" tone="neutral" />
-          <PortfolioMetric icon={Wallet} value={brl(r.total)} label="Custo total" tone="success" />
+            <PortfolioMetric
+              icon={Wallet}
+              value={brl(r.total)}
+              label={review.unavailable || preliminary ? "Custo provisório" : "Custo total"}
+              tone={review.unavailable || preliminary ? "warning" : "success"}
+            />
           <PortfolioMetric icon={AlertTriangle} value={brl(r.pendingApproval)} label="A aprovar" tone={r.pendingApproval ? "warning" : "success"} />
         </div>
         {r.unpriced > 0 && <p className="text-xs text-[var(--admin-warning,inherit)]">{r.unpriced} {r.unpriced === 1 ? "tarefa concluída está" : "tarefas concluídas estão"} sem valor informado e não {r.unpriced === 1 ? "entra" : "entram"} na soma.</p>}
@@ -70,18 +105,96 @@ function CustosPage() {
               {(p.reimbPending > 0 || p.reimbPaid > 0) && <small className="text-[var(--admin-muted)]">Pendente {brl(p.reimbPending)} · já pago {brl(p.reimbPaid)}</small>}<Button variant="outline" size="sm" className="mt-2" onClick={() => setSelectedPerson(p.key)}>Conferir serviços</Button></div>)}</div>
             <div className="admin-panel hidden overflow-x-auto sm:block"><table className="w-full min-w-[40rem]"><thead className="border-b border-[var(--admin-border)]"><tr><th className={th}>Pessoa</th><th className={th}>Serviços</th><th className={th}>Reembolso aprovado</th><th className={th}>Pendente</th><th className={th}>Já pago</th><th className={th}>A pagar</th></tr></thead>
             <tbody className="divide-y divide-[var(--admin-border)]">{r.people.map((p) => <tr key={p.key} className="transition-colors hover:bg-muted/30"><td className={td}><Button variant="link" className="h-auto p-0 font-semibold" onClick={() => setSelectedPerson(p.key)}>{p.name}</Button><small className="block text-[var(--admin-muted)]">{p.tasks} {p.tasks === 1 ? "tarefa" : "tarefas"}</small></td><td className={td}>{brl(p.services)}</td><td className={td}>{brl(p.reimbApproved)}</td><td className={td}>{brl(p.reimbPending)}</td><td className={td}>{brl(p.reimbPaid)}</td><td className={`${td} font-semibold`}>{brl(p.toPay)}</td></tr>)}</tbody></table></div></>)}
-        {tab === "imoveis" && (r.properties.length === 0 ? <div className="admin-panel"><AdminEmptyState title="Sem custos neste mês" description="Nenhum imóvel teve custo operacional no período." /></div>
-          : <div className="admin-panel overflow-x-auto"><table className="w-full min-w-[32rem]"><thead className="border-b border-[var(--admin-border)]"><tr><th className={th}>Imóvel</th><th className={th}>Serviços</th><th className={th}>Gastos</th><th className={th}>Total</th></tr></thead>
-            <tbody className="divide-y divide-[var(--admin-border)]">{r.properties.map((p) => <tr key={p.key}><td className={td}><b>{p.name}</b><small className="block text-[var(--admin-muted)]">{p.tasks} {p.tasks === 1 ? "tarefa concluída" : "tarefas concluídas"}</small></td><td className={td}>{brl(p.services)}</td><td className={td}>{brl(p.expenses)}</td><td className={`${td} font-semibold`}>{brl(p.total)}</td></tr>)}</tbody></table></div>)}
+          {tab === "imoveis" &&
+            (r.properties.length === 0 ? (
+              <div className="admin-panel">
+                <AdminEmptyState
+                  title="Sem custos neste mês"
+                  description="Nenhum imóvel teve custo operacional no período."
+                />
+              </div>
+            ) : (
+              <div className="admin-panel overflow-x-auto">
+                <table className="w-full min-w-[32rem]">
+                  <thead className="border-b border-[var(--admin-border)]">
+                    <tr>
+                      <th className={th}>Imóvel</th>
+                      <th className={th}>Serviços</th>
+                      <th className={th}>Gastos</th>
+                      <th className={th}>Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--admin-border)]">
+                    {r.properties.map((p) => (
+                      <tr key={p.key}>
+                        <td className={td}>
+                          <b>{p.name}</b>
+                          {held(p.key) && <ReviewNotice compact />}
+                          <small className="block text-[var(--admin-muted)]">
+                            {p.tasks} {p.tasks === 1 ? "tarefa concluída" : "tarefas concluídas"}
+                          </small>
+                        </td>
+                        <td className={td}>{brl(p.services)}</td>
+                        <td className={td}>{brl(p.expenses)}</td>
+                        <td className={`${td} font-semibold`}>{brl(p.total)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
         {tab === "reembolsos" && (q.data.expenses.length === 0 ? <div className="admin-panel"><AdminEmptyState icon={Receipt} title="Nenhum reembolso neste mês" description="Use o botão Reembolso para lançar materiais, transporte ou serviços extras." /></div>
           : <div className="admin-panel divide-y divide-[var(--admin-border)]">{q.data.expenses.map((e) => <div key={e.id} className="grid gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
               <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><b className="text-sm">{e.description}</b><AdminStatusBadge tone={statusTone[e.status]}>{statusLabel[e.status]}</AdminStatusBadge></div>
-                <small className="block text-[var(--admin-muted)]">{formatCalendarDate(e.date)} · {catLabel[e.category] ?? e.category} · {e.staffName ?? "Sem pessoa"} · {e.propertyName ?? "Sem imóvel"}{e.receiptUrl && <> · <a className="underline" href={e.receiptUrl} target="_blank" rel="noreferrer">comprovante</a></>}</small></div>
+                      <small className="block text-[var(--admin-muted)]">
+                        {formatCalendarDate(e.date)} · {catLabel[e.category] ?? e.category} ·{" "}
+                        {e.staffName ?? "Sem pessoa"} · {e.propertyName ?? "Sem imóvel"}
+                        {e.hasReceipt && (
+                          <button
+                            type="button"
+                            className="ml-1 underline"
+                            disabled={review.unavailable || held(e.propertyId, e.taskId)}
+                            onClick={async () => {
+                              try {
+                                const url = await expenseReceipt(e.id);
+                                window.open(url, "_blank", "noopener,noreferrer");
+                              } catch (error) {
+                                toast.error(
+                                  error instanceof Error
+                                    ? error.message
+                                    : "Comprovante indisponível.",
+                                );
+                              }
+                            }}
+                          >
+                            comprovante
+                          </button>
+                        )}
+                      </small>
+                    </div>
               <div className="flex flex-wrap items-center gap-2"><strong className="mr-2 text-sm">{brl(e.amount)}</strong>
+                      {review.unavailable ? (
+                        <span>A conferir</span>
+                      ) : held(e.propertyId, e.taskId) ? (
+                        <ReviewNotice compact />
+                      ) : (
+                        <>
                 {e.status === "pendente" && <><Button size="sm" variant="outline" onClick={() => statusMut.mutate({ id: e.id, s: "aprovado" })}>Aprovar</Button><Button size="sm" variant="ghost" onClick={() => statusMut.mutate({ id: e.id, s: "recusado" })}>Recusar</Button></>}
                 {e.status === "aprovado" && <Button size="sm" variant="outline" onClick={() => statusMut.mutate({ id: e.id, s: "pago" })}>Marcar pago</Button>}
                 {e.status !== "pendente" && <Button size="sm" variant="ghost" onClick={() => statusMut.mutate({ id: e.id, s: "pendente" })}>Voltar a pendente</Button>}
-                <Button size="sm" variant="ghost" className="text-destructive" onClick={() => { if (confirm("Excluir este lançamento?")) delMut.mutate(e.id); }}>Excluir</Button></div>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-destructive"
+                            onClick={() => {
+                              if (confirm("Excluir este lançamento?")) delMut.mutate(e.id);
+                            }}
+                          >
+                            Excluir
+                          </Button>
+                        </>
+                      )}
+                    </div>
             </div>)}</div>)}
       </>}
     <p className="text-xs text-[var(--admin-muted)]">Serviços contam tarefas concluídas no mês com valor, divididas pelos percentuais da equipe. A pagar = serviços + reembolsos aprovados.</p>
@@ -95,6 +208,8 @@ function ExpenseDialog({ open, onOpenChange, defaultDate }: { open: boolean; onO
   const staff = useQuery({ ...opStaffQuery(), enabled: open });
   const props = useQuery({ ...opPropertiesQuery(), enabled: open });
   const [f, setF] = useState({ date: defaultDate, staffId: "", implementationId: "", category: "material", description: "", amount: "" });
+  const review = useReviewScope();
+  const held = isUnderReview(review.data, { implementationId: f.implementationId });
   const [file, setFile] = useState<File | null>(null);
   const field = "h-10 w-full rounded-md border border-input bg-background px-3 text-sm";
   const lbl = "grid gap-1 text-xs font-medium text-muted-foreground";
@@ -105,7 +220,16 @@ function ExpenseDialog({ open, onOpenChange, defaultDate }: { open: boolean; onO
   });
   return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="sm:max-w-md">
     <DialogHeader><DialogTitle>Novo reembolso ou gasto</DialogTitle></DialogHeader>
-    <form id="exp-form" className="grid gap-3" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+        <ReviewStatus review={review} />
+        {held && <ReviewNotice />}
+        <form
+          id="exp-form"
+          className="grid gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!review.unavailable && !held && !save.isPending) save.mutate();
+          }}
+        >
       <label className={lbl}>Descrição<input required className={field} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Ex.: Produtos de limpeza" /></label>
       <div className="grid grid-cols-2 gap-3">
         <label className={lbl}>Valor (R$)<input required inputMode="decimal" className={field} value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value.replace(/[^\d.,]/g, "") })} placeholder="0,00" /></label>
@@ -113,9 +237,38 @@ function ExpenseDialog({ open, onOpenChange, defaultDate }: { open: boolean; onO
       </div>
       <label className={lbl}>Categoria<select className={field} value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{Object.entries(catLabel).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
       <label className={lbl}>Pessoa da equipe<select className={field} value={f.staffId} onChange={(e) => setF({ ...f, staffId: e.target.value })}><option value="">Sem pessoa (gasto da STAYO)</option>{(staff.data ?? []).filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-      <label className={lbl}>Imóvel<select className={field} value={f.implementationId} onChange={(e) => setF({ ...f, implementationId: e.target.value })}><option value="">Sem imóvel</option>{(props.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
+          <label className={lbl}>
+            Imóvel
+            <select
+              className={field}
+              value={f.implementationId}
+              onChange={(e) => setF({ ...f, implementationId: e.target.value })}
+            >
+              <option value="">Sem imóvel</option>
+              {(props.data ?? []).map((p) => (
+                <option
+                  key={p.id}
+                  value={p.id}
+                  disabled={isUnderReview(review.data, { implementationId: p.id })}
+                >
+                  {p.label}
+                  {isUnderReview(review.data, { implementationId: p.id })
+                    ? " · Vínculo em revisão"
+                    : ""}
+                </option>
+              ))}
+            </select>
+          </label>
       <div className={lbl}>Comprovante (opcional)<label className="flex h-10 cursor-pointer items-center gap-2 rounded-md border border-dashed border-input px-3 text-sm text-foreground hover:bg-muted"><Receipt className="size-4 text-muted-foreground" /><span className="truncate">{file ? file.name : "Escolher foto do comprovante"}</span><input type="file" accept="image/*" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label></div>
     </form>
-    <DialogFooter><Button type="submit" form="exp-form" disabled={save.isPending}>{save.isPending ? "Salvando…" : "Lançar"}</Button></DialogFooter>
+        <DialogFooter>
+          <Button
+            type="submit"
+            form="exp-form"
+            disabled={review.unavailable || held || save.isPending}
+          >
+            {save.isPending ? "Salvando…" : "Lançar"}
+          </Button>
+        </DialogFooter>
   </DialogContent></Dialog>;
 }

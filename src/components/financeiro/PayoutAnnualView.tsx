@@ -1,3 +1,4 @@
+import { checkFinancialSelection } from "@/lib/c1-review-client";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -36,11 +37,23 @@ export function PayoutAnnualView({ impl, year, property, propertyCode, ownerId }
     if (!data.data || !a) return;
     setGenerating(true);
     try {
+      await checkFinancialSelection([{ implementationId: impl }]);
       const c = getSupabaseBrowserClient();
       const owner = ownerId && c ? await c.from("owner_records").select("name, document").eq("id", ownerId).maybeSingle() : null;
       if (owner?.error) throw owner.error;
       const { downloadAnnualPayoutPdf } = await import("@/lib/pdf/payout-download");
-      await downloadAnnualPayoutPdf({ property, propertyCode, ownerName: owner?.data?.name ?? null, ownerDocument: owner?.data?.document ?? null, year, includeFuture, adminFeePercent: data.data.fee, reservations: data.data.res, expenses: data.data.exp as never, transfers: data.data.tr as never });
+      await downloadAnnualPayoutPdf(impl, {
+        property,
+        propertyCode,
+        ownerName: owner?.data?.name ?? null,
+        ownerDocument: owner?.data?.document ?? null,
+        year,
+        includeFuture,
+        adminFeePercent: data.data.fee,
+        reservations: data.data.res,
+        expenses: data.data.exp as never,
+        transfers: data.data.tr as never,
+      });
       toast.success(`${a.isFinalBalance ? "Informe anual" : "Informe anual preliminar"} gerado com sua assinatura padrão.`);
     } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível gerar o PDF."); }
     finally { setGenerating(false); }
