@@ -1,61 +1,65 @@
-# C1.2 · Compatibilidade, integridade e reversibilidade
+# C1.3 · Homologação da instalação seletiva
 
-15/12/2026 · [Stayo Adm, PR #51 em rascunho](https://github.com/joaovictorfer/stayo-adm/pull/51) · `fix/c1-contencao-seletiva` · base `e1018490`
+15/12/2026 · [Admin #51 em rascunho](https://github.com/joaovictorfer/stayo-adm/pull/51) · `fix/c1-contencao-seletiva` · base `e1018490` · [revisão anterior d02fd6fb](https://github.com/joaovictorfer/stayo-adm/tree/d02fd6fb6a49716c6073d66aac37f48767a552d4/docs/proposals/c1)
 
-**Recomendação técnica — BLOQUEADO para aplicação.** Encaminhar a correção para revisão gerencial isolada. Permanecem pendências de autorização, catálogo, proteção de tráfego entre versões, cobrança pública e qualidade. Nenhum SQL executado em ambiente real nesta etapa. Nenhuma alteração do Core, job real, cadastro, acesso, pagamento ou publicação. Sem merge ou deploy. Não há correção produtiva de UUIDs, C2 ou 1B.
+**BLOQUEADO. Recomendo não autorizar instalação, ativação, merge ou deploy.** O ensaio identificou uma limitação de permissões para cinco políticas de Storage e duas falhas de transição com operações em curso. Não há prova de isolamento de todas as origens hospedadas. O canal público de cobrança tem um documento vigente de origem inconclusiva. A proteção proposta suspenderia esse canal inteiro e precisa de decisão própria.
 
-**CONFIRMADO.** O painel Git do projeto Stayo App identifica `joaovictorfer/stayoapp` em `main`. O [inventário de repositórios e PRs](fontes.md) identifica três PRs abertas no repositório anterior, diferenças que impedem copiá-las em bloco, e os 13 arquivos comuns às PRs #50 e #51. As PRs #49 e #50 foram preservadas.
+**CONFIRMADO.** O trabalho no ambiente real limitou-se a consultas e inspeção do painel. Nenhum ajuste cadastral, mudança de acesso, chamada operacional, importação, cobrança, correção de UUID, publicação, interrupção de job ou ativação. Core e acervo anterior em somente leitura. PRs #49 e #50 preservadas, sem integração. A 1A permanece bloqueada. Sem C2 ou 1B.
 
-**CONFIRMADO em isolamento.** O novo corte após retomada abrange os dois IDs autorizados já reconciliados em dados sintéticos. A falha provocada no primeiro ciclo produziu 20 fichas completas e uma parcial. A nova suspensão reteve as duas fichas sem reverter as 60 gravações confirmadas e manteve as outras 19 em operação. A verificação rejeitou uma retomada com referência de continuidade divergente.
+## Decisão por requisito
 
-## Comparação com a C1.1
-
-| Apontamento | Antes | Correção e prova |
-|---|---|---|
-| Contratos incompatíveis | A projeção SQL anterior omitia chaves exigidas pelo leitor da main. O servidor novo dependia de funções ausentes. | **CONFIRMADO.** [Matriz A–E, ordem de instalação e recuperação](compatibilidade.md). Leitor anterior de conta recebe marcadores constantes. Clientes novos exigem RPCs v12. O [controle de catálogo](release-check.sql) recusou versões incompletas. |
-| Novo incidente após retomada | O primeiro corte só aceitava os UUIDs invertidos. A referência de aprovação não abrangia todo o histórico derivado. | **CONFIRMADO.** [Transições e reversão](restauracao.md). Nova suspensão específica para o par corrigido. Cinco disputas alteraram só derivados e uma invalidou a nova suspensão. O log do PostgreSQL registrou as recusas. A retenção financeira e externa continua independente da retomada. |
-| Integridade das reservas | A lista admitia inconsistências e o 404 financeiro podia remover uma reserva operacional. | **CONFIRMADO.** [Matriz de sincronização](integridade.md). Validação do contrato, detalhe operacional antes da remoção, preservação de IDs em mudança de mês e revisão de históricos protegidos. O banco recusa remover reserva Central com tarefa, preparação, ajuste ou publicação vinculada. |
-| Acesso externo | Conta e link recebiam valores. O portal filtrava reservas no navegador. | **CONFIRMADO.** [Matriz de acesso](privacidade.md). O link do demonstrativo apenas orienta a autenticação. A consulta financeira exige beneficiário, sessão e origem válidos. A consulta genérica e estimativas do navegador foram retiradas. Não foi criado um contrato novo de calendário. |
-| Exposição após retomada | A autorização de exportação seguia o estado operacional. | **CONFIRMADO.** [Matriz financeira](exportacoes.md). O controle de saída continua retido para ambos os alvos e veta a seleção mista inteira. Abrange PDFs, contexto de pagamento e leitura de recibos. A cobrança pública legada tem contrato independente. |
-| Custo por ciclo | 378 chamadas de banco desligada e 344 ativa. | **CONFIRMADO.** [Medições e persistência](benchmark.md). 336 e 306 chamadas, respectivamente, contra 315 da main. A condição comercial é lida uma vez por ficha no lote. As 63 e 58 consultas de escopo permanecem. |
-
-**CONFIRMADO em isolamento.** Em sete ciclos por variante havia 22 fichas vinculadas, 21 elegíveis, duas retidas quando ativa e 19 livres. IMP-00007 ficou como prospecto e IMP-00024 permaneceu sem vínculo. Foram preservados sete IDs de reserva, cinco tarefas, duas despesas, ajustes e histórico de novembro. A comparação dos valores brutos sintéticos das fichas livres e do piloto, e das duas despesas, apresentou diferença zero. A [matriz de proporcionalidade](matriz.md) mantém 32 tabelas e 96 gatilhos, com nove políticas restritivas na proposta.
-
-**INFERIDO.** A redução de chamadas pode ajudar quando há latência. Na rodada comparativa com atraso simulado de 2 ms, a mediana ativa caiu de 1.291,6 para 998,0 ms. Sem atraso, subiu de 236,4 para 349,5 ms e variou entre execuções. Não há evidência de ganho uniforme ou capacidade produtiva.
-
-## Evidências e reprodução
-
-**CONFIRMADO.** O [estado anterior fafa23cb](https://github.com/joaovictorfer/stayo-adm/tree/fafa23cb5a7847589a2e9fbc56c6f6380e488759/docs/proposals/c1) preserva a documentação da C1.1. Revisar separadamente [SQL e testes de banco](https://github.com/joaovictorfer/stayo-adm/commit/f314bceb26dd781db4f1191ef9fe43baea70d91f) e [aplicação e integração](https://github.com/joaovictorfer/stayo-adm/commit/4945e7d0cbe1759432e3d8e5c7922479a4e72cfd). Todas as propostas SQL seguem fora de diretórios de aplicação automática.
-
-| Ensaio local | Resultado verificado |
+| Requisito | Evidência e consequência |
 |---|---|
-| Typecheck e build | Passaram. Houve avisos de APIs obsoletas. |
-| Vitest | 874/874 em 108 arquivos. Na primeira execução, dois testes antigos de Pix falharam na leitura da nova RPC. As simulações foram atualizadas sem remover as asserções de bloqueio. Foi acrescentado o teste de indisponibilidade do contrato. |
-| PostgreSQL 17.6 | Passaram permissões e negações por perfil, concorrência, retenção, privacidade, compatibilidade, recuperação e persistência. As 32 verificações BEFORE usam as tabelas do ensaio. Os 64 vetos de AFTER e TRUNCATE da matriz usam cópias temporárias. |
-| Interface isolada | Chromium com componentes reais em 375, 390, 430, 768 e 1.440 px. Sem requisições a provedores. |
-| ESLint | Reprovado. Main com 16.709 erros, C1.1 com 16.266 e C1.2 com 16.212. Todas com 60 avisos. Zero diagnósticos com início nas linhas adicionadas em relação à main. |
-| Playwright | Referência anterior da mesma main com 4/12. Na primeira execução integral da C1.2, 1/12 com interrupção do servidor local. O teste de segredos no bundle passou. Após iniciar novo servidor, os três casos de proposta passaram, inclusive a v1. Os três casos de layout foram reconferidos sem trace devido a falta de espaço na gravação de um artefato. Os três pararam em “Implantações” antes de medir a interface. Os cinco convites excederam 30 s. Consolidado de casos válidos entre rodadas de 4/12, com os mesmos oito casos reprovados da referência. A [intermitência da v1](e2e-v1.md) permanece registrada. |
-| CI | A descrição da PR registra o workflow correspondente ao HEAD final. Testes locais não substituem o resultado do GitHub. |
+| [Fontes e versão](evidencias13.md) | **CONFIRMADO** Admin e Core conectados à main dos repositórios stayo-adm e stayoapp, respectivamente. **NÃO VERIFICADO** SHA servido em cada instância. Mantido o [inventário anterior](fontes.md). |
+| [C1 sem importação](independencia13.md) | **CONFIRMADO** ausência da RPC no Admin real. Em isolamento o catálogo passou sem 1A, a tentativa de importação falhou sem escrever e o job funcionou. O verificador exige 15 assinaturas e permissões públicas, suspensão privada, 32 tabelas com 96 gatilhos e nove políticas restritivas. A observação da 1A é separada. |
+| [Catálogo e Storage](catalogo13.md) | **CONFIRMADO** oito corpos de referência coincidentes e leitura integral das 39 relações. No real, mais gatilhos, FKs, políticas e privilégios do que na base sintética. O leitor não tem direitos do dono de storage.objects. Papel equivalente falhou com 42501 e rollback em laboratório. **BLOQUEADO** até comprovar uma via suportada e equivalente. Não alterar ownership nem retirar políticas. |
+| [Alcance real](evidencias13.md) | **CONFIRMADO** 31 fichas, 22 vinculadas, 21 elegíveis, apenas IMP-00015 e IMP-00023 no alvo. Sete reservas conferidas individualmente contra o Core, cinco limpezas e duas despesas. A106 sem vínculo. IMP-00007 fora. Job ativo a cada 15 minutos. **INFERIDO** que 19 continuariam elegíveis após a ativação. |
+| [Contas e demonstrativos](escopo13.md) | **CONFIRMADO** cinco contas registradas, três associadas, duas versões publicadas sem vigência, zero identidades coincidentes entre ficha e titular. Nenhum demonstrativo vigente a perder no recorte. O critério também impede novas leituras sem regularização comprovada. Não flexibilizar autorização. |
+| [Cobranças](cobrancas13.md) | **CONFIRMADO** duas avulsas, uma vigente com evento de vínculo após publicação. **NÃO VERIFICADO** se pertencem ao piloto ou foram acessadas. A versão candidata recusa o canal de link como um todo, inclusive seus caminhos de serviço. Preserva a consulta administrativa e o histórico. |
+| [Transição e recuperação](compatibilidade.md) | **CONFIRMADO em isolamento** instalação inativa sem tráfego e alternativa de corte transacional. Uma escrita em espera prosseguiu após rollback e uma RPC antiga em voo ainda retornou o marcador após commit. [Admissão HTTP local](ensaio13.md) reteve a resposta e drenou o serviço. **BLOQUEADO** sem cobertura equivalente de servidor, REST, Storage, jobs e caminhos diretos. |
+| [Core e 404](integridade.md) | **CONFIRMADO no código** finance_excluded também exclui a reserva da projeção administrativa. O 404 desse contrato não comprova exclusão física. Quatro novos cenários preservam as regras anteriores sobre cópia financeira, histórico e dependências. |
 
-Usar um clone com os objetos Git `e1018490` e `fafa23cb`, dependências do lockfile, Node 24, Bun, Chromium e PostgreSQL 17.6 no PATH. Usar usuário local sem privilégios de sistema, ambiente sem credenciais e tráfego externo vedado. O teste E2E requer apenas o adaptador local. Não misturar build e E2E no mesmo diretório durante o ensaio.
+## Pacote exato em revisão
+
+**BLOQUEADO para aplicação.** O único DDL candidato é [containment.sql](containment.sql), isolado de migrations automáticas, com transação própria que instala o estado inativo. Código e ensaios em [baa91524](https://github.com/joaovictorfer/stayo-adm/commit/baa91524d9f07e3d0503c12e06d69ca3ac8547e3). O [verificador](release-check.sql) serve apenas para a situação posterior à instalação. A comparação de corpos e a verificação de cache continuam independentes. Não incluir a proposta SQL de importação. Não há script de troca de vínculos, liberação externa ou autorização de corte. O [roteiro](compatibilidade.md) exige autorizações separadas. Nunca reabrir escritores no intervalo inativo.
+
+| Arquivo sob docs/proposals/c1 | Uso | SHA-256 |
+|---|---|---|
+| [preflight-admin.sql](preflight-admin.sql) | Antes, blocos 1–3 | `a878991e6139e816a3367afa5598f29de7f0e66f987ef42bf7988fafc159d815` |
+| [preflight-catalog13.sql](preflight-catalog13.sql) | Antes, comparar depois | `f0beee924dcf2920ad1bdc57a2bed9db314d6ed4a06f32e8ecf7ad47d2024f1f` |
+| [preflight-scope13.sql](preflight-scope13.sql) | Antes | `d186d56b86165a55af80804d714c826f69e7e6ccf4b853121c9984e0fd070930` |
+| [preflight-charges13.sql](preflight-charges13.sql) | Antes | `8b1dfbd1c8ae9d62d69e55b88de86f9f061e81846eda60d55cabdcd92e344eae` |
+| [preflight-window13.sql](preflight-window13.sql) | Antes, W1 antes de W2 | `4119b410e7db0947b1cb690965cd65dda1e37232eb86731a6f5d654c35ff7220` |
+| [containment.sql](containment.sql) | Único DDL candidato | `bf03df4c04b6389c94bb99e311d4c8cd37b0d81ce95836214718d25d0a92e249` |
+| [release-check.sql](release-check.sql) | Após instalação | `52ad9641cd9ab818fd2a7ae86ff8dd0247ffa2e73308ae18a0a0c6cbc23a8ada` |
+| [monitor-admin.sql](monitor-admin.sql) | Bloco 1 antes e depois, 2–3 somente depois | `3d05d0b0b926f67b246a353fdecb99325d551fad3a612a694c0583539b820d73` |
+
+## Evidência de qualidade dirigida
+
+**CONFIRMADO em isolamento.** Typecheck e build aprovados. Build em cópia sem credenciais produtivas, com avisos de configuração e tamanho dos bundles. 22 testes de sincronização e 22 testes financeiros aprovados. Outros 82 testes de sincronização ficaram fora do filtro. Lint em 19 arquivos de código e testes registrou 214 diagnósticos, zero com início em linha adicionada em relação a d02fd6fb. O lint global local não foi repetido. A [CI do HEAD](https://github.com/joaovictorfer/stayo-adm/pull/51/checks) é registrada à parte na PR.
+
+**CONFIRMADO em PostgreSQL 17.6 descartável.** Os oito executores dirigidos abaixo passaram. Os testes de janela e admissão exercitam os dois handlers, falha de metadados, RPC ausente, transações em andamento, preservação das sete reservas, cinco tarefas e duas despesas, além das 57 gravações confirmadas nas 19 fichas livres após recuperação. O teste de escopo compara por código as projeções com os dois contratos de conta. A matriz A–E foi revalidada porque mudou o contrato de instalação. Aviso do carregador CommonJS sobre replaceRouteChunk sem falha.
+
+**CONFIRMADO como histórico.** O consolidado E2E da C1.2 foi 4/12 entre rodadas, com cinco timeouts de convite e três testes que pararam antes de medir o layout. A referência da main também teve oito falhas. Não houve nova suíte global ou E2E desses fluxos na C1.3. O ensaio HTTP local não substitui uma homologação da hospedagem. [Evidências anteriores](https://github.com/joaovictorfer/stayo-adm/blob/d02fd6fb/docs/proposals/c1/README.md).
+
+### Reprodução local
+
+**CONFIRMADO.** Usar checkout da revisão com o objeto e1018490, dependências do lockfile, Node 24 e PostgreSQL 17.6 com pgcrypto no PATH, usuário de sistema comum e ambiente isolado sem credenciais. A lista exclui o executor histórico amplo que instala também a proposta da 1A.
 
 ```sh
-node tests/sql/c1.mjs
+node tests/sql/c1-catalog13.mjs
+node tests/sql/c1-scope13.mjs
+node tests/sql/c1-storage13.mjs
+node tests/sql/c1-independent13.mjs
+node tests/sql/c1-charges13.mjs
 node tests/sql/c1-compatibility.mjs
-node tests/sql/c1-job.mjs
-bunx tsc --noEmit -p tsconfig.json
-bunx vitest run --maxWorkers=3
-node tests/ui/c1-review.mjs
-bun run build
-bun run lint
-CI=1 bunx playwright test --workers=1 --retries=0
+node tests/sql/c1-cutover13.mjs
+node tests/sql/c1-admission13.mjs
+node_modules/.bin/vitest run src/lib/c1-finance.test.ts
+node_modules/.bin/vitest run src/lib/stayo-central/sync-reimport.test.ts src/lib/stayo-central/sync-integrity.test.ts src/lib/stayo-central/sync-c1.test.ts -t 'finance_excluded|404|detalhe|reconsulta o escopo|veto do trigger' --maxWorkers=1
+node_modules/.bin/tsc --noEmit -p tsconfig.json
+node_modules/.bin/vite build
+git diff -z --name-only --diff-filter=ACMR d02fd6fb HEAD -- '*.ts' '*.tsx' '*.mjs' | xargs -0 node_modules/.bin/eslint
 ```
 
-## Antes de qualquer decisão produtiva
-
-**NÃO VERIFICADO na C1.2.** Os [dados reais da etapa anterior](evidencias.md) foram preservados como histórico. O agendamento estava ativo com as duas fichas elegíveis naquela leitura. A C1.2 não interrompeu esse risco. Reconfirmar as chaves individuais das reservas, a visibilidade do Core, o catálogo e as policies, a cobertura de logs, o estado de sessões e o SHA efetivamente servido. Os testes usam PostgreSQL real isolado, dados sintéticos e transporte simulado. Um commit cuja confirmação se perdeu na rede exige leitura antes de qualquer repetição.
-
-**BLOQUEADO.** Uma instalação inicialmente inativa altera os contratos do portal, publicação, competências liquidadas, leituras de recibos, contexto financeiro e exclusões com dependências. Não reabrir tráfego incompatível. A capacidade de cobrança pública fora dos alvos ainda exige revisão específica. A retenção não recolhe downloads, URLs assinadas ou dados já carregados. Reverter estrutura, desligar o controle e retomar operação são decisões distintas. Nenhum procedimento aqui autoriza uma intervenção.
-
-- [containment.sql](containment.sql) · SHA-256 `37f8a27d99b930fafd7dd536e00d4148925f14d32a7172763291772366c56dc8`
-- [owner-import-v1.sql](../owner-import-v1.sql) · SHA-256 `7c1cdbd9883d4adc924604dd535ac97b58c6011c90bbc7961c6b44c05db83c19`
+**BLOQUEADO.** Para nova avaliação gerencial, apresentar mecanismo gerenciado de autorização de políticas de Storage, réplica isolada das diferenças estruturais relevantes, controle comprovado de admissão e drenagem em todas as origens, identidade de releases, plano de recuperação pós-commit e decisão sobre a pausa das cobranças. Revalidar leituras antes de qualquer autorização, inclusive as operações em curso. Ver ainda [retomada e nova suspensão](restauracao.md), [privacidade](privacidade.md), [exportações](exportacoes.md), [matriz de escrita](matriz.md) e [histórico de desempenho](benchmark.md).

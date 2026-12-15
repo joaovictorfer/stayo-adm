@@ -36,13 +36,7 @@
 
 ## Cobrança pública fora do portal
 
-**CONFIRMADO no GitHub.** A [rota de cobrança](../../../src/routes/cobranca.$token.tsx) e a [consulta pública](../../../src/lib/charges.functions.ts) têm contrato próprio. A [0072](../../../drizzle/migrations/0072_charge_revision_guard.sql) registra o demonstrativo na publicação. A [0075](../../../drizzle/migrations/0075_stayo_charge_payments.sql) entrega o snapshot quando o hash confere e a cobrança está aberta, vigente e sem revogação. A proposta recusa cobranças atualmente associadas às fichas sob retenção. Nas demais fichas e nas cobranças avulsas, o contrato legado continua permitindo que o portador de link válido consulte destinatário, identificação apresentada do imóvel, itens, quantidades, valores, vencimento, observação pública, situação e método de pagamento sem login. E-mail, notas internas e histórico são suprimidos no contrato examinado.
-
-**INFERIDO.** A observação pública e as descrições podem conter texto pessoal inserido manualmente. A RPC mescla o JSON histórico com substituições pontuais, sem limitar todas as chaves. A ação de vincular da 0072 muda a ficha corrente sem reconstruir o documento publicado. Uma cobrança avulsa ou associada posteriormente a outra ficha pode ter origem histórica diferente. O nome exibido não estabelece a origem.
-
-**NÃO VERIFICADO.** Não foram lidos conteúdos, documentos, tokens, URLs nem cobranças reais. Não há prova de divulgação indevida no ambiente produtivo.
-
-**BLOQUEADO.** Para homologar esse canal, revisar a autorização do pagador na origem, autenticar o acesso a informações financeiras sensíveis, limitar a resposta pública aos campos indispensáveis, validar a procedência imutável do snapshot e rever textos e links históricos. Isso exige decisão própria de compatibilidade e autenticação. Não presumir titular pelo destinatário ou pela capacidade de abrir um link. Nenhuma cobrança de terceiros foi alterada ou revogada.
+**BLOQUEADO.** A [revisão de procedência](cobrancas13.md) substitui a conclusão da C1.2 sobre este canal. O veto na proposta abrange emissão, renovação, leitura por RPC, página, início e consulta de pagamento por link, inclusive avulsas, independentemente da ativação. A [leitura real](evidencias13.md) encontrou um documento vigente de origem inconclusiva. Não houve revogação nem alteração real.
 
 ## Instalação, recuperação e limites
 
@@ -56,7 +50,7 @@
 Com as dependências e o ambiente isolado descritos no [relatório principal](README.md), executar a partir da raiz do Admin.
 
 ```sh
-node tests/sql/c1.mjs
+node tests/sql/c1-charges13.mjs
 bunx vitest run src/lib/c1-finance.test.ts src/components/admin/operation-review.test.ts src/lib/c1-attachments.test.ts
 node tests/ui/c1-review.mjs
 ```
