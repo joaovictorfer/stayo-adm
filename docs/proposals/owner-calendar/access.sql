@@ -7,6 +7,11 @@ begin;
 set local lock_timeout = '3s';
 set local search_path = pg_catalog;
 
+-- Somente durante a instalação. A primeira relação também recebe o gatilho
+-- de identidade. Na segunda, impedir troca de índice durante a conferência.
+lock table public.owner_records in share row exclusive mode;
+lock table public.implementation_projects in share update exclusive mode;
+
 -- Uma política que oculte duplicatas inviabiliza a conferência do sujeito.
 do $$
 begin
@@ -16,10 +21,39 @@ begin
      or current_user in ('anon','authenticated','service_role') then
     raise exception 'Executor sem visibilidade integral ou papel impróprio';
   end if;
+  if not exists (select from pg_attribute where attrelid='public.implementation_projects'::regclass
+      and attname='operational_status' and atttypid='text'::regtype and attnotnull and not attisdropped) then
+    raise exception 'Coluna operacional ausente ou incompatível';
+  end if;
 end $$;
 
 create schema owner_calendar_private;
 revoke all on schema owner_calendar_private from public, anon, authenticated, service_role;
+
+-- Não criar nem reparar índices de negócio aqui. Um count(*) sem duplicatas
+-- não cobre um escritor concorrente. Exigir uma única chave UUID imediata,
+-- integral ou com o predicado canônico que exclui exclusivamente nulos.
+create function owner_calendar_private.keys_ready()
+returns boolean language sql stable set search_path = pg_catalog as $$
+  select bool_and(exists (
+    select from pg_attribute a
+    join pg_index i on i.indrelid=a.attrelid
+    join pg_opclass op on op.oid=i.indclass[0]
+    join pg_am am on am.oid=op.opcmethod
+    where a.attrelid=rel and a.attname=col and a.atttypid='uuid'::regtype and not a.attisdropped
+      and i.indisunique and i.indimmediate and i.indisvalid and i.indisready and i.indislive
+      and i.indnkeyatts=1 and i.indkey[0]=a.attnum and i.indexprs is null
+      and am.amname='btree' and op.opcnamespace='pg_catalog'::regnamespace and op.opcname='uuid_ops'
+      and (i.indpred is null or pg_get_expr(i.indpred,i.indrelid)=format('(%I IS NOT NULL)',a.attname))
+  )) from (values ('public.implementation_projects'::regclass,'core_property_id'),
+       ('public.owner_records'::regclass,'core_owner_id')) k(rel,col)
+$$;
+do $$
+begin
+  if owner_calendar_private.keys_ready() is not true then
+    raise exception 'Unicidade imediata de titular e imóvel obrigatória';
+  end if;
+end $$;
 
 create table owner_calendar_private.owner_access_links (
   id uuid primary key default gen_random_uuid(),
@@ -105,7 +139,7 @@ create trigger owner_calendar_identity_change
 
 -- Exige igualdade de conjuntos. Um UUID faltante, uma ficha ativa adicional,
 -- um titular divergente ou uma duplicação impedem a carteira inteira.
--- A classificação operational_status não substitui isOperationallyActivated.
+-- Para este canal, operação e ativação precisam concordar nos dois sentidos.
 -- Este piloto ainda não autoriza um coproprietário divergente do titular local.
 create function owner_calendar_private.checked_scope(
   local_owner uuid, subject uuid, properties jsonb, revision text
@@ -113,6 +147,7 @@ create function owner_calendar_private.checked_scope(
 declare
   wanted uuid[];
   actual uuid[];
+  binding text;
   valid boolean;
 begin
   if jsonb_typeof(properties) is distinct from 'array'
@@ -122,22 +157,26 @@ begin
   if wanted is null or array_position(wanted,null) is not null
      or cardinality(wanted) <> jsonb_array_length(properties) then return null; end if;
   with candidates as (
-    select id, code, owner_id, core_owner_id, core_property_id, status
+    select id, code, owner_id, core_owner_id, core_property_id, status, operational_status
     from public.implementation_projects
     where core_property_id = any(wanted)
-       or (status = 'ativo' and (owner_id = local_owner or core_owner_id = subject))
+       or ((status = 'ativo' or operational_status = 'operacao')
+           and (owner_id = local_owner or core_owner_id = subject))
     order by id for share
   )
   select array_agg(core_property_id order by core_property_id),
-    bool_and((status = 'ativo' and owner_id = local_owner and core_owner_id = subject
+    string_agg(id::text || '/' || core_property_id::text, ',' order by core_property_id),
+    bool_and((status = 'ativo' and operational_status = 'operacao'
+      and owner_id = local_owner and core_owner_id = subject
       and code not in ('IMP-00007','IMP-00015','IMP-00023','IMP-00024')
       and id not in ('aa6bcfe3-daff-48a8-b5da-7968fcb68e50','e5c7fbb5-fc64-447a-b2af-01817517c57b')
       and core_property_id not in ('8a63f56b-9d47-4c25-809f-6bf54f0b1d9a',
         '828b38a7-9250-48f5-9633-6f11b4183015','179ea1e1-2512-497b-9d3e-05c4c4c15cd8')) is true)
-    into actual, valid
+    into actual, binding, valid
     from candidates;
   if valid is true and actual = wanted then
-    return sha256(convert_to(revision || ':' || array_to_string(wanted,','),'UTF8'));
+    -- Trocar fichas sem mudar o conjunto de UUIDs também exige nova emissão.
+    return sha256(convert_to(revision || ':' || binding,'UTF8'));
   end if;
   return null;
 end $$;
@@ -241,6 +280,11 @@ begin
       exit decision;
     end if;
     if local_owner is null then reason := 'invalid'; exit decision; end if;
+    -- Uma degradação do catálogo fecha o acesso, mas nunca impede encerrar
+    -- a sessão, revogar a geração ou suspendê-la por perda da carteira.
+    if p_action <> 'suspend' and owner_calendar_private.keys_ready() is not true then
+      reason := 'scope'; exit decision;
+    end if;
     if p_action = 'issue' and subject is not null then
       perform pg_advisory_xact_lock(hashtextextended('owner-calendar:' || subject::text,0));
     end if;

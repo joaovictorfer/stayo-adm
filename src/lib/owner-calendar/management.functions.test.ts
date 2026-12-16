@@ -5,6 +5,7 @@ import { changeCalendarAccess } from "./management.functions";
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
   header: vi.fn(),
+  currentUser: vi.fn(),
   role: vi.fn(),
   manage: vi.fn(),
   rpc: vi.fn(),
@@ -22,7 +23,10 @@ vi.mock("@tanstack/react-start", () => ({
                 return async (data: unknown) =>
                   fn({
                     data: schema.parse(data),
-                    context: { userId: actor, supabase: { rpc: mocks.role } },
+                    context: {
+                      userId: actor,
+                      supabase: { auth: { getUser: mocks.currentUser }, rpc: mocks.role },
+                    },
                   });
               },
             };
@@ -42,10 +46,12 @@ vi.mock("../../integrations/supabase/client.server", () => ({ supabaseAdmin: { r
 
 const invoke = changeCalendarAccess as unknown as (value: unknown) => Promise<unknown>;
 const actor = "62227574-a75e-4567-91ee-a3898d1bc8fc";
+const subject = "11f9ab84-3ebf-481a-9a98-f64fd9d11b66";
 const ownerId = "e1b9833b-313c-4805-af56-d92a3b49a1eb";
-const issue = { action: "issue", ownerId, ttlHours: 720 } as const;
+const issue = { action: "issue", ownerId, expectedSubject: subject, ttlHours: 720 } as const;
 const revoke = { action: "revoke", ownerId } as const;
 const origin = "https://admin.example";
+const jwt = "fixture.admin.test";
 const result = {
   ok: true,
   url: "https://portal.example/portal/proprietario#k=fixture",
@@ -55,7 +61,10 @@ const result = {
 describe("Gestão do calendário na ficha do proprietário", () => {
   beforeEach(() => {
     vi.stubEnv("OWNER_CALENDAR_ADMIN_ORIGIN", origin);
-    mocks.request.mockReturnValue(new Request(origin, { method: "POST", headers: { origin } }));
+    mocks.request.mockReturnValue(
+      new Request(origin, { method: "POST", headers: { origin, authorization: "Bearer " + jwt } }),
+    );
+    mocks.currentUser.mockReset().mockResolvedValue({ data: { user: { id: actor } }, error: null });
     mocks.manage.mockReset().mockResolvedValue({ ...result, internal: "privado" });
     mocks.role.mockReset().mockResolvedValue({ data: true });
     mocks.header.mockClear();
@@ -65,6 +74,7 @@ describe("Gestão do calendário na ficha do proprietário", () => {
   it("exige autenticação POST, perfil administrativo e usa apenas o ator da sessão", async () => {
     expect(mocks.middleware).toEqual([{ method: "POST" }, ["auth"]]);
     await expect(invoke(issue)).resolves.toEqual({ ...result, action: "issue" });
+    expect(mocks.currentUser).toHaveBeenCalledWith(jwt);
     expect(mocks.role).toHaveBeenCalledWith("has_admin_role", { roles: ["super_admin", "admin"] });
     expect(mocks.manage).toHaveBeenCalledWith(actor, issue);
     expect(mocks.header).toHaveBeenCalledWith("Cache-Control", "private, no-store");
@@ -79,15 +89,44 @@ describe("Gestão do calendário na ficha do proprietário", () => {
   it.each([
     { ...issue, actorId: actor },
     { ...issue, ownerId: "inválido" },
+    { ...issue, expectedSubject: undefined },
+    { ...issue, expectedSubject: "inválido" },
     { ...issue, ttlHours: 0 },
     { ...issue, ttlHours: 1.25 },
     { ...issue, ttlHours: 2161 },
     { ...issue, ttlHours: "720" },
     { ...revoke, ttlHours: 1 },
+    { ...revoke, expectedSubject: subject },
     { ...revoke, token: "fixture" },
     { ...revoke, action: "send" },
   ])("rejeita campos extras, identidade forjada, validade e operação inválidas", async (data) => {
     await expect(invoke(data)).rejects.toThrow();
+    expect(mocks.manage).not.toHaveBeenCalled();
+  });
+
+  it.each(["", "Basic " + jwt, "Bearer ", "Bearer " + jwt + ", Bearer " + jwt])(
+    "exige uma única credencial da sessão corrente",
+    async (authorization) => {
+      mocks.request.mockReturnValue(
+        new Request(origin, { method: "POST", headers: { origin, authorization } }),
+      );
+      await expect(invoke(issue)).resolves.toEqual({ ok: false, code: "forbidden" });
+      expect(mocks.currentUser).not.toHaveBeenCalled();
+      expect(mocks.role).not.toHaveBeenCalled();
+      expect(mocks.manage).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { data: { user: null } },
+    { data: { user: { id: ownerId } } },
+    { data: { user: { id: actor, is_anonymous: true } } },
+    { data: { user: { id: actor } }, error: {} },
+  ])("interrompe a gestão se o Auth não confirmar o mesmo usuário", async (response) => {
+    mocks.currentUser.mockResolvedValue(response);
+    await expect(invoke(issue)).resolves.toEqual({ ok: false, code: "forbidden" });
+    await expect(invoke(revoke)).resolves.toEqual({ ok: false, code: "forbidden" });
+    expect(mocks.role).not.toHaveBeenCalled();
     expect(mocks.manage).not.toHaveBeenCalled();
   });
 
@@ -108,9 +147,13 @@ describe("Gestão do calendário na ficha do proprietário", () => {
     ["POST", origin, origin + ".evil.example"],
   ])("nega método ou origem divergente", async (method, url, source) => {
     mocks.request.mockReturnValue(
-      new Request(url, { method, headers: source ? { origin: source } : {} }),
+      new Request(url, {
+        method,
+        headers: { ...(source ? { origin: source } : {}), authorization: "Bearer " + jwt },
+      }),
     );
     await expect(invoke(issue)).resolves.toEqual({ ok: false, code: "forbidden" });
+    expect(mocks.currentUser).not.toHaveBeenCalled();
     expect(mocks.role).not.toHaveBeenCalled();
     expect(mocks.manage).not.toHaveBeenCalled();
   });
@@ -131,7 +174,6 @@ describe("Gestão do calendário na ficha do proprietário", () => {
 });
 
 describe("Emissão com transporte e banco isolados", () => {
-  const subject = "11f9ab84-3ebf-481a-9a98-f64fd9d11b66";
   const property = "682d1251-d81d-4c2e-99eb-284e5ca101ac";
   const revision = "a".repeat(64);
   const manage = async () =>
@@ -144,7 +186,9 @@ describe("Emissão com transporte e banco isolados", () => {
     vi.stubEnv("OWNER_CALENDAR_CORE_TOKEN", ["stk", "0".repeat(16), "x".repeat(43)].join("_"));
     vi.stubEnv(
       "OWNER_CALENDAR_REVIEWED",
-      JSON.stringify({ [subject]: { revision, labels: { [property]: "Imóvel A" } } }),
+      JSON.stringify({
+        [subject]: { localOwnerId: ownerId, revision, labels: { [property]: "Imóvel A" } },
+      }),
     );
     mocks.rpc.mockReset().mockReturnValue({
       abortSignal: async () => ({
@@ -224,6 +268,46 @@ describe("Emissão com transporte e banco isolados", () => {
       expect.objectContaining({ p_action: "subject" }),
     );
   });
+  it("recusa a configuração antiga sem proprietário local, preservando a revogação", async () => {
+    vi.stubEnv(
+      "OWNER_CALENDAR_REVIEWED",
+      JSON.stringify({ [subject]: { revision, labels: { [property]: "Imóvel A" } } }),
+    );
+    await expect((await manage())(actor, issue)).resolves.toEqual({ ok: false, code: "disabled" });
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    await expect((await manage())(actor, revoke)).resolves.toEqual({ ok: true });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it("não herda a aprovação de outro proprietário local com o mesmo sujeito oficial", async () => {
+    vi.stubEnv(
+      "OWNER_CALENDAR_REVIEWED",
+      JSON.stringify({
+        [subject]: { localOwnerId: actor, revision, labels: { [property]: "Imóvel A" } },
+      }),
+    );
+    await expect((await manage())(actor, issue)).resolves.toEqual({ ok: false, code: "scope" });
+    expect(mocks.rpc).toHaveBeenCalledTimes(1);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it("nega ficha cujo titular mudou após o carregamento", async () => {
+    await expect((await manage())(actor, { ...issue, expectedSubject: actor })).resolves.toEqual({
+      ok: false,
+      code: "scope",
+    });
+    expect(mocks.rpc).toHaveBeenCalledTimes(1);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it.each([{ owner_id: actor, core_owner_id: subject }, { owner_id: ownerId }])(
+    "nega resolução local incompleta ou de outra ficha",
+    async (identity) => {
+      mocks.rpc.mockReturnValueOnce({
+        abortSignal: async () => ({ data: { ok: true, ...identity }, error: null }),
+      });
+      await expect((await manage())(actor, issue)).resolves.toEqual({ ok: false, code: "scope" });
+      expect(mocks.rpc).toHaveBeenCalledTimes(1);
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
   it("permite revogar mesmo com a emissão desligada e sem consultar o Core", async () => {
     vi.stubEnv("OWNER_CALENDAR_ENABLED", "false");
     await expect((await manage())(actor, issue)).resolves.toEqual({ ok: false, code: "disabled" });

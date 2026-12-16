@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarDays, LoaderCircle, LockKeyhole } from "lucide-react";
@@ -17,11 +18,23 @@ type CalendarData = {
 };
 type Period = { from: string; until: string };
 type View =
-  "welcome" | "closed" | "loading" | "error" | "invalid" | "active" | "logoutError" | "limited";
+  | "welcome"
+  | "noLink"
+  | "closed"
+  | "loading"
+  | "error"
+  | "invalid"
+  | "active"
+  | "logoutError"
+  | "limited";
 const copy = {
   welcome: [
     "Seus imóveis em um só lugar",
     "Consulte o calendário e acompanhe as próximas entradas e saídas.",
+  ],
+  noLink: [
+    "Abra seu link pessoal",
+    "Para consultar seus imóveis, abra novamente o link que você recebeu da Stayo.",
   ],
   closed: ["Você saiu do portal", "Use seu link pessoal para entrar novamente."],
   loading: ["Conferindo seu acesso…", ""],
@@ -54,8 +67,11 @@ async function api(path: string, init: RequestInit = {}) {
   if (response.status !== 204) return (await response.json()).data;
 }
 
-export function OwnerCalendar({ entry }: { entry: { value: string } }) {
-  const [view, setView] = useState<View>(entry.value ? "welcome" : "loading");
+type Entry = { value: string | null; signal: AbortSignal };
+export function OwnerCalendar({ entry }: { entry: Entry }) {
+  const [view, setView] = useState<View>(() =>
+    entry.value === null ? "noLink" : entry.value ? "welcome" : "invalid",
+  );
   const [data, setData] = useState<CalendarData | null>(null);
   const [now, setNow] = useState(Date.now);
   const [refreshing, refresh] = useState(false);
@@ -87,7 +103,8 @@ export function OwnerCalendar({ entry }: { entry: { value: string } }) {
   const load = useCallback(
     async (period: Period | null, activity: boolean) => {
       const s = state.current;
-      if (s.logout) return;
+      if (s.logout || entry.signal.aborted) return;
+      if (!s.csrf) return clear("invalid");
       if (document.hidden) {
         s.waiting = true;
         return;
@@ -99,41 +116,46 @@ export function OwnerCalendar({ entry }: { entry: { value: string } }) {
       s.period = period;
       if (s.private) refresh(true);
       else setView("loading");
+      // Iniciar o relógio antes da chamada. O instante do servidor vem na
+      // resposta e o tempo inteiro de ida e volta limita a validade por cima.
+      const readAt = performance.now(),
+        wallTime = Date.now();
       try {
         const path = period ? "calendar?" + new URLSearchParams(period) : "overview";
         const result: CalendarData = await api(path, {
           headers: {
             "X-Owner-Activity": activity ? "1" : "0",
-            ...(s.csrf ? { "X-Owner-Context": s.csrf } : {}),
+            "X-Owner-Context": s.csrf,
           },
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+          signal: AbortSignal.any([entry.signal, controller.signal, AbortSignal.timeout(10_000)]),
         });
-        if (ticket !== s.epoch || document.hidden) return;
+        if (entry.signal.aborted || ticket !== s.epoch || document.hidden) return;
+        const current = result.now + Math.max(performance.now() - readAt, Date.now() - wallTime);
         if (
+          result.csrf !== s.csrf ||
           !result.properties.length ||
-          !Number.isFinite(result.now) ||
-          !(Date.parse(result.expiresAt) > result.now)
+          !Number.isFinite(current) ||
+          !(Date.parse(result.expiresAt) > current)
         )
           throw 401;
-        s.csrf = result.csrf;
         s.period = { from: result.from, until: result.until };
-        s.readAt = performance.now();
-        s.wallTime = Date.now();
+        s.readAt = readAt;
+        s.wallTime = wallTime;
         s.serverAt = result.now;
         s.expires = Date.parse(result.expiresAt);
         s.controller = null;
         s.private = true;
         s.dirty = false;
-        setNow(result.now);
+        setNow(current);
         setData(result);
         setView("active");
         refresh(false);
       } catch (error) {
-        if (ticket === s.epoch)
+        if (!entry.signal.aborted && ticket === s.epoch)
           clear(error === 401 || error === 403 ? "invalid" : error === 429 ? "limited" : "error");
       }
     },
-    [clear],
+    [clear, entry],
   );
   const onRange = useCallback(
     (from: string, until: string) => {
@@ -144,24 +166,25 @@ export function OwnerCalendar({ entry }: { entry: { value: string } }) {
     [load],
   );
   async function open() {
-    if (!entry.value) return load(null, true);
-    const token = /^k=([A-Za-z0-9_-]{43})$/.exec(entry.value)?.[1];
-    if (!token) {
-      entry.value = "";
-      clear("invalid");
-      return;
-    }
+    if (entry.signal.aborted) return;
+    if (state.current.csrf) return load(null, true);
+    const token = entry.value;
+    if (!token) return clear("invalid");
     setView("loading");
     try {
       const grant = await api("sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token }),
+        signal: AbortSignal.any([entry.signal, AbortSignal.timeout(10_000)]),
       });
+      if (entry.signal.aborted) return;
       entry.value = "";
+      if (!/^[a-f0-9]{64}$/.test(grant?.csrf)) throw 401;
       state.current.csrf = grant.csrf;
       await load(null, true);
     } catch (e) {
+      if (entry.signal.aborted) return;
       if (e === 400 || e === 401 || e === 403) {
         entry.value = "";
         clear("invalid");
@@ -173,10 +196,16 @@ export function OwnerCalendar({ entry }: { entry: { value: string } }) {
     s.logout = true;
     clear("loading");
     try {
-      await api("session", { method: "DELETE", headers: { "X-CSRF-Token": s.csrf } });
+      await api("session", {
+        method: "DELETE",
+        headers: { "X-CSRF-Token": s.csrf },
+        signal: AbortSignal.any([entry.signal, AbortSignal.timeout(10_000)]),
+      });
+      if (entry.signal.aborted) return;
       s.csrf = "";
       clear("closed");
     } catch (e) {
+      if (entry.signal.aborted) return;
       clear(e === 401 ? "closed" : "logoutError");
     }
   }
@@ -217,11 +246,9 @@ export function OwnerCalendar({ entry }: { entry: { value: string } }) {
     document.addEventListener("visibilitychange", visibility);
     document.addEventListener("keydown", touch);
     document.addEventListener("pointerdown", touch);
-    if (!entry.value) {
-      if (document.hidden) paused = true;
-      else void load(null, false);
-    }
     return () => {
+      s.epoch++;
+      s.csrf = "";
       clearInterval(timer);
       s.controller?.abort();
       window.removeEventListener("pagehide", hide);
@@ -277,7 +304,7 @@ export function OwnerCalendar({ entry }: { entry: { value: string } }) {
         <Icon size={32} className={pending ? "animate-spin" : "text-[#234d47]"} aria-hidden />
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         {body && <p className="text-base leading-relaxed text-slate-600">{body}</p>}
-        {!pending && view !== "invalid" && view !== "closed" && (
+        {!pending && view !== "invalid" && view !== "noLink" && view !== "closed" && (
           <button
             className="min-h-12 w-full rounded-xl bg-[#234d47] px-5 py-3 font-semibold text-white"
             onClick={view === "logoutError" ? exit : open}
@@ -290,6 +317,21 @@ export function OwnerCalendar({ entry }: { entry: { value: string } }) {
   );
 }
 
-const take = (window as Window & { takeOwnerLink?: () => string }).takeOwnerLink;
-const entry = { value: take ? take() : "invalid" };
-createRoot(document.getElementById("owner")!).render(<OwnerCalendar entry={entry} />);
+// Cada entrada na mesma página tem seu próprio ciclo, sem restaurar por cookie.
+// A troca cancela leituras, troca de sessão e saída que ainda estejam em trânsito.
+const host = document.getElementById("owner")!;
+const root = createRoot(host);
+let previous: AbortController | undefined;
+let visit = 0;
+function enter(fragment: string | null) {
+  previous?.abort();
+  previous = new AbortController();
+  const value = fragment === null ? null : (/^k=([A-Za-z0-9_-]{43})$/.exec(fragment)?.[1] ?? "");
+  const entry = { value, signal: previous.signal };
+  flushSync(() => root.render(<OwnerCalendar key={++visit} entry={entry} />));
+  host.hidden = false;
+}
+const take = (window as Window & { takeOwnerLink?: (callback: typeof enter) => void })
+  .takeOwnerLink;
+if (take) take(enter);
+else enter(null);

@@ -44,6 +44,35 @@ const allow = (res) => {
   assert.equal(res.ok, true, JSON.stringify(res));
   return res;
 };
+const install = async () => {
+  const tx = await sql.reserve();
+  try {
+    await tx.unsafe(readFileSync("docs/proposals/owner-calendar/access.sql", "utf8"));
+  } catch (err) {
+    await tx.unsafe("rollback");
+    throw err;
+  } finally {
+    tx.release();
+  }
+};
+const check = async (restricted = false) =>
+  sql.begin("read only", async (tx) => {
+    if (restricted) await tx.unsafe("set local role authenticated");
+    const [result] = await tx.unsafe(
+      readFileSync("docs/proposals/owner-calendar/preflight-admin.sql", "utf8"),
+    );
+    return result;
+  });
+const waitForReader = async (tx) => {
+  for (let i = 0; i < 100; i++) {
+    const [wait] = await tx`select exists(
+      select from pg_locks where not granted and pg_backend_pid()=any(pg_blocking_pids(pid))
+    ) as blocked`;
+    if (wait.blocked) return;
+    await tx`select pg_sleep(0.01)`;
+  }
+  assert.fail("A leitura deve aguardar a transação concorrente");
+};
 let running = false;
 try {
   run(
@@ -71,12 +100,37 @@ try {
   ]) {
     await sql.unsafe(readFileSync(`supabase/migrations/${file}.sql`, "utf8"));
   }
-  const installing = await sql.reserve();
-  try {
-    await installing.unsafe(readFileSync("docs/proposals/owner-calendar/access.sql", "utf8"));
-  } finally {
-    installing.release();
+  await assert.rejects(install(), /Coluna operacional/);
+  for (const file of [
+    "0096_property_operational_classification",
+    "0097_preserve_unclassified_property_records",
+  ]) {
+    await sql.unsafe(readFileSync(`drizzle/migrations/${file}.sql`, "utf8"));
   }
+  // Índices exclusivos do fixture. Não instalar importação de proprietários.
+  const ownerIndex = () => sql`create unique index fixture_owner_unique
+    on owner_records(core_owner_id) where core_owner_id is not null`;
+  await ownerIndex();
+  const incomplete = /Unicidade imediata/;
+  await assert.rejects(install(), incomplete); // Sem a chave de imóvel.
+  await sql`create unique index fixture_active_only on implementation_projects(core_property_id)
+    where status='ativo' and core_property_id is not null`;
+  await assert.rejects(install(), incomplete);
+  assert.match((await check()).infra, /unique imóvel=f titular=t RPC=f schema=f/);
+  await sql.unsafe(readFileSync("drizzle/migrations/0082_migration.sql", "utf8"));
+  await sql`drop index fixture_owner_unique`;
+  await sql.unsafe(`
+    create index fixture_lookup on owner_records(core_owner_id);
+    create unique index fixture_composite on owner_records(core_owner_id,id);
+    create unique index fixture_expression on owner_records((core_owner_id::text));
+    create unique index fixture_partial on owner_records(core_owner_id) where lifecycle_status='ativo';
+    alter table owner_records add constraint fixture_deferred unique(core_owner_id) deferrable;
+    grant select on owner_records,implementation_projects to authenticated;
+    grant usage on schema auth to authenticated;
+  `);
+  await assert.rejects(install(), incomplete);
+  assert.match((await check()).infra, /unique imóvel=t titular=f RPC=f schema=f/);
+  await ownerIndex();
   for (const [i, id] of people.entries()) {
     await sql`insert into auth.users values (${id})`;
     if (roles[i])
@@ -87,9 +141,24 @@ try {
     ["A", a],
     ["B", b],
   ]) {
-    await sql`insert into implementation_projects(code,status,owner_id,core_owner_id,core_property_id)
-      values (${code},'ativo',${owner},${core},${id})`;
+    await sql`insert into implementation_projects(code,status,operational_status,owner_id,core_owner_id,core_property_id)
+      values (${code},'ativo','operacao',${owner},${core},${id})`;
   }
+  const clean = await check();
+  assert.equal(clean.visibilidade, "2/2 SELECT sem RLS efetiva");
+  assert.match(clean.infra, /unique imóvel=t titular=t RPC=f schema=f/);
+  assert.match(clean.fichas, /total=2 vinculadas=2 job=2 ativas no job=2/);
+  assert.match(
+    clean.titulares,
+    /coincidente=2 elegíveis isoladas=2 carteiras candidatas=1 duplicados=0/,
+  );
+  const restricted = await check(true);
+  assert.equal(restricted.visibilidade, "BLOQUEADO");
+  for (const key of ["infra", "fichas", "titulares", "piloto", "outros"])
+    assert.equal(restricted[key], null);
+  await install();
+  assert.match((await check()).infra, /unique imóvel=t titular=t RPC=t schema=t/);
+  console.log("OK · preflight somente leitura, RLS parcial e pré-requisitos de instalação");
   for (const role of ["anon", "authenticated", "service_role"]) {
     if (role !== "service_role") {
       await assert.rejects(call("issue", issue, role), { code: "42501" });
@@ -139,9 +208,22 @@ try {
     deny(await call("issue", { ...issue, property_ids: [id, b] }));
   }
   await sql`update implementation_projects set core_property_id=${a} where code='A'`;
-  await sql`insert into owner_records(name,core_owner_id) values ('Ambíguo',${core})`;
+  await assert.rejects(
+    sql`insert into owner_records(name,core_owner_id)
+    values ('Ambíguo',${core})`,
+    { code: "23505" },
+  );
+  await assert.rejects(
+    sql`insert into implementation_projects(code,core_property_id)
+    values ('Outra',${a})`,
+    { code: "23505" },
+  );
+  // Uma nova ficha inicialmente sem classificação não é uma autorização.
+  await sql`insert into implementation_projects(code,owner_id) values ('C',${owner})`;
+  await sql`update implementation_projects set operational_status='operacao' where code='C'`;
   deny(await call("issue", issue));
-  await sql`update owner_records set core_owner_id=null where id<>${owner}`;
+  assert.match((await check()).titulares, /carteiras candidatas=0/);
+  await sql`update implementation_projects set operational_status='implantacao' where code='C'`;
   console.log("OK · escopo integral, duplicidades e retenção por código e UUID independentes");
 
   const exchanges = Array.from({ length: 3 }, hash);
@@ -197,6 +279,20 @@ try {
   await sql`update implementation_projects set status='pausado' where code='B'`;
   deny(await call("verify", { ...scope, session_hash: exchanges[2], property_ids: [a] }));
   await sql`update implementation_projects set status='ativo' where code='B'`;
+  let waiting;
+  await sql.begin(async (tx) => {
+    await tx`update implementation_projects set operational_status='nao_classificado' where code='B'`;
+    waiting = verify(exchanges[2]);
+    await waitForReader(tx);
+  });
+  deny(await waiting);
+  deny(await call("issue", { ...issue, token_hash: hash() }));
+  deny(await open(hash()));
+  assert.match((await check()).titulares, /carteiras candidatas=0/);
+  await sql`update implementation_projects set operational_status='operacao' where code='B'`;
+  allow(await verify(exchanges[2]));
+  await sql`update implementation_projects set id=gen_random_uuid() where code='B'`;
+  deny(await verify(exchanges[2]));
   console.log("OK · dispositivos, saída, inatividade, vínculo alterado ou carteira reduzida");
 
   const tokens = [hash(), hash()];
@@ -220,15 +316,7 @@ try {
       await tx`select public.owner_calendar_access('revoke',${tx.json(base)}) as result`;
     allow(row.result);
     pending = verify(newSession);
-    let blocked = false;
-    for (let i = 0; i < 100 && !blocked; i++) {
-      const [wait] = await tx`select exists(
-        select from pg_locks where not granted and pg_backend_pid()=any(pg_blocking_pids(pid))
-      ) as blocked`;
-      blocked = wait.blocked;
-      if (!blocked) await tx`select pg_sleep(0.01)`;
-    }
-    assert.ok(blocked, "O verify precisa aguardar a revogação concorrente");
+    await waitForReader(tx);
   });
   deny(await pending, "invalid");
   deny(await verify(newSession), "invalid");
@@ -258,6 +346,19 @@ try {
   }
   allow(await call("suspend", { core_owner_id: core, token_hash: another }));
   deny(await call("resolve", { token_hash: another }), "invalid");
+  const last = hash();
+  const lastSession = hash();
+  allow(await call("issue", { ...issue, token_hash: last }));
+  allow(await call("exchange", { ...scope, token_hash: last, session_hash: lastSession }));
+  await sql`drop index fixture_owner_unique`;
+  deny(await call("resolve", { token_hash: last }));
+  deny(await call("issue", { ...issue, token_hash: hash() }));
+  deny(await verify(lastSession));
+  allow(await call("logout", { session_hash: lastSession }));
+  allow(await call("revoke", base));
+  await sql`create unique index fixture_owner_unique on owner_records(core_owner_id)`;
+  assert.match((await check()).infra, /unique imóvel=t titular=t/);
+  deny(await call("resolve", { token_hash: last }), "invalid");
   console.log("OK · identidade restaurada, suspensão e expirações de link e sessão");
 
   for (const [kind, limit] of [

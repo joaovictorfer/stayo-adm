@@ -10,6 +10,12 @@ const path = "/portal/proprietario";
 const today = "2026-12-16";
 const token = randomBytes(32).toString("base64url");
 const csrf = randomBytes(32).toString("hex");
+const second = {
+  token: randomBytes(32).toString("base64url"),
+  csrf: randomBytes(32).toString("hex"),
+  label: "Jardins · C506",
+};
+const cookie = "__Host-stayo-owner";
 const refs = ["a".repeat(64), "b".repeat(64)];
 const labels = ["Serra · A302", "Bosque · B204"];
 const vite = await createServer({
@@ -84,13 +90,19 @@ function properties(from, until, now) {
 }
 
 async function journey(browser, width, scenario = "visual") {
-  const page = await browser.newPage({
+  const context = await browser.newContext({
     serviceWorkers: "block",
     viewport: { width, height: width > 500 ? 1000 : 844 },
     timezoneId: "Asia/Tokyo",
     locale: "en-US",
   });
-  if (scenario === "refresh") await page.clock.install();
+  const page = await context.newPage();
+  if (scenario === "refresh" || scenario === "transit") await page.clock.install();
+  const stale = Promise.withResolvers();
+  let cancelled = false;
+  page.on("requestfailed", (r) => {
+    if (r.url().includes("/calendar?") || r.method() === "POST") cancelled = true;
+  });
   const errors = [];
   const readActivity = [];
   let offset = 0;
@@ -99,9 +111,10 @@ async function journey(browser, width, scenario = "visual") {
   page.setDefaultTimeout(5000);
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => {
-    if (m.text().includes(token) || m.text().includes(csrf)) errors.push("segredo no console");
+    if ([token, csrf, second.token, second.csrf].some((value) => m.text().includes(value)))
+      errors.push("segredo no console");
   });
-  await page.route("**/*", async (route) => {
+  await context.route("**/*", async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     const method = req.method();
@@ -112,7 +125,11 @@ async function journey(browser, width, scenario = "visual") {
       return route.abort();
     };
     if (url.origin !== origin) return abort("destino externo");
-    if (url.href.includes(token) || JSON.stringify(headers).includes(token))
+    if (
+      [token, second.token].some(
+        (value) => url.href.includes(value) || JSON.stringify(headers).includes(value),
+      )
+    )
       return abort("token exposto");
     if (endpoint === "GET " + path) return route.fulfill(documentResponse);
     if (method === "GET" && assets.has(url.pathname))
@@ -132,13 +149,29 @@ async function journey(browser, width, scenario = "visual") {
     if (method !== "GET" && headers["origin"] !== origin) return abort("origem ausente");
     const now = Date.now() + offset;
     const expiresAt = new Date(now + 1800000).toISOString();
-    const ok = (data, status = 200) =>
-      route.fulfill({ status, json: { data, meta: { request_id: randomUUID() } } });
+    const ok = (data, status = 200, headers = {}) =>
+      route.fulfill({ status, headers, json: { data, meta: { request_id: randomUUID() } } });
+    const invalid = () =>
+      route.fulfill({
+        status: 401,
+        json: {
+          error: { code: "invalid_access", retryable: false },
+          meta: { request_id: randomUUID() },
+        },
+      });
     if (endpoint === "POST /api/owner/v1/sessions") {
-      if (req.postDataJSON()?.token !== token) return abort("troca inválida");
-      return ok({ csrf, expiresAt }, 201);
+      const value = req.postDataJSON()?.token;
+      const isSecond = value === second.token;
+      if (value !== token && !isSecond) return abort("troca inválida");
+      if (scenario === "grantRace" && !isSecond) await stale.promise;
+      if (scenario === "linkDenied" && isSecond) return invalid();
+      return ok({ csrf: isSecond ? second.csrf : csrf, expiresAt }, 201, {
+        "Set-Cookie":
+          cookie + "=" + (isSecond ? "B" : "A") + "; Secure; HttpOnly; Path=/; SameSite=Strict",
+      });
     }
-    if (req.postData()?.includes(token)) return abort("token reutilizado");
+    if ([token, second.token].some((v) => req.postData()?.includes(v)))
+      return abort("token reutilizado");
     if (endpoint === "DELETE /api/owner/v1/session") {
       if (headers["x-csrf-token"] !== csrf) return abort("saída sem CSRF");
       return route.fulfill({ status: 204 });
@@ -146,14 +179,16 @@ async function journey(browser, width, scenario = "visual") {
     const overview = endpoint === "GET /api/owner/v1/overview";
     if (overview || endpoint === "GET /api/owner/v1/calendar") {
       readActivity.push(headers["x-owner-activity"]);
-      if (denied)
-        return route.fulfill({
-          status: 401,
-          json: {
-            error: { code: "invalid_access", retryable: false },
-            meta: { request_id: randomUUID() },
-          },
-        });
+      const session = headers["cookie"]?.includes(cookie + "=B")
+        ? "B"
+        : headers["cookie"]?.includes(cookie + "=A")
+          ? "A"
+          : null;
+      const pin = headers["x-owner-context"];
+      if (!pin || !session) return abort("consulta sem vínculo com a sessão");
+      if (denied || pin !== (session === "B" ? second.csrf : csrf)) return invalid();
+      if (scenario === "switch" && !overview && session === "A") await stale.promise;
+      const useSecond = session === "B" || (scenario === "responseMismatch" && !overview);
       const from = overview ? "2026-12-09" : url.searchParams.get("from");
       const until = overview ? "2027-01-27" : url.searchParams.get("until");
       if (
@@ -162,15 +197,18 @@ async function journey(browser, width, scenario = "visual") {
       )
         return abort("período fora do contrato");
       const results = properties(from, until, now);
-      if (scenario === "refresh" && !offset)
+      if ((scenario === "refresh" || scenario === "transit") && !offset)
         for (const result of results) result.validThrough = new Date(now + 5000).toISOString();
+      if (scenario === "transit") await page.clock.fastForward(6000);
       return ok({
-        properties: results,
+        properties: useSecond
+          ? [{ ...results[0], label: second.label, ref: "c".repeat(64) }]
+          : results,
         today,
         from,
         until,
         now,
-        csrf,
+        csrf: useSecond ? second.csrf : csrf,
         expiresAt,
       });
     }
@@ -198,6 +236,23 @@ async function journey(browser, width, scenario = "visual") {
     expect(page.url() === origin + path).toBe(true);
     expect(calls).toEqual([]);
     await button("Abrir meu portal").click();
+    if (scenario === "grantRace") {
+      await expect.poll(() => calls.length).toBe(1);
+      await page.evaluate(() => {
+        location.hash = "k=inválido";
+      });
+      await expect(page.getByText("Acesso indisponível")).toBeVisible();
+      await expect.poll(() => cancelled).toBe(true);
+      stale.resolve();
+      expect(calls).toHaveLength(1);
+      return;
+    }
+    if (scenario === "transit") {
+      await expect(page.getByText("Dados desatualizados").first()).toBeVisible();
+      await expect(page.locator(".op-strip [data-state=free]")).toHaveCount(0);
+      await expect(page.getByText(/Saída e entrada hoje/)).toHaveCount(0);
+      return;
+    }
     await expect(page.getByText(/Saída e entrada hoje/)).toBeVisible();
     expect(calls.filter((c) => c.startsWith("POST "))).toHaveLength(1);
     expect(
@@ -205,6 +260,63 @@ async function journey(browser, width, scenario = "visual") {
     ).toEqual([0, 0, ""]);
     expect((await page.content()).includes(token)).toBe(false);
     await expect(button("Relatórios")).toHaveCount(0);
+    if (["switch", "linkDenied"].includes(scenario)) {
+      if (scenario === "switch") {
+        await button("Ver calendário de " + labels[0]).click();
+        await expect.poll(() => calls.at(-1)).toBe("GET /api/owner/v1/calendar");
+      }
+      const count = calls.length;
+      await page.evaluate((value) => {
+        location.hash = "k=" + value;
+      }, second.token);
+      await expect(button("Abrir meu portal")).toBeVisible();
+      expect(page.url() === origin + path).toBe(true);
+      await expect(page.locator(".op-portfolio")).toHaveCount(0);
+      await expect(page.locator("body")).not.toContainText(labels[0]);
+      expect(calls).toHaveLength(count);
+      if (scenario === "switch") await expect.poll(() => cancelled).toBe(true);
+      await button("Abrir meu portal").click();
+      if (scenario === "linkDenied") {
+        await expect(page.getByText("Acesso indisponível")).toBeVisible();
+        expect(calls).toHaveLength(count + 1);
+      } else {
+        await expect(page.getByRole("heading", { name: second.label })).toBeVisible();
+        stale.resolve();
+        await expect(page.locator("body")).not.toContainText(labels[0]);
+        await page.evaluate(() => {
+          location.hash = "k=inválido";
+        });
+        await expect(page.getByText("Acesso indisponível")).toBeVisible();
+        await expect(page.locator("body")).not.toContainText(second.label);
+        expect(page.url() === origin + path).toBe(true);
+        expect(calls).toHaveLength(count + 2);
+      }
+      const beforeReload = calls.length;
+      await page.reload();
+      await expect(page.getByText("Abra seu link pessoal")).toBeVisible();
+      expect(calls).toHaveLength(beforeReload);
+      return;
+    }
+    if (scenario === "tabs") {
+      const other = await context.newPage();
+      await other.goto(origin + path);
+      await expect(other.getByText("Abra seu link pessoal")).toBeVisible();
+      expect(calls).toHaveLength(2);
+      await other.goto(origin + path + "#k=" + second.token);
+      await other.getByRole("button", { name: "Abrir meu portal" }).click();
+      await expect(other.getByRole("heading", { name: second.label })).toBeVisible();
+      await page.evaluate(() => {
+        window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+        window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      });
+      await expect(page.getByText("Acesso indisponível")).toBeVisible();
+      await expect(page.locator("body")).not.toContainText(second.label);
+      await expect(other.getByRole("heading", { name: second.label })).toBeVisible();
+      await page.reload();
+      await expect(page.getByText("Abra seu link pessoal")).toBeVisible();
+      expect(calls).toHaveLength(5);
+      return;
+    }
     if (scenario === "refresh") {
       expect(readActivity).toEqual(["1"]);
       await expect(page.locator(".op-strip [data-state=free]").first()).toBeVisible();
@@ -230,8 +342,8 @@ async function journey(browser, width, scenario = "visual") {
       expect(readActivity).toEqual(["1", "0", "0"]);
       return;
     }
-    if (scenario === "revoked") {
-      denied = true;
+    if (scenario === "revoked" || scenario === "responseMismatch") {
+      denied = scenario === "revoked";
       await button("Ver calendário de " + labels[0]).click();
       await expect(page.locator(".op-portfolio")).toHaveCount(0);
       await expect(page.getByText("Acesso indisponível")).toBeVisible();
@@ -281,7 +393,8 @@ async function journey(browser, width, scenario = "visual") {
     await expect(page.locator("body")).not.toContainText(labels[0]);
     expect(page.url() === origin + path).toBe(true);
   } finally {
-    await page.close();
+    stale.resolve();
+    await context.close();
     expect(errors).toEqual([]);
   }
 }
@@ -291,6 +404,17 @@ const browser = await chromium.launch({
   ...(executablePath ? { executablePath } : {}),
 });
 try {
+  for (const scenario of [
+    "switch",
+    "tabs",
+    "linkDenied",
+    "grantRace",
+    "responseMismatch",
+    "transit",
+  ]) {
+    await journey(browser, 390, scenario);
+    console.log("Validação concluída · " + scenario);
+  }
   for (const width of [320, 375, 390, 430, 768, 1440]) {
     await journey(browser, width);
     console.log("Calendário e carteira validados em " + width + " px");

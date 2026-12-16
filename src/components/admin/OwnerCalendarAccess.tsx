@@ -20,7 +20,7 @@ import { AdminSection } from "./AdminPrimitives";
 type Owner = Pick<OwnerRecord, "id" | "name" | "lifecycleStatus" | "coreOwnerId">;
 type Action = "issue" | "revoke";
 
-export function OwnerCalendarAccess({ owner, eligible }: { owner: Owner; eligible: boolean }) {
+export function OwnerCalendarAccess({ owner, blocker }: { owner: Owner; blocker: string | null }) {
   const { profile, status } = useAuthSession();
   if (
     status !== "authenticated" ||
@@ -29,18 +29,27 @@ export function OwnerCalendarAccess({ owner, eligible }: { owner: Owner; eligibl
   )
     return null;
 
-  const canIssue = eligible && owner.lifecycleStatus === "ativo" && !!owner.coreOwnerId;
+  const canIssue = blocker === null && owner.lifecycleStatus === "ativo" && !!owner.coreOwnerId;
   // Troca de pessoa ou operador desmonta o diálogo e descarta qualquer segredo.
   return (
     <AccessActions
       key={[profile.id, owner.id, owner.coreOwnerId].join(":")}
       owner={owner}
       canIssue={canIssue}
+      blocker={blocker}
     />
   );
 }
 
-function AccessActions({ owner, canIssue }: { owner: Owner; canIssue: boolean }) {
+function AccessActions({
+  owner,
+  canIssue,
+  blocker,
+}: {
+  owner: Owner;
+  canIssue: boolean;
+  blocker: string | null;
+}) {
   const [action, setAction] = useState<Action | null>(null);
   return (
     <AdminSection
@@ -57,7 +66,7 @@ function AccessActions({ owner, canIssue }: { owner: Owner; canIssue: boolean })
       </div>
       {!canIssue && (
         <p className="mt-2 text-xs text-muted-foreground">
-          Para gerar o link, confirme o cadastro ativo e os vínculos dos imóveis.
+          {blocker ?? "Para gerar o link, confirme o cadastro ativo e os vínculos dos imóveis."}
         </p>
       )}
       {action && (action === "revoke" || canIssue) && (
@@ -105,15 +114,21 @@ function AccessDialog({
 
   async function applyChange() {
     if (pending.current || result?.ok) return;
+    const data =
+      action === "revoke"
+        ? { ownerId: owner.id, action }
+        : owner.coreOwnerId
+          ? { ownerId: owner.id, action, ttlHours, expectedSubject: owner.coreOwnerId }
+          : null;
+    if (!data) {
+      setResult({ ok: false, code: "scope" });
+      return;
+    }
     pending.current = true;
     setResult(null);
     setBusy(true);
     try {
       // Segredo apenas no diálogo. Não usar cache de mutações ou armazenamento local.
-      const data =
-        action === "issue"
-          ? { ownerId: owner.id, action, ttlHours }
-          : { ownerId: owner.id, action };
       setResult(await changeCalendarAccess({ data }));
     } catch {
       setResult({ ok: false, code: "unavailable" });

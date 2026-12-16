@@ -1,4 +1,5 @@
 import { coreReader } from "./core.server";
+import type { ManagementCommand } from "./management.functions";
 import {
   accessFor,
   linkDigest,
@@ -10,7 +11,7 @@ import {
 
 export async function manageOwnerCalendar(
   actorId: string,
-  input: { ownerId: string; action: "issue" | "revoke"; ttlHours?: number },
+  input: ManagementCommand,
 ): Promise<
   | { ok: true; url?: string; expiresAt?: string }
   | { ok: false; code: "disabled" | "scope" | "unavailable" }
@@ -26,7 +27,16 @@ export async function manageOwnerCalendar(
     }
     const config = settings();
     if (!config) return { ok: false, code: "disabled" };
-    const subject = uuid.parse((await access("subject", who)).core_owner_id);
+    // A ficha aberta pode estar desatualizada. Só o servidor determina o sujeito.
+    const local = await access("subject", who);
+    const subject = local.core_owner_id;
+    if (
+      !subject ||
+      local.owner_id !== who.owner_id ||
+      subject !== input.expectedSubject ||
+      config.reviewed[subject]?.localOwnerId !== who.owner_id
+    )
+      return { ok: false, code: "scope" };
     const book = await coreReader(config, subject, signal).portfolio();
     if (!book.ids.length) return { ok: false, code: "scope" };
     const secret = randomSecret();
@@ -34,7 +44,7 @@ export async function manageOwnerCalendar(
       ...who,
       core_owner_id: subject,
       token_hash: await linkDigest(secret),
-      ttl_hours: input.ttlHours ?? 720,
+      ttl_hours: input.ttlHours,
       access_revision: book.revision,
       property_ids: book.ids,
     });

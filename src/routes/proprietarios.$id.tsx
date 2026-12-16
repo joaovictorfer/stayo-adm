@@ -25,7 +25,7 @@ import {
 } from "../lib/api/attachments";
 import { OwnerNotesPanel } from "../components/implantacao/ficha/OwnerNotesPanel";
 import { OwnerCalendarAccess } from "../components/admin/OwnerCalendarAccess";
-import { isOperationallyActivated } from "../lib/owner-portal-lifecycle";
+import { calendarIssueBlocker } from "../lib/owner-calendar/readiness";
 import { ownerPropertyLinks } from "../lib/owner-portfolio";
 import {
   adminApi,
@@ -429,11 +429,10 @@ function OwnerDetailPage() {
               {import.meta.env["VITE_OWNER_CALENDAR_MANAGEMENT"] === "true" && owner.id === id && (
                 <OwnerCalendarAccess
                   owner={owner}
-                  eligible={
-                    implementationsQuery.isSuccess &&
-                    unverifiedLinks === 0 &&
-                    properties.some(isOperationallyActivated)
-                  }
+                  blocker={calendarIssueBlocker(
+                    owner,
+                    implementationsQuery.isSuccess ? implementationsQuery.data?.data : undefined,
+                  )}
                 />
               )}
               <AdminSection title="Portal do proprietário">

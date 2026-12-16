@@ -9,11 +9,14 @@ const command = z.discriminatedUnion("action", [
     .object({
       action: z.literal("issue"),
       ownerId: uuid,
+      expectedSubject: uuid,
       ttlHours: z.number().int().min(1).max(2160),
     })
     .strict(),
   z.object({ action: z.literal("revoke"), ownerId: uuid }).strict(),
 ]);
+
+export type ManagementCommand = z.infer<typeof command>;
 
 export type ManagementResult =
   | { ok: true; action: "issue"; url: string; expiresAt: string }
@@ -38,7 +41,13 @@ export const changeCalendarAccess = createServerFn({ method: "POST" })
     )
       return { ok: false, code: "forbidden" };
 
+    const jwt = req.headers.get("authorization")?.match(/^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/)?.[1];
+    if (!jwt) return { ok: false, code: "forbidden" };
     try {
+      // Revalidar o mesmo JWT no Auth antes de delegar à função de serviço.
+      const { data: current, error } = await context.supabase.auth.getUser(jwt);
+      if (error || current.user?.id !== context.userId || current.user.is_anonymous)
+        return { ok: false, code: "forbidden" };
       const role = await context.supabase.rpc("has_admin_role", {
         roles: ["super_admin", "admin"],
       });

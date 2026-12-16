@@ -3,6 +3,7 @@ import { addDaysISO, localISODate } from "../local-date";
 import { ownerHttp } from "./http.server";
 import {
   type Access,
+  hash,
   PortalFailure,
   randomSecret,
   settings,
@@ -25,7 +26,7 @@ function setup() {
   const config = {
     origin,
     credential: "s2s-only",
-    reviewed: { [subject]: { revision, labels: { [id]: "Serra A" } } },
+    reviewed: { [subject]: { localOwnerId: owner, revision, labels: { [id]: "Serra A" } } },
   };
   const options = {
     empty: false,
@@ -117,7 +118,7 @@ function setup() {
       },
     });
   });
-  function call(
+  async function call(
     path: string,
     method = "GET",
     headers: Record<string, string> = {},
@@ -134,6 +135,7 @@ function setup() {
           "sec-fetch-site": "same-origin",
           "x-stayo-portal": "1",
           cookie: "__Host-stayo-owner=" + session,
+          "x-owner-context": await hash("owner-csrf:v1", session),
           ...headers,
         },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -141,7 +143,7 @@ function setup() {
       { config, access, fetcher },
     );
   }
-  return { options, owner, subject, id, token, session, revision, access, call, fetcher };
+  return { config, options, owner, subject, id, token, session, revision, access, call, fetcher };
 }
 
 describe("Portal privado sem consulta financeira nem importação", () => {
@@ -246,10 +248,12 @@ describe("Portal privado sem consulta financeira nem importação", () => {
     expect(
       (await f.call(calendar + "&property=" + ref + "&property=" + "d".repeat(64))).status,
     ).toBe(404);
+    const other = randomSecret();
     expect(
       (
         await f.call(calendar + "&property=" + ref, "GET", {
-          cookie: "__Host-stayo-owner=" + randomSecret(),
+          cookie: "__Host-stayo-owner=" + other,
+          "x-owner-context": await hash("owner-csrf:v1", other),
         })
       ).status,
     ).toBe(404);
@@ -289,6 +293,52 @@ describe("Portal privado sem consulta financeira nem importação", () => {
       "suspend",
       expect.objectContaining({ core_owner_id: f.subject }),
     );
+  });
+  it("recusa cookie sem contexto e identidade local reatribuída antes de consultar o Core", async () => {
+    const f = setup();
+    for (const path of ["overview", calendar]) {
+      expect((await f.call(path, "GET", { "x-owner-context": "" })).status).toBe(401);
+      expect(
+        (await f.call(path, "GET", { cookie: "__Host-stayo-owner=" + randomSecret() })).status,
+      ).toBe(401);
+    }
+    expect(f.access).not.toHaveBeenCalled();
+    f.config.reviewed[f.subject]!.localOwnerId = crypto.randomUUID();
+    expect((await f.call("sessions", "POST", {}, { token: f.token })).status).toBe(409);
+    expect((await f.call("overview")).status).toBe(409);
+    expect(f.fetcher).not.toHaveBeenCalled();
+  });
+  it("descarta Livre e movimentos se a prova vence na verificação final", async () => {
+    const f = setup();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const original = f.access.getMockImplementation()!;
+      f.access.mockImplementation(async (action, args) => {
+        if (action === "verify") clock.mockReturnValue(now + 60_001);
+        return original(action, args);
+      });
+      const res = await f.call(calendar);
+      expect(res.status).toBe(200);
+      const { data } = await res.json();
+      expect(data.now).toBe(now + 60_001);
+      const p = data.properties[0];
+      expect(p.validThrough).toBeNull();
+      expect(p.nights[day]).toEqual({
+        arrival: null,
+        departure: null,
+        state: "occupied",
+        quality: "stale",
+      });
+      expect(p.nights[addDaysISO(day, 1)]).toEqual({
+        arrival: null,
+        departure: null,
+        state: "unknown",
+        quality: "stale",
+      });
+    } finally {
+      clock.mockRestore();
+    }
   });
   it("expiração preserva somente impedimentos, sem movimentos nem Livre", async () => {
     const f = setup();

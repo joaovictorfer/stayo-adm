@@ -7,13 +7,31 @@ export function portalPage() {
 <title>Portal do proprietário · Stayo</title>
 <script nonce="${nonce}">
 (() => {
-  let value = location.hash.slice(1);
-  history.replaceState(null, "", "/portal/proprietario");
-  Object.defineProperty(window, "takeOwnerLink", {configurable:true, value:() => {
-    const key = value;
-    value = "";
+  // O navegador pode trocar apenas o fragmento, sem baixar outro HTML.
+  // Instalar antes do bundle, inclusive se outro link chegar enquanto ele carrega.
+  let pending = null;
+  let receive;
+  function capture() {
+    const root = document.getElementById("owner");
+    if (root) root.hidden = true;
+    const value = location.href.includes("#") ? location.hash.slice(1) : null;
+    history.replaceState(null, "", "/portal/proprietario");
+    if (receive) receive(value);
+    else pending = value;
+  }
+  function fragment() {
+    // popstate já pode ter retirado o segredo antes de hashchange.
+    if (location.href.includes("#")) capture();
+  }
+  capture();
+  window.addEventListener("popstate", capture);
+  window.addEventListener("hashchange", fragment);
+  window.addEventListener("pageshow", fragment);
+  Object.defineProperty(window, "takeOwnerLink", {configurable:true, value:(start) => {
     delete window.takeOwnerLink;
-    return key;
+    receive = start;
+    receive(pending);
+    pending = null;
   }});
 })();
 </script>

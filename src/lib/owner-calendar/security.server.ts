@@ -27,6 +27,7 @@ export const linkDigest = (token: string) => hash("owner-access:v1", token);
 // completa impede que uma transferência ou um novo imóvel herde uma aprovação.
 const approval = z
   .object({
+    localOwnerId: uuid,
     revision: digest,
     labels: z.record(
       uuid,

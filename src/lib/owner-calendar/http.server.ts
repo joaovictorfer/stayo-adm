@@ -157,8 +157,7 @@ export async function ownerHttp(request: Request, deps: Deps = {}) {
         )
           throw new PortalFailure(400);
       }
-      if (h.has("x-owner-context") && h.get("x-owner-context") !== (await csrfFor(session)))
-        throw new PortalFailure(401);
+      if (h.get("x-owner-context") !== (await csrfFor(session))) throw new PortalFailure(401);
       await access("rate", {
         kind: "read",
         key_hash: await limiterKey(config, "read", session_hash),
@@ -170,6 +169,8 @@ export async function ownerHttp(request: Request, deps: Deps = {}) {
       activity: !exchange && h.get("x-owner-activity") === "1",
     });
     const subject = uuid.parse(identity.core_owner_id);
+    if (!identity.owner_id || config.reviewed[subject]?.localOwnerId !== identity.owner_id)
+      throw new PortalFailure(409);
     const core = coreReader(config, subject, signal, deps.fetcher);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -192,7 +193,13 @@ export async function ownerHttp(request: Request, deps: Deps = {}) {
             session_hash: await sessionDigest(value),
             previous_hash: session_hash,
           });
-          if (granted.core_owner_id !== subject || !granted.expires_at) throw new PortalFailure();
+          if (
+            granted.core_owner_id !== subject ||
+            granted.owner_id !== identity.owner_id ||
+            !granted.expires_at ||
+            !(Date.parse(granted.expires_at) > Date.now())
+          )
+            throw new PortalFailure();
           headers.set("Set-Cookie", cookie + "=" + value + cookieOptions);
           return reply({ csrf, expiresAt: granted.expires_at }, 201);
         }
@@ -201,20 +208,36 @@ export async function ownerHttp(request: Request, deps: Deps = {}) {
           throw new PortalFailure(412);
         const csrf = await csrfFor(session!);
         const end = await access("verify", scope);
+        const now = Date.now();
         if (
           end.core_owner_id !== subject ||
           end.owner_id !== identity.owner_id ||
           !end.expires_at ||
-          Date.parse(end.expires_at) <= Date.now() ||
+          !(Date.parse(end.expires_at) > now) ||
           localISODate() !== today
         )
           throw new PortalFailure(409);
+        // O primeiro lote pode vencer durante a consulta dos demais ou na
+        // revalidação final. Nunca devolver "livre" ou movimentos vencidos.
+        for (const property of properties) {
+          if (!property.validThrough || Date.parse(property.validThrough) > now) continue;
+          property.validThrough = null;
+          for (const [day, night] of Object.entries(property.nights)) {
+            if (night?.quality !== "verified") continue;
+            property.nights[day] = {
+              state: night.state === "free" ? "unknown" : night.state,
+              quality: "stale",
+              arrival: null,
+              departure: null,
+            };
+          }
+        }
         return reply({
           properties,
           from,
           until,
           today,
-          now: Date.now(),
+          now,
           csrf,
           expiresAt: end.expires_at,
         });
