@@ -363,79 +363,106 @@ function ScopesSection() {
         <EmptyText>Nenhum scope definido</EmptyText>
       ) : (
         <>
-        <div className="grid gap-3 md:hidden">
-          {(scopesQuery.data ?? []).map((scope) => (
-            <article key={`mobile-${scope.name}`} className="rounded-[var(--radius-card)] border p-3" style={surface}>
-              <div className="flex flex-wrap items-center gap-2">
-                <strong className="break-all text-sm" style={{ color: "var(--stayo-ink)" }}>{scope.name}</strong>
-                {scope.sensitive && (
-                  <span className="rounded-full px-2 py-0.5 text-[11px]" style={{ backgroundColor: "var(--stayo-gold-soft)", color: "var(--stayo-warning)" }}>sensível</span>
-                )}
-              </div>
-              <p className="mt-1 text-xs" style={{ color: "var(--stayo-ink-muted)" }}>{scope.description}</p>
-              <dl className="mt-3 grid gap-2">
-                {apps.map((app) => (
-                  <div key={app.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 text-xs">
-                    <dt className="min-w-0 break-words" style={{ color: "var(--stayo-ink)" }}>{app.name}</dt>
-                    <dd style={{ color: app.scopes.includes(scope.name) ? "var(--stayo-forest)" : "var(--stayo-ink-muted)" }}>
-                      {app.scopes.includes(scope.name) ? "Permitido" : "Sem acesso"}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </article>
-          ))}
-        </div>
-        <div className="hidden overflow-x-auto md:block">
-          <table className="w-full min-w-[40rem] text-sm">
-            <thead>
-              <tr style={{ color: "var(--stayo-ink-muted)" }}>
-                <th className="py-2 text-left text-xs font-normal">Scope</th>
-                {apps.map((a) => (
-                  <th key={a.id} className="py-2 text-center text-xs font-normal">
-                    {a.name}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y" style={{ borderColor: "var(--stayo-border)" }}>
-              {(scopesQuery.data ?? []).map((scope) => (
-                <tr key={scope.name}>
-                  <td className="py-2 pr-4">
-                    <span style={{ color: "var(--stayo-ink)" }}>{scope.name}</span>
-                    {scope.sensitive && (
-                      <span
-                        className="ml-2 rounded-full px-2 py-0.5 text-[11px]"
-                        style={{
-                          backgroundColor: "var(--stayo-gold-soft)",
-                          color: "var(--stayo-warning)",
-                        }}
-                      >
-                        sensível
-                      </span>
-                    )}
-                    <p className="text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
-                      {scope.description}
-                    </p>
-                  </td>
-                  {apps.map((a) => (
-                    <td
-                      key={a.id}
-                      className="py-2 text-center"
+          <div className="grid gap-3 md:hidden">
+            {(scopesQuery.data ?? []).map((scope) => (
+              <article
+                key={`mobile-${scope.name}`}
+                className="rounded-[var(--radius-card)] border p-3"
+                style={surface}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="break-all text-sm" style={{ color: "var(--stayo-ink)" }}>
+                    {scope.name}
+                  </strong>
+                  {scope.sensitive && (
+                    <span
+                      className="rounded-full px-2 py-0.5 text-[11px]"
                       style={{
-                        color: a.scopes.includes(scope.name)
-                          ? "var(--stayo-forest)"
-                          : "var(--stayo-border)",
+                        backgroundColor: "var(--stayo-gold-soft)",
+                        color: "var(--stayo-warning)",
                       }}
                     >
-                      {a.scopes.includes(scope.name) ? "✓" : "—"}
-                    </td>
+                      sensível
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
+                  {scope.description}
+                </p>
+                <dl className="mt-3 grid gap-2">
+                  {apps.map((app) => (
+                    <div
+                      key={app.id}
+                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 text-xs"
+                    >
+                      <dt className="min-w-0 break-words" style={{ color: "var(--stayo-ink)" }}>
+                        {app.name}
+                      </dt>
+                      <dd
+                        style={{
+                          color: app.scopes.includes(scope.name)
+                            ? "var(--stayo-forest)"
+                            : "var(--stayo-ink-muted)",
+                        }}
+                      >
+                        {app.scopes.includes(scope.name) ? "Permitido" : "Sem acesso"}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </article>
+            ))}
+          </div>
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full min-w-[40rem] text-sm">
+              <thead>
+                <tr style={{ color: "var(--stayo-ink-muted)" }}>
+                  <th className="py-2 text-left text-xs font-normal">Scope</th>
+                  {apps.map((a) => (
+                    <th key={a.id} className="py-2 text-center text-xs font-normal">
+                      {a.name}
+                    </th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: "var(--stayo-border)" }}>
+                {(scopesQuery.data ?? []).map((scope) => (
+                  <tr key={scope.name}>
+                    <td className="py-2 pr-4">
+                      <span style={{ color: "var(--stayo-ink)" }}>{scope.name}</span>
+                      {scope.sensitive && (
+                        <span
+                          className="ml-2 rounded-full px-2 py-0.5 text-[11px]"
+                          style={{
+                            backgroundColor: "var(--stayo-gold-soft)",
+                            color: "var(--stayo-warning)",
+                          }}
+                        >
+                          sensível
+                        </span>
+                      )}
+                      <p className="text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
+                        {scope.description}
+                      </p>
+                    </td>
+                    {apps.map((a) => (
+                      <td
+                        key={a.id}
+                        className="py-2 text-center"
+                        style={{
+                          color: a.scopes.includes(scope.name)
+                            ? "var(--stayo-forest)"
+                            : "var(--stayo-border)",
+                        }}
+                      >
+                        {a.scopes.includes(scope.name) ? "✓" : "—"}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
     </SectionCard>
@@ -536,55 +563,81 @@ function LogsSection() {
         <EmptyText>Nenhum registro de log disponível</EmptyText>
       ) : (
         <>
-        <ul className="divide-y md:hidden" style={{ borderColor: "var(--stayo-border)" }}>
-          {rows.map((entry) => (
-            <li key={`mobile-${entry.id}`} className="space-y-3 py-3 text-sm">
-              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
-                <div className="min-w-0">
-                  <strong className="block break-all" style={{ color: "var(--stayo-ink)" }}>{entry.endpoint}</strong>
-                  <span className="text-xs" style={{ color: "var(--stayo-ink-muted)" }}>{entry.appName ?? "Aplicativo não identificado"}</span>
+          <ul className="divide-y md:hidden" style={{ borderColor: "var(--stayo-border)" }}>
+            {rows.map((entry) => (
+              <li key={`mobile-${entry.id}`} className="space-y-3 py-3 text-sm">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
+                  <div className="min-w-0">
+                    <strong className="block break-all" style={{ color: "var(--stayo-ink)" }}>
+                      {entry.endpoint}
+                    </strong>
+                    <span className="text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
+                      {entry.appName ?? "Aplicativo não identificado"}
+                    </span>
+                  </div>
+                  <span className="shrink-0 text-xs" style={{ color: "var(--stayo-ink)" }}>
+                    Status {entry.status}
+                  </span>
                 </div>
-                <span className="shrink-0 text-xs" style={{ color: "var(--stayo-ink)" }}>Status {entry.status}</span>
-              </div>
-              <dl className="grid grid-cols-2 gap-3 text-xs">
-                <div><dt style={{ color: "var(--stayo-ink-muted)" }}>Data/hora</dt><dd className="break-words" style={{ color: "var(--stayo-ink)" }}>{entry.occurredAt}</dd></div>
-                <div><dt style={{ color: "var(--stayo-ink-muted)" }}>Latência</dt><dd style={{ color: "var(--stayo-ink)" }}>{entry.latencyMs ?? "—"}</dd></div>
-                <div className="col-span-2"><dt style={{ color: "var(--stayo-ink-muted)" }}>Correlation ID</dt><dd className="break-all font-mono" style={{ color: "var(--stayo-ink)" }}>{entry.correlationId}</dd></div>
-                {entry.errorSummary && <div className="col-span-2"><dt style={{ color: "var(--stayo-ink-muted)" }}>Erro</dt><dd className="break-words" style={{ color: "var(--stayo-ink)" }}>{entry.errorSummary}</dd></div>}
-              </dl>
-            </li>
-          ))}
-        </ul>
-        <div className="hidden overflow-x-auto md:block">
-          <table className="w-full min-w-[52rem] text-sm">
-            <thead>
-              <tr style={{ color: "var(--stayo-ink-muted)" }}>
-                <th className="py-2 text-left text-xs font-normal">Data/hora</th>
-                <th className="py-2 text-left text-xs font-normal">Aplicativo</th>
-                <th className="py-2 text-left text-xs font-normal">Endpoint / evento</th>
-                <th className="py-2 text-left text-xs font-normal">Status</th>
-                <th className="py-2 text-left text-xs font-normal">Latência</th>
-                <th className="py-2 text-left text-xs font-normal">Correlation ID</th>
-                <th className="py-2 text-left text-xs font-normal">Erro</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y" style={{ borderColor: "var(--stayo-border)" }}>
-              {rows.map((l) => (
-                <tr key={l.id} style={{ color: "var(--stayo-ink)" }}>
-                  <td className="py-2 pr-3">{l.occurredAt}</td>
-                  <td className="py-2 pr-3">{l.appName ?? "—"}</td>
-                  <td className="py-2 pr-3">{l.endpoint}</td>
-                  <td className="py-2 pr-3">{l.status}</td>
-                  <td className="py-2 pr-3">{l.latencyMs ?? "—"}</td>
-                  <td className="py-2 pr-3">{l.correlationId}</td>
-                  <td className="py-2" style={{ color: "var(--stayo-ink-muted)" }}>
-                    {l.errorSummary ?? "—"}
-                  </td>
+                <dl className="grid grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <dt style={{ color: "var(--stayo-ink-muted)" }}>Data/hora</dt>
+                    <dd className="break-words" style={{ color: "var(--stayo-ink)" }}>
+                      {entry.occurredAt}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt style={{ color: "var(--stayo-ink-muted)" }}>Latência</dt>
+                    <dd style={{ color: "var(--stayo-ink)" }}>{entry.latencyMs ?? "—"}</dd>
+                  </div>
+                  <div className="col-span-2">
+                    <dt style={{ color: "var(--stayo-ink-muted)" }}>Correlation ID</dt>
+                    <dd className="break-all font-mono" style={{ color: "var(--stayo-ink)" }}>
+                      {entry.correlationId}
+                    </dd>
+                  </div>
+                  {entry.errorSummary && (
+                    <div className="col-span-2">
+                      <dt style={{ color: "var(--stayo-ink-muted)" }}>Erro</dt>
+                      <dd className="break-words" style={{ color: "var(--stayo-ink)" }}>
+                        {entry.errorSummary}
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full min-w-[52rem] text-sm">
+              <thead>
+                <tr style={{ color: "var(--stayo-ink-muted)" }}>
+                  <th className="py-2 text-left text-xs font-normal">Data/hora</th>
+                  <th className="py-2 text-left text-xs font-normal">Aplicativo</th>
+                  <th className="py-2 text-left text-xs font-normal">Endpoint / evento</th>
+                  <th className="py-2 text-left text-xs font-normal">Status</th>
+                  <th className="py-2 text-left text-xs font-normal">Latência</th>
+                  <th className="py-2 text-left text-xs font-normal">Correlation ID</th>
+                  <th className="py-2 text-left text-xs font-normal">Erro</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: "var(--stayo-border)" }}>
+                {rows.map((l) => (
+                  <tr key={l.id} style={{ color: "var(--stayo-ink)" }}>
+                    <td className="py-2 pr-3">{l.occurredAt}</td>
+                    <td className="py-2 pr-3">{l.appName ?? "—"}</td>
+                    <td className="py-2 pr-3">{l.endpoint}</td>
+                    <td className="py-2 pr-3">{l.status}</td>
+                    <td className="py-2 pr-3">{l.latencyMs ?? "—"}</td>
+                    <td className="py-2 pr-3">{l.correlationId}</td>
+                    <td className="py-2" style={{ color: "var(--stayo-ink-muted)" }}>
+                      {l.errorSummary ?? "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
     </SectionCard>

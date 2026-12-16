@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { isValidPurchaseUrl, matchesFilter, rowStatus, summarizeGuide, validateImage } from "./guides";
+import {
+  isValidPurchaseUrl,
+  matchesFilter,
+  rowStatus,
+  summarizeGuide,
+  validateImage,
+} from "./guides";
 
 const r = (o: Partial<Parameters<typeof rowStatus>[0]>) => ({
   recommended: 6,
@@ -15,12 +21,22 @@ describe("guia de utensílios", () => {
   it("classifica a situação", () => {
     expect(rowStatus(r({}))).toBe("nao_informado");
     expect(rowStatus(r({ answer: "ja_tenho", quantity: 4, review: "pendente" }))).toBe("confirmar");
-    expect(rowStatus(r({ answer: "ja_tenho", quantity: 4, review: "confirmado", confirmedQuantity: 4 }))).toBe("faltando");
-    expect(rowStatus(r({ answer: "ja_comprei", quantity: 6, review: "confirmado", confirmedQuantity: 6 }))).toBe("concluido");
+    expect(
+      rowStatus(r({ answer: "ja_tenho", quantity: 4, review: "confirmado", confirmedQuantity: 4 })),
+    ).toBe("faltando");
+    expect(
+      rowStatus(
+        r({ answer: "ja_comprei", quantity: 6, review: "confirmado", confirmedQuantity: 6 }),
+      ),
+    ).toBe("concluido");
     expect(matchesFilter(r({ answer: "ja_tenho", review: "pendente" }), "confirmar")).toBe(true);
   });
   it("resume", () => {
-    const s = summarizeGuide([r({}), r({ answer: "ja_tenho", review: "pendente" }), r({ answer: "ja_tenho", review: "confirmado", confirmedQuantity: 6 })]);
+    const s = summarizeGuide([
+      r({}),
+      r({ answer: "ja_tenho", review: "pendente" }),
+      r({ answer: "ja_tenho", review: "confirmado", confirmedQuantity: 6 }),
+    ]);
     expect(s).toEqual({ total: 3, confirmadas: 1, aConfirmar: 1, pendentes: 1 });
   });
   it("valida link e imagem", () => {
@@ -40,6 +56,10 @@ describe("guia de enxoval", () => {
     expect(guideBlock.utensilios).toBe("utensils_guide");
   });
   it("ordena categorias de enxoval e aceita categorias novas no fim", () => {
-    expect(sortCats(["Toalhas extras", "Banho", "Cama"], guideDefaultCategories.enxoval)).toEqual(["Cama", "Banho", "Toalhas extras"]);
+    expect(sortCats(["Toalhas extras", "Banho", "Cama"], guideDefaultCategories.enxoval)).toEqual([
+      "Cama",
+      "Banho",
+      "Toalhas extras",
+    ]);
   });
 });

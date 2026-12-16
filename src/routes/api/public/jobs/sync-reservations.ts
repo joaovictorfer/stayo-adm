@@ -13,8 +13,15 @@ export const Route = createFileRoute("/api/public/jobs/sync-reservations")({
         const { createCentralHttp } = await import("@/lib/stayo-central/http.server");
         const { runUpcomingSync } = await import("@/lib/stayo-central/sync.server");
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-        const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
-        const r = await runUpcomingSync({ supabase: supabaseAdmin }, createCentralHttp({ token }), today, 3);
+        const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(
+          new Date(),
+        );
+        const r = await runUpcomingSync(
+          { supabase: supabaseAdmin },
+          createCentralHttp({ token }),
+          today,
+          3,
+        );
         return Response.json({ ok: r.failed === 0, partial: r.failed > 0, ...r });
       },
     },

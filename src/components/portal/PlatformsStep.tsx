@@ -61,20 +61,32 @@ export function PlatformsStep({
     <section className="pd-step" ref={topRef}>
       <div className="pd-head">
         <h2 className="pd-title">Onde você quer anunciar?</h2>
-        <p className="pd-lead">Airbnb já faz parte da operação STAYO. Você escolhe os demais canais.</p>
+        <p className="pd-lead">
+          Airbnb já faz parte da operação STAYO. Você escolhe os demais canais.
+        </p>
       </div>
 
       <div className="pf-airbnb">
         <div className="pf-airbnb-head">
-          <span className="pf-box is-on is-locked" aria-hidden="true"><Check className="size-4" /></span>
+          <span className="pf-box is-on is-locked" aria-hidden="true">
+            <Check className="size-4" />
+          </span>
           <strong>Airbnb</strong>
           <span className="pf-badge">Padrão</span>
         </div>
         <ul className="pf-highlights">
-          <li><ShieldCheck className="size-4" aria-hidden="true" />{PLATFORM_COPY.airbnbHighlights[0]}</li>
-          <li><CreditCard className="size-4" aria-hidden="true" />{PLATFORM_COPY.airbnbHighlights[1]}</li>
+          <li>
+            <ShieldCheck className="size-4" aria-hidden="true" />
+            {PLATFORM_COPY.airbnbHighlights[0]}
+          </li>
+          <li>
+            <CreditCard className="size-4" aria-hidden="true" />
+            {PLATFORM_COPY.airbnbHighlights[1]}
+          </li>
         </ul>
-        <label className="portal-field-label" htmlFor="pf-airbnb-email">E-mail da sua conta Airbnb</label>
+        <label className="portal-field-label" htmlFor="pf-airbnb-email">
+          E-mail da sua conta Airbnb
+        </label>
         <input
           id="pf-airbnb-email"
           type="email"
@@ -95,8 +107,13 @@ export function PlatformsStep({
       </div>
 
       <div className="pf-others">
-        <h3 className="pf-others-title">{anyOpen ? "Quer ampliar sua distribuição?" : "Outros canais"}</h3>
-        <p className="pd-note">Anunciar em outros canais além do Airbnb exige a contratação do seguro obrigatório Easy Cover.</p>
+        <h3 className="pf-others-title">
+          {anyOpen ? "Quer ampliar sua distribuição?" : "Outros canais"}
+        </h3>
+        <p className="pd-note">
+          Anunciar em outros canais além do Airbnb exige a contratação do seguro obrigatório Easy
+          Cover.
+        </p>
         {OPTIONAL_CHANNELS.map((c) => {
           const on = channels.includes(c.key);
           const locked = !isChannelAllowed(c.key, allowedChannels);
@@ -110,7 +127,9 @@ export function PlatformsStep({
               className={`pf-row${on ? " is-on" : ""}${locked ? " is-off" : ""}`}
               onClick={() => toggle(c.key)}
             >
-              <span className={`pf-box${on ? " is-on" : ""}`} aria-hidden="true">{on && <Check className="size-4" />}</span>
+              <span className={`pf-box${on ? " is-on" : ""}`} aria-hidden="true">
+                {on && <Check className="size-4" />}
+              </span>
               <span className="pf-row-label">
                 {c.label}
                 {locked && <span className="pf-row-note">{PLATFORM_COPY.lockedHint}</span>}
@@ -121,14 +140,21 @@ export function PlatformsStep({
       </div>
 
       <div className="pf-disclosure">
-        <button type="button" className="pf-disclosure-btn" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <button
+          type="button"
+          className="pf-disclosure-btn"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
           <ShieldCheck className="size-5" aria-hidden="true" />
           <span>{PLATFORM_COPY.disclosureTitle}</span>
           <ChevronRight className={`size-4 pf-chev${open ? " is-open" : ""}`} aria-hidden="true" />
         </button>
         {open && (
           <ul className="pf-disclosure-list">
-            {PLATFORM_COPY.disclosure.map((t) => <li key={t}>{t}</li>)}
+            {PLATFORM_COPY.disclosure.map((t) => (
+              <li key={t}>{t}</li>
+            ))}
           </ul>
         )}
       </div>
@@ -137,7 +163,9 @@ export function PlatformsStep({
         <Button type="button" className="portal-cta pd-cta" onClick={next}>
           Continuar <ArrowRight className="size-4" aria-hidden="true" />
         </Button>
-        <button type="button" className="pd-back" onClick={onBack}>Voltar</button>
+        <button type="button" className="pd-back" onClick={onBack}>
+          Voltar
+        </button>
       </div>
     </section>
   );

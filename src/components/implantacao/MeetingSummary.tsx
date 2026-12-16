@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CalendarClock, Video, MapPin } from "lucide-react";
 
 import { commercialMeetingsApi } from "../../lib/api/commercial-meetings";
+import { isSupabaseConfigured } from "../../lib/api/supabase-client";
 import {
   commercialMeetingModeLabels,
   commercialMeetingStatusLabels,
@@ -18,24 +19,50 @@ const tone: Record<CommercialMeetingStatus, string> = {
   no_show: "var(--stayo-warning)",
 };
 
+function accessDenied(error: unknown) {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "42501";
+}
+
 /**
  * Resumo da ficha: próxima reunião + linha do tempo de reuniões.
  * Reutiliza o mesmo estado persistido do painel comercial (mesma query key).
  */
 export function MeetingSummary({ implementationId }: { implementationId: string }) {
+  const connected = isSupabaseConfigured();
   const q = useQuery({
     queryKey: ["commercial", "meeting-state", implementationId],
     queryFn: () => commercialMeetingsApi.getState(implementationId),
+    enabled: connected,
     staleTime: 15_000,
-    retry: 1,
+    retry: (count, error) => !accessDenied(error) && count < 1,
   });
+  if (!connected || q.isPaused) {
+    return (
+      <p role="status" className="text-xs text-[var(--stayo-ink-muted)]">
+        Agenda comercial desconectada.
+      </p>
+    );
+  }
   if (q.isPending) {
     return <p className="text-xs text-[var(--stayo-ink-muted)]">Carregando reuniões…</p>;
   }
   if (q.isError) {
+    const denied = accessDenied(q.error);
     return (
-      <p className="text-xs text-[var(--stayo-ink-muted)]">
-        Reuniões indisponíveis para o seu perfil.
+      <p role="alert" className="text-xs text-[var(--stayo-ink-muted)]">
+        {denied
+          ? "Reuniões indisponíveis para o seu perfil."
+          : "Não foi possível consultar as reuniões."}
+        {!denied && (
+          <button
+            type="button"
+            className="ml-2 text-[var(--stayo-forest)] underline"
+            disabled={q.isFetching}
+            onClick={() => void q.refetch()}
+          >
+            Tentar novamente
+          </button>
+        )}
       </p>
     );
   }

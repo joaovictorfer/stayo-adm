@@ -13,6 +13,7 @@ export type AuditEvent =
   | "implementation.status_changed"
   | "timeline.item_updated"
   | "readiness.override"
+  | "readiness.override_authorized"
   | "supply.resolved"
   | "supply.dismissed"
   | "supply.reopened"

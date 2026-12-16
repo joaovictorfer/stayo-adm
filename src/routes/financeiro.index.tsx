@@ -1,3 +1,4 @@
+import { CoreReader } from "@/components/admin/CoreReader";
 import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { ClipboardList, DollarSign, FileText, Wallet } from "lucide-react";
@@ -19,6 +20,7 @@ import {
 import { Drawer } from "../components/patterns/Drawer";
 import { LinkedField } from "../components/patterns/LinkedField";
 import {
+  coreSource,
   expensesListQuery,
   payoutsListQuery,
   serviceInvoicesListQuery,
@@ -78,7 +80,10 @@ function FinanceSummary() {
 
   return (
     <div className="portfolio-metrics mb-4">
-      <PortfolioMetric icon={Wallet} label="Total repassado" value={
+      <PortfolioMetric
+        icon={Wallet}
+        label="Total repassado"
+        value={
           payoutsQuery.isPending
             ? pending
             : (payoutsQuery.data?.data ?? []).length === 0
@@ -86,7 +91,10 @@ function FinanceSummary() {
               : (formatMoney(totalPayouts) ?? "—")
         }
       />
-      <PortfolioMetric icon={FileText} label="Faturas pendentes" value={
+      <PortfolioMetric
+        icon={FileText}
+        label="Faturas pendentes"
+        value={
           invoicesQuery.isPending
             ? pending
             : pendingInvoices.length === 0
@@ -95,7 +103,10 @@ function FinanceSummary() {
         }
         tone={pendingInvoices.length > 0 ? "warning" : "success"}
       />
-      <PortfolioMetric icon={ClipboardList} label="Fechamentos em aberto" value={
+      <PortfolioMetric
+        icon={ClipboardList}
+        label="Fechamentos em aberto"
+        value={
           settlementsQuery.isPending
             ? pending
             : openSettlements.length === 0
@@ -104,7 +115,10 @@ function FinanceSummary() {
         }
         tone={openSettlements.length > 0 ? "warning" : "neutral"}
       />
-      <PortfolioMetric icon={DollarSign} label="Despesas em aberto" value={
+      <PortfolioMetric
+        icon={DollarSign}
+        label="Despesas em aberto"
+        value={
           expensesQuery.isPending
             ? pending
             : openExpenses.length === 0
@@ -118,24 +132,57 @@ function FinanceSummary() {
 }
 
 function FinancePage() {
-  const [tab, setTab] = useState<keyof typeof tabLabels>("visao-geral");
+  const connected = {
+    "visao-geral": coreSource("payouts") === "cloud",
+    faturas: coreSource("serviceInvoices") === "cloud",
+    fechamentos: coreSource("settlements") === "cloud",
+    despesas: coreSource("expenses") === "cloud",
+    vf: true,
+  };
+  const options = (Object.keys(tabLabels) as (keyof typeof tabLabels)[])
+    .filter((key) => connected[key])
+    .map((value) => ({ value, label: tabLabels[value] }));
+  const [tab, setTab] = useState<keyof typeof tabLabels>(options[0]?.value ?? "vf");
 
   return (
     <>
-      <AdminPageHeader eyebrow="Gestão" title="Financeiro" description="Repasses, faturas, fechamentos e despesas em leitura." actions={<><Link to="/financeiro/repasses" className="admin-inline-link">Relatório de repasse</Link><Link to="/financeiro/cobrancas" className="admin-inline-link">Cobranças</Link></>} />
-      <div className="mt-5"><FinanceSummary /></div>
-      <div className="mb-4"><ModuleTabs value={tab} onChange={setTab} options={(Object.keys(tabLabels) as (keyof typeof tabLabels)[]).map((t) => ({ value: t, label: tabLabels[t] }))} /></div>
-
+      <AdminPageHeader
+        title={options.length > 1 ? "Financeiro" : "Extratos VF"}
+        actions={
+          <>
+            <Link to="/financeiro/repasses" className="admin-inline-link">
+              Relatório de repasse
+            </Link>
+            <Link to="/financeiro/cobrancas" className="admin-inline-link">
+              Cobranças
+            </Link>
+          </>
+        }
+      />
+      {Object.values(connected).every(Boolean) && <FinanceSummary />}
+      {options.length > 1 && (
+        <div className="mb-4">
+          <ModuleTabs value={tab} onChange={setTab} options={options} />
+        </div>
+      )}
       {tab === "visao-geral" ? (
-        <PayoutsTab />
+        <CoreReader source="payouts" inline>
+          <PayoutsTab />
+        </CoreReader>
       ) : tab === "faturas" ? (
-        <ServiceInvoicesTab />
+        <CoreReader source="serviceInvoices" inline>
+          <ServiceInvoicesTab />
+        </CoreReader>
       ) : tab === "fechamentos" ? (
-        <SettlementWorkspace />
+        <CoreReader source="settlements" inline>
+          <SettlementWorkspace />
+        </CoreReader>
       ) : tab === "vf" ? (
         <VfFinancePanel />
       ) : (
-        <ExpensesTab />
+        <CoreReader source="expenses" inline>
+          <ExpensesTab />
+        </CoreReader>
       )}
     </>
   );

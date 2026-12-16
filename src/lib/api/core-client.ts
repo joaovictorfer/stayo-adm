@@ -45,15 +45,50 @@ import type {
 import { checklistTemplatesStore, newId, read, write } from "./local-store";
 import { nextImplementationCode } from "../implementation-status";
 // Separate Admin receivables facade: UI mutations still enter through this API boundary.
-export { listCharges, chargeOptions, saveCharge, actionCharge, readPublicCharge } from "../charges.functions";
-export { adjustPayoutAmounts, listPayoutAdjustments, PAYOUT_FIELD_LABEL, type PayoutAmountField, type PayoutAdjustment } from "./payout-adjustments";
-export { preparePayoutPayment, finalizePayoutPayment, listPayoutReceipts } from "../payout-payment.functions";
-export { readPropertyHistory, recordPropertyHistory } from '../property-history.functions';
-export { readPropertyTimeline, updatePropertyTimeline } from './property-timeline';
+export {
+  listCharges,
+  chargeOptions,
+  saveCharge,
+  actionCharge,
+  readPublicCharge,
+} from "../charges.functions";
+export {
+  adjustPayoutAmounts,
+  listPayoutAdjustments,
+  PAYOUT_FIELD_LABEL,
+  type PayoutAmountField,
+  type PayoutAdjustment,
+} from "./payout-adjustments";
+export {
+  preparePayoutPayment,
+  finalizePayoutPayment,
+  listPayoutReceipts,
+} from "../payout-payment.functions";
+export { readPropertyHistory, recordPropertyHistory } from "../property-history.functions";
+export { readPropertyTimeline, updatePropertyTimeline } from "./property-timeline";
 export { saveOwnerAddress, type OwnerAddress } from "./owner-address";
-export { saveContractSummary, saveContractProperty, type ContractSummaryPatch } from './contract-summary';
-export { prepareOwnerWorkspace, publishOwnerWorkspace, listOwnerWorkspaceLinks, revokeOwnerWorkspace, readOwnerWorkspace, revealOwnerGuestCpf, readAccountOwnerWorkspace } from '../owner-workspace.functions';
-export { getLinenWorkspace, importLinenDocument, saveLinenAction, openLinenDocument, uploadLinenEvidence, openLinenEvidence } from "../linen.functions";
+export {
+  saveContractSummary,
+  saveContractProperty,
+  type ContractSummaryPatch,
+} from "./contract-summary";
+export {
+  prepareOwnerWorkspace,
+  publishOwnerWorkspace,
+  listOwnerWorkspaceLinks,
+  revokeOwnerWorkspace,
+  readOwnerWorkspace,
+  revealOwnerGuestCpf,
+  readAccountOwnerWorkspace,
+} from "../owner-workspace.functions";
+export {
+  getLinenWorkspace,
+  importLinenDocument,
+  saveLinenAction,
+  openLinenDocument,
+  uploadLinenEvidence,
+  openLinenEvidence,
+} from "../linen.functions";
 export { scheduleCleaning } from "./op-calendar-api";
 export { toggleReservationPreparation } from "./reservation-preparation-api";
 export { saveOpTask, deleteOpTask } from "./op-tasks";
@@ -386,46 +421,13 @@ const INSPECTIONS_KEY = "stayo-admin:inspections";
 const IMPLEMENTATIONS_KEY = "stayo-admin:implementations";
 const IMPLEMENTATION_ITEMS_KEY = "stayo-admin:implementation-items";
 
-const MOCK_TEST_CONDOMINIUM: Condominium = {
-  id: "2f42cc75-34c8-46a0-9990-108946882a8f",
-  name: "Condomínio Teste",
-  city: "Gramado",
-  createdAt: "2026-09-27T22:49:00.000Z",
-  updatedAt: "2026-09-27T22:49:00.000Z",
-};
-
-const MOCK_TEST_PROPERTY: Property = {
-  id: "7f7cf6de-6e96-4c41-8fb3-71ddb9b4e620",
-  externalCode: "TESTE-001",
-  name: "Imóvel Teste · Unidade 101",
-  condominiumId: MOCK_TEST_CONDOMINIUM.id,
-  condominiumName: MOCK_TEST_CONDOMINIUM.name,
-  unit: "101",
-  city: "Gramado",
-  status: "teste",
-  capacity: 4,
-  checkinTime: null,
-  checkoutTime: null,
-  ownerId: null,
-  ownerName: null,
-  createdAt: "2026-09-27T22:49:00.000Z",
-  updatedAt: "2026-09-27T22:49:00.000Z",
-};
-
 export function createMockCoreApiClient(): CoreApiClient {
   const empty = <T>(): Promise<Page<T>> => Promise.resolve({ data: [], nextCursor: null });
 
   return {
     health: () => Promise.resolve({ status: "ok", version: "mock" }),
-    properties: {
-      list: () => Promise.resolve({ data: [MOCK_TEST_PROPERTY], nextCursor: null }),
-      get: (id) => Promise.resolve(id === MOCK_TEST_PROPERTY.id ? MOCK_TEST_PROPERTY : null),
-    },
-    condominiums: {
-      list: () => Promise.resolve({ data: [MOCK_TEST_CONDOMINIUM], nextCursor: null }),
-      get: (id) =>
-        Promise.resolve(id === MOCK_TEST_CONDOMINIUM.id ? MOCK_TEST_CONDOMINIUM : null),
-    },
+    properties: { list: () => empty(), get: () => Promise.resolve(null) },
+    condominiums: { list: () => empty(), get: () => Promise.resolve(null) },
     reservations: { list: () => empty(), get: () => Promise.resolve(null) },
     guests: { list: () => empty(), get: () => Promise.resolve(null) },
     owners: {

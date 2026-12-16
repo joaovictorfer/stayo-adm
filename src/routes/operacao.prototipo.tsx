@@ -60,21 +60,65 @@ interface AgendaItem {
 const PROPERTIES = ["Imóvel A · 101", "Imóvel B · 204", "Imóvel C · 12"];
 
 const ATTENTION: Attention[] = [
-  { id: "a1", kind: "limpeza", label: "Limpeza atrasada", property: PROPERTIES[1]!, when: "SLA vencido há 40 min", priority: "critica", owner: null },
-  { id: "a2", kind: "checkin", label: "Check-in às 15h sem limpeza concluída", property: PROPERTIES[1]!, when: "Em 2h10", priority: "critica", owner: "Equipe limpeza" },
-  { id: "a3", kind: "tarefa", label: "Manutenção de chuveiro", property: PROPERTIES[0]!, when: "Prazo hoje 18h", priority: "alta", owner: null },
-  { id: "a4", kind: "vistoria", label: "Vistoria pendente", property: PROPERTIES[2]!, when: "Até 17h", priority: "media", owner: "Operação" },
+  {
+    id: "a1",
+    kind: "limpeza",
+    label: "Limpeza atrasada",
+    property: PROPERTIES[1]!,
+    when: "SLA vencido há 40 min",
+    priority: "critica",
+    owner: null,
+  },
+  {
+    id: "a2",
+    kind: "checkin",
+    label: "Check-in às 15h sem limpeza concluída",
+    property: PROPERTIES[1]!,
+    when: "Em 2h10",
+    priority: "critica",
+    owner: "Equipe limpeza",
+  },
+  {
+    id: "a3",
+    kind: "tarefa",
+    label: "Manutenção de chuveiro",
+    property: PROPERTIES[0]!,
+    when: "Prazo hoje 18h",
+    priority: "alta",
+    owner: null,
+  },
+  {
+    id: "a4",
+    kind: "vistoria",
+    label: "Vistoria pendente",
+    property: PROPERTIES[2]!,
+    when: "Até 17h",
+    priority: "media",
+    owner: "Operação",
+  },
 ];
 
 const AGENDA: AgendaItem[] = [
   { id: "g1", time: "10:00", kind: "checkout", label: "Check-out", property: PROPERTIES[0]! },
   { id: "g2", time: "11:00", kind: "limpeza", label: "Limpeza de saída", property: PROPERTIES[0]! },
-  { id: "g3", time: "14:00", kind: "vistoria", label: "Vistoria de entrada", property: PROPERTIES[0]! },
+  {
+    id: "g3",
+    time: "14:00",
+    kind: "vistoria",
+    label: "Vistoria de entrada",
+    property: PROPERTIES[0]!,
+  },
   { id: "g4", time: "11:00", kind: "checkout", label: "Check-out", property: PROPERTIES[1]! },
   { id: "g5", time: "16:30", kind: "checkin", label: "Check-in", property: PROPERTIES[2]! },
 ];
 
-const KIND_ICON = { checkin: LogIn, checkout: LogOut, limpeza: Sparkles, vistoria: ClipboardCheck, tarefa: AlertTriangle };
+const KIND_ICON = {
+  checkin: LogIn,
+  checkout: LogOut,
+  limpeza: Sparkles,
+  vistoria: ClipboardCheck,
+  tarefa: AlertTriangle,
+};
 const PRIORITY: Record<Priority, { label: string; tone: AdminTone }> = {
   critica: { label: "Crítica", tone: "danger" },
   alta: { label: "Alta", tone: "warning" },
@@ -115,9 +159,23 @@ function CentralPrototype() {
   const stats = [
     { icon: LogIn, label: "Check-ins", value: count("checkin") },
     { icon: LogOut, label: "Check-outs", value: count("checkout") },
-    { icon: Sparkles, label: "Limpezas pendentes", value: count("limpeza") + attention.filter((a) => a.kind === "limpeza").length },
-    { icon: AlertTriangle, label: "Tarefas críticas", value: attention.filter((a) => a.priority === "critica").length, tone: "danger" as AdminTone },
-    { icon: UserX, label: "Sem responsável", value: attention.filter((a) => !a.owner).length, tone: "warning" as AdminTone },
+    {
+      icon: Sparkles,
+      label: "Limpezas pendentes",
+      value: count("limpeza") + attention.filter((a) => a.kind === "limpeza").length,
+    },
+    {
+      icon: AlertTriangle,
+      label: "Tarefas críticas",
+      value: attention.filter((a) => a.priority === "critica").length,
+      tone: "danger" as AdminTone,
+    },
+    {
+      icon: UserX,
+      label: "Sem responsável",
+      value: attention.filter((a) => !a.owner).length,
+      tone: "warning" as AdminTone,
+    },
     { icon: CalendarCheck, label: "Vistorias pendentes", value: count("vistoria") },
   ];
 
@@ -128,8 +186,17 @@ function CentralPrototype() {
         <div className="ml-auto hidden sm:block">
           <PeriodFilter value={demo} onChange={setDemo} options={stateOptions} />
         </div>
-        <select aria-label="Estado do protótipo" value={demo} onChange={(e) => setDemo(e.target.value as DemoState)} className="admin-input h-9 w-full px-2 text-xs sm:hidden">
-          {stateOptions.map((o) => <option key={o.value} value={o.value}>Estado: {o.label}</option>)}
+        <select
+          aria-label="Estado do protótipo"
+          value={demo}
+          onChange={(e) => setDemo(e.target.value as DemoState)}
+          className="admin-input h-9 w-full px-2 text-xs sm:hidden"
+        >
+          {stateOptions.map((o) => (
+            <option key={o.value} value={o.value}>
+              Estado: {o.label}
+            </option>
+          ))}
         </select>
       </div>
 
@@ -165,7 +232,9 @@ function CentralPrototype() {
             >
               <option value="todos">Todos os imóveis</option>
               {PROPERTIES.map((p) => (
-                <option key={p} value={p}>{p}</option>
+                <option key={p} value={p}>
+                  {p}
+                </option>
               ))}
             </select>
           </>
@@ -173,7 +242,10 @@ function CentralPrototype() {
       />
 
       {demo === "parcial" && (
-        <p role="status" className="mb-4 flex items-center gap-2 rounded-[var(--admin-radius)] border border-[var(--admin-border)] px-3 py-2 text-xs text-[var(--admin-muted)]">
+        <p
+          role="status"
+          className="mb-4 flex items-center gap-2 rounded-[var(--admin-radius)] border border-[var(--admin-border)] px-3 py-2 text-xs text-[var(--admin-muted)]"
+        >
           <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
           Dados parciais: vistorias não foram carregadas. Os demais números podem estar incompletos.
         </p>
@@ -216,7 +288,10 @@ function CentralPrototype() {
               title="O que exige atenção agora"
               description="Ordenado por criticidade."
               action={
-                <Link to="/operacao/tarefas-prototipo" className="text-sm font-medium text-[var(--admin-primary)] hover:underline">
+                <Link
+                  to="/operacao/tarefas-prototipo"
+                  className="text-sm font-medium text-[var(--admin-primary)] hover:underline"
+                >
                   Ver tarefas
                 </Link>
               }
@@ -225,21 +300,31 @@ function CentralPrototype() {
                 {demo === "carregando" ? (
                   <SkeletonRows />
                 ) : !hasData || attention.length === 0 ? (
-                  <AdminEmptyState title="Nada exige atenção agora" description="Novas pendências aparecem aqui assim que surgirem." />
+                  <AdminEmptyState
+                    title="Nada exige atenção agora"
+                    description="Novas pendências aparecem aqui assim que surgirem."
+                  />
                 ) : (
                   <ul className="divide-y divide-[var(--admin-border)]">
                     {attention.map((a) => {
                       const Icon = KIND_ICON[a.kind];
                       return (
                         <li key={a.id} className="flex min-h-14 items-start gap-3 px-4 py-3">
-                          <Icon className="mt-0.5 h-4 w-4 shrink-0 text-[var(--admin-muted)]" aria-hidden="true" />
+                          <Icon
+                            className="mt-0.5 h-4 w-4 shrink-0 text-[var(--admin-muted)]"
+                            aria-hidden="true"
+                          />
                           <div className="min-w-0 flex-1">
-                            <p className="text-sm font-medium text-[var(--admin-text)]">{a.label}</p>
+                            <p className="text-sm font-medium text-[var(--admin-text)]">
+                              {a.label}
+                            </p>
                             <p className="text-xs text-[var(--admin-muted)]">
                               {a.property} · {a.when} · {a.owner ?? "Sem responsável"}
                             </p>
                           </div>
-                          <AdminStatusBadge tone={PRIORITY[a.priority].tone}>{PRIORITY[a.priority].label}</AdminStatusBadge>
+                          <AdminStatusBadge tone={PRIORITY[a.priority].tone}>
+                            {PRIORITY[a.priority].label}
+                          </AdminStatusBadge>
                         </li>
                       );
                     })}
@@ -252,7 +337,10 @@ function CentralPrototype() {
               title="Agenda do dia"
               description="Por imóvel, em ordem de horário."
               action={
-                <Link to="/operacao/agenda-prototipo" className="text-sm font-medium text-[var(--admin-primary)] hover:underline">
+                <Link
+                  to="/operacao/agenda-prototipo"
+                  className="text-sm font-medium text-[var(--admin-primary)] hover:underline"
+                >
                   Ver agenda completa
                 </Link>
               }
@@ -261,12 +349,17 @@ function CentralPrototype() {
                 {demo === "carregando" ? (
                   <SkeletonRows />
                 ) : !hasData || grouped.length === 0 ? (
-                  <AdminEmptyState title="Sem eventos nesta data" description="Escolha outra data ou outro imóvel para ver a agenda." />
+                  <AdminEmptyState
+                    title="Sem eventos nesta data"
+                    description="Escolha outra data ou outro imóvel para ver a agenda."
+                  />
                 ) : (
                   <div className="divide-y divide-[var(--admin-border)]">
                     {grouped.map(([prop, items]) => (
                       <div key={prop} className="px-4 py-3">
-                        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--admin-muted)]">{prop}</p>
+                        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--admin-muted)]">
+                          {prop}
+                        </p>
                         <ol className="border-l border-[var(--admin-border)] pl-3">
                           {items
                             .filter((i) => !(demo === "parcial" && i.kind === "vistoria"))
@@ -274,8 +367,13 @@ function CentralPrototype() {
                               const Icon = KIND_ICON[i.kind];
                               return (
                                 <li key={i.id} className="flex items-center gap-3 py-1.5 text-sm">
-                                  <span className="w-11 shrink-0 tabular-nums text-[var(--admin-muted)]">{i.time}</span>
-                                  <Icon className="h-4 w-4 shrink-0 text-[var(--admin-muted)]" aria-hidden="true" />
+                                  <span className="w-11 shrink-0 tabular-nums text-[var(--admin-muted)]">
+                                    {i.time}
+                                  </span>
+                                  <Icon
+                                    className="h-4 w-4 shrink-0 text-[var(--admin-muted)]"
+                                    aria-hidden="true"
+                                  />
                                   <span className="text-[var(--admin-text)]">{i.label}</span>
                                 </li>
                               );

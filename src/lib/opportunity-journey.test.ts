@@ -5,6 +5,7 @@ import {
   PROPOSAL_BLOCKS,
   proposalNumberChoice,
   reviewPropertySummary,
+  resolveContactChoice,
   summarize,
   toJourneyStep,
   validateContact,
@@ -79,5 +80,21 @@ describe("jornada da nova oportunidade", () => {
         capacity: "",
       }),
     ).toEqual({ identification: "Sem identificação", missing: 6 });
+  });
+});
+
+describe("escolha de contato na nova oportunidade", () => {
+  const options = [{ id: "primeiro" }, { id: "segundo" }];
+  it("aguarda a consulta e não seleciona automaticamente um homônimo", () => {
+    expect(resolveContactChoice(undefined, null)).toBeUndefined();
+    expect(resolveContactChoice(undefined, "new")).toBeUndefined();
+    expect(resolveContactChoice(options, null)).toBeUndefined();
+    expect(resolveContactChoice(options, "anterior")).toBeUndefined();
+    expect(resolveContactChoice([], "primeiro")).toBeUndefined();
+  });
+  it("reutiliza somente a pessoa escolhida ou permite outra com o mesmo telefone", () => {
+    expect(resolveContactChoice(options, "segundo")).toBe("segundo");
+    expect(resolveContactChoice(options, "new")).toBeNull();
+    expect(resolveContactChoice([], null)).toBeNull();
   });
 });

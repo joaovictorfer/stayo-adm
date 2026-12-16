@@ -55,7 +55,7 @@ export function FieldLinkDialog({ implementationId }: { implementationId?: strin
     <>
       <Button variant="outline" onClick={() => setOpen(true)}>
         <Link2 className="size-4" />
-        {implementationId ? "Cadastro e vistoria" : "Novo cadastro por link"}
+        {implementationId ? "Cadastro e vistoria" : "Link avulso"}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
@@ -63,6 +63,7 @@ export function FieldLinkDialog({ implementationId }: { implementationId?: strin
             <DialogTitle>Cadastro e vistoria</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
+            {!implementationId && "Para um imóvel já cadastrado, gere o link na própria ficha. "}
             Link válido por 30 dias. Quem receber poderá alterar os dados do imóvel e o inventário.
             Compartilhe somente com o proprietário ou a equipe.
           </p>

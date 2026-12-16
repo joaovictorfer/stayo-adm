@@ -43,9 +43,9 @@ export function canJoinCommercialMeeting(
 ): boolean {
   return Boolean(
     meeting &&
-      meeting.status === "confirmed" &&
-      meeting.mode === "video" &&
-      isSafeMeetingJoinUrl(meeting.joinUrl),
+    meeting.status === "confirmed" &&
+    meeting.mode === "video" &&
+    isSafeMeetingJoinUrl(meeting.joinUrl),
   );
 }
 

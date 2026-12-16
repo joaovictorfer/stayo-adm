@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { INVENTORY_SUBITEMS, inventorySubItemsFor, mergeSubAnswer, subAnswerFor } from "./inventory-subitems";
+import {
+  INVENTORY_SUBITEMS,
+  inventorySubItemsFor,
+  mergeSubAnswer,
+  subAnswerFor,
+} from "./inventory-subitems";
 
 describe("inventorySubItemsFor", () => {
   it("jogo de jantar tem os quatro pratos pedidos", () => {
@@ -25,7 +30,9 @@ describe("mergeSubAnswer", () => {
 
   it("remover a resposta limpa a chave e não deixa objeto vazio", () => {
     expect(mergeSubAnswer({ prato_raso: "tenho" }, "prato_raso", null)).toBeNull();
-    expect(subAnswerFor(mergeSubAnswer({ souplast: "tenho" }, "souplast", null), "souplast")).toBeNull();
+    expect(
+      subAnswerFor(mergeSubAnswer({ souplast: "tenho" }, "souplast", null), "souplast"),
+    ).toBeNull();
   });
 
   it("lê resposta ausente como nula", () => {

@@ -1,30 +1,34 @@
-/**
- * Query options do Stayo Admin.
- *
- * Toda leitura de dados de negócio passa pelo CoreApiClient — nenhuma tela
- * chama `fetch` nem monta objeto na mão. Nesta fase o client é o mock
- * (`createMockCoreApiClient()`), então as listas vêm vazias por contrato.
- */
-
+/** Consultas legadas do Core e módulos próprios do Admin. Leituras operacionais em portfolio.ts. */
 import { queryOptions } from "@tanstack/react-query";
 
 import { createDefaultAdminApiClient, type AdminApiClient } from "./admin-client";
 import { createMockCoreApiClient, type CoreApiClient } from "./core-client";
 import { createCloudImplementationApi } from "./cloud-implementations";
 import { isSupabaseConfigured } from "./supabase-client";
-import {
-  checklistTemplatesStore,
-  ownerNotesStore,
-  proposalShareStore,
-  proposalsStore,
-} from "./local-store";
+import { checklistTemplatesStore, proposalShareStore, proposalsStore } from "./local-store";
 import type { EntityId } from "../../types/core";
 
-/** Fonte única de dados desta fase. */
+export { ownerNoteQuery } from "./owner-notes";
+
 const defaultCoreApi = createMockCoreApiClient();
 export const coreApi: CoreApiClient = isSupabaseConfigured()
   ? { ...defaultCoreApi, implementations: createCloudImplementationApi() }
   : defaultCoreApi;
+
+/** Origem do leitor genérico. A existência de uma sessão no Admin não conecta o APP. */
+export function coreSource(key: keyof CoreApiClient): "mock" | "local" | "cloud" {
+  if (coreApi[key] !== defaultCoreApi[key]) return "cloud";
+  switch (key) {
+    case "implementations":
+    case "inspections":
+    case "operations":
+    case "guide":
+    case "products":
+      return "local";
+    default:
+      return "mock";
+  }
+}
 
 /** Domínio próprio do Admin (Grupo A) — ver docs/OWNER_IMPLEMENTATION_AUDIT.md. */
 export const adminApi: AdminApiClient = createDefaultAdminApiClient();
@@ -196,12 +200,6 @@ export const proposalShareLinkQuery = (proposalId: EntityId) =>
   queryOptions({
     queryKey: ["proposal-share", "link", proposalId],
     queryFn: () => proposalShareStore.getLinkForProposal(proposalId),
-  });
-
-export const ownerNoteQuery = (ownerId: EntityId) =>
-  queryOptions({
-    queryKey: ["owner-notes", ownerId],
-    queryFn: () => ownerNotesStore.get(ownerId),
   });
 
 export const proposalShareLinkByTokenQuery = (token: string) =>

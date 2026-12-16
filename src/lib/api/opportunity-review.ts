@@ -1,3 +1,4 @@
+import { deriveInventoryState, type InventoryBalance } from "../inventory";
 import { supabase } from "../../integrations/supabase/client";
 
 export interface OpportunityPreparationSummary {
@@ -9,23 +10,13 @@ type InventoryReviewRow = {
   inventory_answer: string | null;
 };
 
-type SupplyReviewRow = {
-  existing_qty: number | null;
-  required_qty: number | null;
-  status: string | null;
-};
-
 export function countPreparationReview(
   inventory: InventoryReviewRow[],
-  supplies: SupplyReviewRow[],
+  supplies: InventoryBalance[],
 ): OpportunityPreparationSummary {
   return {
     checked: inventory.filter((item) => item.inventory_answer != null).length,
-    missing: supplies.filter(
-      (item) =>
-        item.status !== "nao_aplicavel" &&
-        Number(item.required_qty ?? 0) > Number(item.existing_qty ?? 0),
-    ).length,
+    missing: supplies.filter((item) => !deriveInventoryState(item).resolved).length,
   };
 }
 
@@ -41,28 +32,29 @@ export async function loadOpportunityPreparationSummary(
   const [inventoryResult, suppliesResult] = await Promise.all([
     supabase
       .from("implementation_guide_items")
-      .select("inventory_answer")
+      .select("inventory_answer", { count: "exact" })
       .eq("implementation_id", implementationId)
       .eq("guide_type", "inventario")
       .eq("enabled", true),
     supabase
       .from("implementation_supply_items")
-      .select("required_qty, existing_qty, status")
+      .select("module, required_qty, existing_qty, status, blocks_readiness", { count: "exact" })
       .eq("implementation_id", implementationId),
   ]);
 
   if (inventoryResult.error) throw inventoryResult.error;
   if (suppliesResult.error) throw suppliesResult.error;
 
-  return countPreparationReview(
-    (inventoryResult.data ?? []) as InventoryReviewRow[],
-    (suppliesResult.data ?? []) as SupplyReviewRow[],
-  );
+  if (
+    inventoryResult.count !== inventoryResult.data.length ||
+    suppliesResult.count !== suppliesResult.data.length
+  )
+    throw new Error("Leitura incompleta da preparação.");
+
+  return countPreparationReview(inventoryResult.data, suppliesResult.data);
 }
 
-export const opportunityPreparationSummaryQuery = (
-  implementationId: string,
-) => ({
+export const opportunityPreparationSummaryQuery = (implementationId: string) => ({
   queryKey: ["opportunity", "review", "preparation", implementationId] as const,
   queryFn: () => loadOpportunityPreparationSummary(implementationId),
   retry: 1,

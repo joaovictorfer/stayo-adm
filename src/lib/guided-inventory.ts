@@ -67,17 +67,22 @@ export const inventoryConditionLabel: Record<InventoryCondition, string> = {
 export const surveyConditions = ["novo", "bom", "desgaste", "trocar"] as const;
 
 /** Origem exibida: catálogo, cópia de um item-base ou item novo (equipe/proprietário). */
-export function inventoryOriginLabel(i: Pick<InventorySnapshotItem, "catalog_item_id" | "base_catalog_item_id" | "inventory_source">): string {
+export function inventoryOriginLabel(
+  i: Pick<InventorySnapshotItem, "catalog_item_id" | "base_catalog_item_id" | "inventory_source">,
+): string {
   if (i.catalog_item_id) return "recomendado";
   if (i.base_catalog_item_id) return "variação";
-  return i.inventory_source === "proprietario" ? "Informado pelo proprietário" : "Adicionado pela equipe";
+  return i.inventory_source === "proprietario"
+    ? "Informado pelo proprietário"
+    : "Adicionado pela equipe";
 }
 
 /** Payload da cópia: mesmo ambiente e item-base, nome novo obrigatório; sem resposta, foto ou observação. */
 export function buildDuplicate(src: InventorySnapshotItem, newName: string, order: number) {
   const name = newName.trim();
   if (!name) throw new Error("Informe o nome da cópia");
-  if (name.toLowerCase() === src.name.trim().toLowerCase()) throw new Error("Use um nome diferente do original");
+  if (name.toLowerCase() === src.name.trim().toLowerCase())
+    throw new Error("Use um nome diferente do original");
   return {
     implementation_id: src.implementation_id,
     guide_type: INVENTORY_GUIDE_TYPE,

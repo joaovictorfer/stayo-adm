@@ -80,8 +80,12 @@ export const saveFieldRegistration = createServerFn({ method: "POST" })
         }
       : {};
     if (
-      beds?.some((b) => !current.values.rooms.some((r) => r.id === b.roomId && r.kind === "quarto")) ||
-      suites?.some((s) => !current.values.rooms.some((r) => r.id === s.roomId && r.kind === "quarto"))
+      beds?.some(
+        (b) => !current.values.rooms.some((r) => r.id === b.roomId && r.kind === "quarto"),
+      ) ||
+      suites?.some(
+        (s) => !current.values.rooms.some((r) => r.id === s.roomId && r.kind === "quarto"),
+      )
     )
       throw new Error("Quarto não encontrado. Recarregue o cadastro.");
     const { data: result, error } = await supabaseAdmin.rpc("field_registration_save_guarded", {
@@ -103,7 +107,9 @@ export const saveFieldRegistration = createServerFn({ method: "POST" })
   });
 
 export const prepareFieldInventory = createServerFn({ method: "POST" })
-  .inputValidator((d) => z.object({ token: tokenSchema, revision: z.number().int().min(0) }).parse(d))
+  .inputValidator((d) =>
+    z.object({ token: tokenSchema, revision: z.number().int().min(0) }).parse(d),
+  )
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: result, error } = await supabaseAdmin.rpc("field_registration_enter_inventory", {

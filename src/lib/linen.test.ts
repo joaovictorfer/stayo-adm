@@ -2,14 +2,32 @@ import { describe, it, expect } from "vitest";
 import { linenNeeds, allocateLinen, validateLinen, type LinenPayload } from "./linen";
 describe("enxoval", () => {
   it("B502 mantém uma queen, duas solteiro e um pillow de união sem converter em queen", () => {
-    const n = linenNeeds({ rooms: [
-      {id:"q1",name:"Quarto 01",kind:"quarto",items:{camas:{opts:{Queen:1}}},custom:[]},
-      {id:"q2",name:"Quarto 02",kind:"quarto",items:{camas:{opts:{Solteiro:2}},unificacao_solteiros:{on:true}},custom:[]},
-    ]});
-    expect(n.find(i=>i.room==="Quarto 01"&&i.name==="Lençol com elástico")?.required).toBe(2);
-    expect(n.find(i=>i.room==="Quarto 02"&&i.name==="Lençol com elástico")?.required).toBe(4);
-    expect(n.find(i=>i.name==="Pillow top de unificação")?.required).toBe(1);
-    expect(n.filter(i=>i.room==="Quarto 02"&&i.size==="Queen")).toHaveLength(0);
+    const n = linenNeeds({
+      rooms: [
+        {
+          id: "q1",
+          name: "Quarto 01",
+          kind: "quarto",
+          items: { camas: { opts: { Queen: 1 } } },
+          custom: [],
+        },
+        {
+          id: "q2",
+          name: "Quarto 02",
+          kind: "quarto",
+          items: { camas: { opts: { Solteiro: 2 } }, unificacao_solteiros: { on: true } },
+          custom: [],
+        },
+      ],
+    });
+    expect(
+      n.find((i) => i.room === "Quarto 01" && i.name === "Lençol com elástico")?.required,
+    ).toBe(2);
+    expect(
+      n.find((i) => i.room === "Quarto 02" && i.name === "Lençol com elástico")?.required,
+    ).toBe(4);
+    expect(n.find((i) => i.name === "Pillow top de unificação")?.required).toBe(1);
+    expect(n.filter((i) => i.room === "Quarto 02" && i.size === "Queen")).toHaveLength(0);
   });
   it("duplica todas as peças por cama para troca", () => {
     const n = linenNeeds({

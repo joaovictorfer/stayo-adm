@@ -132,21 +132,40 @@ export async function getPropertyDetails(
     .maybeSingle();
   if (error) throw error;
   if (!data) return null;
-  const project = await client().from("implementation_projects").select("bedrooms").eq("id", implementationId).single();
+  const project = await client()
+    .from("implementation_projects")
+    .select("bedrooms")
+    .eq("id", implementationId)
+    .single();
   if (project.error) throw project.error;
-  const amenities = await client().from("implementation_amenities").select("data").eq("implementation_id", implementationId).maybeSingle();
+  const amenities = await client()
+    .from("implementation_amenities")
+    .select("data")
+    .eq("implementation_id", implementationId)
+    .maybeSingle();
   if (amenities.error) throw amenities.error;
-  return { ...detailsFromRow(data as Record<string, unknown>), bedrooms: project.data.bedrooms, suites: suiteCount(amenities.data?.data, data.suites) };
+  return {
+    ...detailsFromRow(data as Record<string, unknown>),
+    bedrooms: project.data.bedrooms,
+    suites: suiteCount(amenities.data?.data, data.suites),
+  };
 }
 
 export async function savePropertyDetails(
   implementationId: string,
   input: PropertyDetailsInput,
 ): Promise<PropertyDetails> {
-  const project = await client().from("implementation_projects").select("bedrooms").eq("id", implementationId).single();
+  const project = await client()
+    .from("implementation_projects")
+    .select("bedrooms")
+    .eq("id", implementationId)
+    .single();
   if (project.error) throw project.error;
   if (project.data.bedrooms !== input.bedrooms) {
-    const changed = await client().from("implementation_projects").update({ bedrooms: input.bedrooms }).eq("id", implementationId);
+    const changed = await client()
+      .from("implementation_projects")
+      .update({ bedrooms: input.bedrooms })
+      .eq("id", implementationId);
     if (changed.error) throw changed.error;
   }
   const { data, error } = await client()
@@ -171,7 +190,9 @@ export async function savePropertyDetails(
       access_code: input.accessCode,
       wifi_network: input.wifiNetwork,
       wifi_password: input.wifiPassword,
-      ...(input.installerFurniture !== undefined ? { installer_furniture: input.installerFurniture } : {}),
+      ...(input.installerFurniture !== undefined
+        ? { installer_furniture: input.installerFurniture }
+        : {}),
       ...(input.installerHeater !== undefined ? { installer_heater: input.installerHeater } : {}),
       ...(input.installerAc !== undefined ? { installer_ac: input.installerAc } : {}),
       notes: input.notes,

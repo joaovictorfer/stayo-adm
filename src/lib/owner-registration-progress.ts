@@ -27,7 +27,8 @@ export function computeRegistrationProgress(input: RegistrationInput) {
   const total = input.owner.total + input.property.total + 1 + prepTotal;
   const done = input.owner.done + input.property.done + (input.platformsDone ? 1 : 0) + prepDone;
   const pending: Array<{ key: RegistrationStageKey; label: string }> = [];
-  const push = (key: RegistrationStageKey) => pending.push({ key, label: REGISTRATION_STAGE_LABEL[key] });
+  const push = (key: RegistrationStageKey) =>
+    pending.push({ key, label: REGISTRATION_STAGE_LABEL[key] });
   if (input.owner.done < input.owner.total) push("owner");
   if (input.property.done < input.property.total) push("property");
   if (!input.platformsDone) push("platforms");

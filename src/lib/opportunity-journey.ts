@@ -63,6 +63,17 @@ export function isContactValid(input: ContactInput): boolean {
   return Object.keys(validateContact(input)).length === 0;
 }
 
+/** Sem opção válida, o envio deve aguardar a conferência dos contatos. */
+export function resolveContactChoice(
+  candidates: ReadonlyArray<{ id: string }> | undefined,
+  choice: string | null,
+): string | null | undefined {
+  if (!candidates) return undefined;
+  if (choice && choice !== "new")
+    return candidates.some((candidate) => candidate.id === choice) ? choice : undefined;
+  return !candidates.length || choice === "new" ? null : undefined;
+}
+
 export interface ReviewLine {
   label: string;
   value: string | null;

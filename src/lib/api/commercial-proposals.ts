@@ -38,7 +38,23 @@ export const commercialProposalsApi = {
       p_implementation_id: implementationId,
     });
     if (error) throw error;
-    return (Array.isArray(data) ? data : []).map(proposalFromRpc);
+    // A RPC devolve [] para uma oportunidade sem versões. Uma resposta
+    // inválida não pode inicializar o editor como se não houvesse proposta.
+    if (!Array.isArray(data)) throw new Error("Não foi possível confirmar a lista de propostas.");
+    return data.map((value) => {
+      const row = value as CommercialProposalVersion;
+      if (
+        !row?.id ||
+        row.implementationId !== implementationId ||
+        !Number.isInteger(row.version) ||
+        !Number.isInteger(row.draftRevision) ||
+        !["draft", "published", "accepted", "superseded"].includes(row.status) ||
+        !Array.isArray(row.items)
+      ) {
+        throw new Error("A lista de propostas está incompleta. Tente carregar novamente.");
+      }
+      return proposalFromRpc(row);
+    });
   },
 
   async saveDraft(input: ProposalDraftInput): Promise<CommercialProposalVersion> {

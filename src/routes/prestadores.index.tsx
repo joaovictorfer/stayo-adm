@@ -1,3 +1,4 @@
+import { CoreReader } from "@/components/admin/CoreReader";
 import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { UserCheck, Users } from "lucide-react";
@@ -23,7 +24,11 @@ export const Route = createFileRoute("/prestadores/")({
       { property: "og:description", content: "Prestadores de serviço da operação Stayo." },
     ],
   }),
-  component: ProvidersPage,
+  component: () => (
+    <CoreReader source="serviceProviders">
+      <ProvidersPage />
+    </CoreReader>
+  ),
 });
 
 function ProvidersPage() {

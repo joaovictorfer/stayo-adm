@@ -65,7 +65,10 @@ const statusLabels: Record<string, { label: string; class: string }> = {
   em_compras: { label: "Em Compras", class: "bg-blue-100 text-blue-800 border-blue-300" },
   comprado: { label: "Comprado", class: "bg-indigo-100 text-indigo-800 border-indigo-300" },
   entregue: { label: "Entregue", class: "bg-purple-100 text-purple-800 border-purple-300" },
-  instalado: { label: "Instalado / Concluído", class: "bg-emerald-100 text-emerald-800 border-emerald-300" },
+  instalado: {
+    label: "Instalado / Concluído",
+    class: "bg-emerald-100 text-emerald-800 border-emerald-300",
+  },
   cancelado: { label: "Cancelado", class: "bg-slate-100 text-slate-600 border-slate-300" },
 };
 
@@ -126,7 +129,8 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
         existing_qty: Number(formData.existing_qty) || 0,
         priority: formData.priority as "baixa" | "media" | "alta",
         responsible: formData.responsible.trim() || null,
-        status: formData.status as "pendente" | "comprado" | "entregue" | "instalado" | "nao_aplicavel",
+        status: formData.status as
+          "pendente" | "comprado" | "entregue" | "instalado" | "nao_aplicavel",
         blocks_readiness: formData.blocks_readiness,
         notes: formData.notes.trim() || null,
         updated_at: new Date().toISOString(),
@@ -139,9 +143,7 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
           .eq("id", editingItem.id);
         if (error) throw error;
       } else {
-        const { error } = await supabase
-          .from("implementation_supply_items")
-          .insert([payload]);
+        const { error } = await supabase.from("implementation_supply_items").insert([payload]);
         if (error) throw error;
       }
     },
@@ -150,30 +152,37 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
       queryClient.invalidateQueries({ queryKey: ["supply_items", implementationId] });
       handleCloseDialog();
     },
-    onError: (err: any) => {
-      toast.error(`Erro ao salvar item: ${err.message || err}`);
+    onError: (err: unknown) => {
+      toast.error(
+        err instanceof Error
+          ? `Erro ao salvar item: ${err.message}`
+          : "Não foi possível salvar o item.",
+      );
     },
   });
 
   // Mutation para deletar item
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase
-        .from("implementation_supply_items")
-        .delete()
-        .eq("id", id);
+      const { error } = await supabase.from("implementation_supply_items").delete().eq("id", id);
       if (error) throw error;
     },
     onSuccess: () => {
       toast.success("Item removido.");
       queryClient.invalidateQueries({ queryKey: ["supply_items", implementationId] });
     },
-    onError: (err: any) => {
-      toast.error(`Erro ao remover: ${err.message || err}`);
+    onError: (err: unknown) => {
+      toast.error(
+        err instanceof Error
+          ? `Erro ao remover: ${err.message}`
+          : "Não foi possível remover o item.",
+      );
     },
   });
 
-  const handleOpenAdd = (module: "enxoval" | "faltante" = mode === "missing" ? "faltante" : "enxoval") => {
+  const handleOpenAdd = (
+    module: "enxoval" | "faltante" = mode === "missing" ? "faltante" : "enxoval",
+  ) => {
     setEditingItem(null);
     setFormData({
       module,
@@ -225,12 +234,12 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
 
   // Itens Faltantes derivados automaticamente da diferença do enxoval + status
   const isResolved = (item: SupplyItem) =>
-    item.status === "instalado" || item.status === "nao_aplicavel" ||
+    item.status === "instalado" ||
+    item.status === "nao_aplicavel" ||
     (item.module === "enxoval" && item.existing_qty >= item.required_qty);
 
-  const isMissing = (item: SupplyItem) => !isResolved(item) && (
-    item.module === "faltante" || item.existing_qty < item.required_qty
-  );
+  const isMissing = (item: SupplyItem) =>
+    !isResolved(item) && (item.module === "faltante" || item.existing_qty < item.required_qty);
 
   const missingItems = items.filter(isMissing);
 
@@ -252,49 +261,70 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
   const totalItemsCount = inventoryItems.length;
   const totalRequiredQty = inventoryItems.reduce((acc, i) => acc + i.required_qty, 0);
   const totalExistingQty = inventoryItems.reduce((acc, i) => acc + i.existing_qty, 0);
-  const blockerCount = items.filter((i) => i.blocks_readiness && i.existing_qty < i.required_qty).length;
-  const progressPercent = totalRequiredQty > 0 ? Math.round((totalExistingQty / totalRequiredQty) * 100) : 0;
+  const blockerCount = items.filter(
+    (i) => i.blocks_readiness && i.existing_qty < i.required_qty,
+  ).length;
+  const progressPercent =
+    totalRequiredQty > 0 ? Math.round((totalExistingQty / totalRequiredQty) * 100) : 0;
 
   return (
     <div className="flex flex-col gap-6">
-      {mode === "inventory" && <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-lg border bg-white p-4 shadow-sm">
-          <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Total de Itens</p>
-          <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-2xl font-semibold text-slate-900">{totalItemsCount}</span>
-            <span className="text-xs text-slate-500">{totalExistingQty} / {totalRequiredQty} peças</span>
+      {mode === "inventory" && (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-lg border bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">
+              Total de Itens
+            </p>
+            <div className="mt-2 flex items-baseline justify-between">
+              <span className="text-2xl font-semibold text-slate-900">{totalItemsCount}</span>
+              <span className="text-xs text-slate-500">
+                {totalExistingQty} / {totalRequiredQty} peças
+              </span>
+            </div>
           </div>
-        </div>
 
-        <div className="rounded-lg border bg-white p-4 shadow-sm">
-          <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Itens Faltantes</p>
-          <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-2xl font-semibold text-amber-600">{missingItems.length}</span>
-            <span className="text-xs text-slate-500">em pendência</span>
+          <div className="rounded-lg border bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">
+              Itens Faltantes
+            </p>
+            <div className="mt-2 flex items-baseline justify-between">
+              <span className="text-2xl font-semibold text-amber-600">{missingItems.length}</span>
+              <span className="text-xs text-slate-500">em pendência</span>
+            </div>
           </div>
-        </div>
 
-        <div className="rounded-lg border bg-white p-4 shadow-sm">
-          <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Bloqueadores</p>
-          <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-2xl font-semibold text-red-600">{blockerCount}</span>
-            <span className="text-xs text-slate-500">impedem prontidão</span>
+          <div className="rounded-lg border bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">
+              Bloqueadores
+            </p>
+            <div className="mt-2 flex items-baseline justify-between">
+              <span className="text-2xl font-semibold text-red-600">{blockerCount}</span>
+              <span className="text-xs text-slate-500">impedem prontidão</span>
+            </div>
           </div>
-        </div>
 
-        <div className="rounded-lg border bg-white p-4 shadow-sm">
-          <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Cobertura do Enxoval</p>
-          <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-2xl font-semibold text-emerald-600">{progressPercent}%</span>
-            <span className="text-xs text-slate-500">concluído</span>
+          <div className="rounded-lg border bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">
+              Cobertura do Enxoval
+            </p>
+            <div className="mt-2 flex items-baseline justify-between">
+              <span className="text-2xl font-semibold text-emerald-600">{progressPercent}%</span>
+              <span className="text-xs text-slate-500">concluído</span>
+            </div>
           </div>
         </div>
-      </div>}
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-4 border-b pb-3">
         <div>
-          <h2 className="text-sm font-semibold text-slate-900">{mode === "inventory" ? "Inventário necessário por ambiente" : "Itens faltantes"}</h2>
-          <p className="mt-1 text-xs text-slate-500">{mode === "inventory" ? "Informe o necessário e o que o imóvel já possui." : "Lista automática do enxoval, somada aos itens manuais."}</p>
+          <h2 className="text-sm font-semibold text-slate-900">
+            {mode === "inventory" ? "Inventário necessário por ambiente" : "Itens faltantes"}
+          </h2>
+          <p className="mt-1 text-xs text-slate-500">
+            {mode === "inventory"
+              ? "Informe o necessário e o que o imóvel já possui."
+              : "Lista automática do enxoval, somada aos itens manuais."}
+          </p>
         </div>
         <Button onClick={() => handleOpenAdd()} size="sm" className="gap-1.5">
           <Plus className="h-4 w-4" />
@@ -302,21 +332,25 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
         </Button>
       </div>
 
-      {mode === "inventory" && (
-        <QuickAddRow implementationId={implementationId} />
-      )}
+      {mode === "inventory" && <QuickAddRow implementationId={implementationId} />}
 
       {/* CONTEÚDO 1: INVENTÁRIO POR AMBIENTE */}
       {mode === "inventory" && (
         <div className="space-y-6">
           {isLoading ? (
-            <div className="py-12 text-center text-sm text-slate-500">Carregando itens de enxoval...</div>
+            <div className="py-12 text-center text-sm text-slate-500">
+              Carregando itens de enxoval...
+            </div>
           ) : Object.keys(roomGroups).length === 0 ? (
             <div className="rounded-lg border border-dashed p-12 text-center">
               <Package className="mx-auto h-8 w-8 text-slate-400" />
-              <p className="mt-2 text-sm font-medium text-slate-700">Nenhum item cadastrado no enxoval.</p>
-              <p className="text-xs text-slate-500 mt-1">Clique em "Novo Item de Enxoval" para adicionar itens aos ambientes.</p>
-               <Button onClick={() => handleOpenAdd("enxoval")} size="sm" className="mt-4 gap-1">
+              <p className="mt-2 text-sm font-medium text-slate-700">
+                Nenhum item cadastrado no enxoval.
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                Clique em "Novo Item de Enxoval" para adicionar itens aos ambientes.
+              </p>
+              <Button onClick={() => handleOpenAdd("enxoval")} size="sm" className="mt-4 gap-1">
                 <Plus className="h-4 w-4" /> Adicionar primeiro item
               </Button>
             </div>
@@ -327,12 +361,17 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
               const roomDone = roomTotalExist >= roomTotalReq;
 
               return (
-                <div key={roomName} className="rounded-lg border bg-white shadow-sm overflow-hidden">
+                <div
+                  key={roomName}
+                  className="rounded-lg border bg-white shadow-sm overflow-hidden"
+                >
                   <div className="flex flex-wrap items-center justify-between border-b bg-slate-50/80 px-4 py-3">
                     <div className="flex items-center gap-2">
                       <Home className="h-4 w-4 text-slate-600" />
                       <h3 className="font-semibold text-slate-800 text-sm">{roomName}</h3>
-                      <span className="text-xs text-slate-500">({roomItems.length} tipos de itens)</span>
+                      <span className="text-xs text-slate-500">
+                        ({roomItems.length} tipos de itens)
+                      </span>
                     </div>
                     <div className="flex items-center gap-3 text-xs">
                       <span className="font-medium text-slate-600">
@@ -352,17 +391,31 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
 
                   <div className="divide-y">
                     {roomItems.map((item) => {
-                      const statusConfig = statusLabels[item.status] || { label: item.status, class: "bg-slate-100" };
-                      const prioConfig = priorityLabels[item.priority] || { label: item.priority, class: "bg-slate-100" };
+                      const statusConfig = statusLabels[item.status] || {
+                        label: item.status,
+                        class: "bg-slate-100",
+                      };
+                      const prioConfig = priorityLabels[item.priority] || {
+                        label: item.priority,
+                        class: "bg-slate-100",
+                      };
 
                       return (
-                        <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm hover:bg-slate-50/50 transition-colors">
+                        <div
+                          key={item.id}
+                          className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm hover:bg-slate-50/50 transition-colors"
+                        >
                           <div className="space-y-1 min-w-[200px] flex-1">
                             <div className="flex items-center gap-2">
                               <span className="font-medium text-slate-900">{item.name}</span>
-                              {item.size && <span className="text-xs text-slate-500">({item.size})</span>}
+                              {item.size && (
+                                <span className="text-xs text-slate-500">({item.size})</span>
+                              )}
                               {item.blocks_readiness && (
-                                <Badge variant="outline" className="bg-red-50 text-red-700 border-red-200 text-[10px]">
+                                <Badge
+                                  variant="outline"
+                                  className="bg-red-50 text-red-700 border-red-200 text-[10px]"
+                                >
                                   <ShieldAlert className="mr-1 h-3 w-3" /> Bloqueia prontidão
                                 </Badge>
                               )}
@@ -371,22 +424,33 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
                           </div>
 
                           <div className="flex flex-wrap items-center gap-4">
-                             <div className="text-xs text-right">
-                               <span className="text-slate-500 block">Inventário</span>
-                               <span className="font-semibold text-slate-800">Necessário {item.required_qty} · possui {item.existing_qty}</span>
-                               <span className="block text-[11px] text-slate-500">{item.existing_qty >= item.required_qty ? "Completo" : `Falta ${item.required_qty - item.existing_qty}`}</span>
+                            <div className="text-xs text-right">
+                              <span className="text-slate-500 block">Inventário</span>
+                              <span className="font-semibold text-slate-800">
+                                Necessário {item.required_qty} · possui {item.existing_qty}
+                              </span>
+                              <span className="block text-[11px] text-slate-500">
+                                {item.existing_qty >= item.required_qty
+                                  ? "Completo"
+                                  : `Falta ${item.required_qty - item.existing_qty}`}
+                              </span>
                             </div>
 
                             <div className="text-xs text-right min-w-[90px]">
                               <span className="text-slate-500 block">Responsável</span>
-                              <span className="capitalize text-slate-700">{item.responsible || "-"}</span>
+                              <span className="capitalize text-slate-700">
+                                {item.responsible || "-"}
+                              </span>
                             </div>
 
                             <Badge variant="outline" className={`${prioConfig.class} text-[11px]`}>
                               {prioConfig.label}
                             </Badge>
 
-                            <Badge variant="outline" className={`${statusConfig.class} text-[11px]`}>
+                            <Badge
+                              variant="outline"
+                              className={`${statusConfig.class} text-[11px]`}
+                            >
                               {statusConfig.label}
                             </Badge>
 
@@ -436,9 +500,9 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
             </div>
             {(
               [
-                 { key: "todos", label: "Todos" },
+                { key: "todos", label: "Todos" },
                 { key: "bloqueadores", label: "Bloqueadores" },
-                 { key: "comprar", label: "Comprar" },
+                { key: "comprar", label: "Comprar" },
                 { key: "resolvidos", label: "Resolvidos" },
               ] as const
             ).map((f) => (
@@ -481,20 +545,32 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
                   </TableRow>
                 ) : (
                   filteredMissingItems.map((item) => {
-                    const statusConfig = statusLabels[item.status] || { label: item.status, class: "bg-slate-100" };
-                    const prioConfig = priorityLabels[item.priority] || { label: item.priority, class: "bg-slate-100" };
+                    const statusConfig = statusLabels[item.status] || {
+                      label: item.status,
+                      class: "bg-slate-100",
+                    };
+                    const prioConfig = priorityLabels[item.priority] || {
+                      label: item.priority,
+                      class: "bg-slate-100",
+                    };
                     const missingQty = Math.max(0, item.required_qty - item.existing_qty);
 
                     return (
                       <TableRow key={item.id} className="hover:bg-slate-50/60">
                         <TableCell className="font-medium text-slate-900">
                           <div>{item.name}</div>
-                          {item.size && <div className="text-xs text-slate-500">Tamanho: {item.size}</div>}
+                          {item.size && (
+                            <div className="text-xs text-slate-500">Tamanho: {item.size}</div>
+                          )}
                         </TableCell>
                         <TableCell className="text-center">
-                          <span className="font-semibold text-amber-700">{item.existing_qty} / {item.required_qty}</span>
+                          <span className="font-semibold text-amber-700">
+                            {item.existing_qty} / {item.required_qty}
+                          </span>
                           {missingQty > 0 && (
-                            <span className="block text-[11px] text-slate-500">(faltam {missingQty})</span>
+                            <span className="block text-[11px] text-slate-500">
+                              (faltam {missingQty})
+                            </span>
                           )}
                         </TableCell>
                         <TableCell>{item.room || "Geral"}</TableCell>
@@ -503,10 +579,15 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
                             {prioConfig.label}
                           </Badge>
                         </TableCell>
-                        <TableCell className="capitalize text-slate-700">{item.responsible || "-"}</TableCell>
+                        <TableCell className="capitalize text-slate-700">
+                          {item.responsible || "-"}
+                        </TableCell>
                         <TableCell className="text-center">
                           {item.blocks_readiness ? (
-                            <Badge variant="outline" className="bg-red-50 text-red-700 border-red-200 text-[10px]">
+                            <Badge
+                              variant="outline"
+                              className="bg-red-50 text-red-700 border-red-200 text-[10px]"
+                            >
                               Sim
                             </Badge>
                           ) : (
@@ -543,9 +624,17 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
         <DialogContent className="sm:max-w-[540px]">
           <DialogHeader>
-             <DialogTitle>{editingItem ? "Editar item" : formData.module === "faltante" ? "Adicionar item manual" : "Novo item de enxoval"}</DialogTitle>
+            <DialogTitle>
+              {editingItem
+                ? "Editar item"
+                : formData.module === "faltante"
+                  ? "Adicionar item manual"
+                  : "Novo item de enxoval"}
+            </DialogTitle>
             <DialogDescription>
-               {formData.module === "faltante" ? "Inclua somente uma falta que não nasce do inventário." : "Preencha o necessário e o que já existe no ambiente."}
+              {formData.module === "faltante"
+                ? "Inclua somente uma falta que não nasce do inventário."
+                : "Preencha o necessário e o que já existe no ambiente."}
             </DialogDescription>
           </DialogHeader>
 
@@ -596,7 +685,9 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
                   min={1}
                   required
                   value={formData.required_qty}
-                  onChange={(e) => setFormData({ ...formData, required_qty: Number(e.target.value) })}
+                  onChange={(e) =>
+                    setFormData({ ...formData, required_qty: Number(e.target.value) })
+                  }
                 />
               </div>
 
@@ -607,7 +698,9 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
                   type="number"
                   min={0}
                   value={formData.existing_qty}
-                  onChange={(e) => setFormData({ ...formData, existing_qty: Number(e.target.value) })}
+                  onChange={(e) =>
+                    setFormData({ ...formData, existing_qty: Number(e.target.value) })
+                  }
                 />
               </div>
 
@@ -648,7 +741,7 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
                   <option value="comprado">Comprado</option>
                   <option value="entregue">Entregue</option>
                   <option value="instalado">Instalado / Concluído</option>
-                   <option value="nao_aplicavel">Não aplicável</option>
+                  <option value="nao_aplicavel">Não aplicável</option>
                 </select>
               </div>
 
@@ -660,7 +753,10 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
                   onChange={(e) => setFormData({ ...formData, blocks_readiness: e.target.checked })}
                   className="h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-700"
                 />
-                <Label htmlFor="blocks_readiness" className="cursor-pointer text-xs font-medium text-slate-700">
+                <Label
+                  htmlFor="blocks_readiness"
+                  className="cursor-pointer text-xs font-medium text-slate-700"
+                >
                   Este item bloqueia a prontidão da implantação se estiver ausente
                 </Label>
               </div>
@@ -680,7 +776,11 @@ export function EnxovalTab({ implementationId, mode = "inventory" }: EnxovalTabP
               <Button type="button" variant="outline" onClick={handleCloseDialog}>
                 Cancelar
               </Button>
-              <Button type="submit" disabled={saveMutation.isPending} className="bg-emerald-700 text-white hover:bg-emerald-800">
+              <Button
+                type="submit"
+                disabled={saveMutation.isPending}
+                className="bg-emerald-700 text-white hover:bg-emerald-800"
+              >
                 {saveMutation.isPending ? "Salvando..." : "Salvar Item"}
               </Button>
             </DialogFooter>
@@ -738,21 +838,47 @@ function QuickAddRow({ implementationId }: { implementationId: string }) {
     >
       <label className="text-xs font-medium text-slate-600">
         Item
-        <Input ref={nameRef} value={row.name} onChange={(e) => setRow({ ...row, name: e.target.value })} placeholder="Ex.: Toalha de banho" className="mt-1" />
+        <Input
+          ref={nameRef}
+          value={row.name}
+          onChange={(e) => setRow({ ...row, name: e.target.value })}
+          placeholder="Ex.: Toalha de banho"
+          className="mt-1"
+        />
       </label>
       <label className="text-xs font-medium text-slate-600">
         Ambiente
-        <Input value={row.room} onChange={(e) => setRow({ ...row, room: e.target.value })} placeholder="Ex.: Suíte" className="mt-1" />
+        <Input
+          value={row.room}
+          onChange={(e) => setRow({ ...row, room: e.target.value })}
+          placeholder="Ex.: Suíte"
+          className="mt-1"
+        />
       </label>
       <label className="text-xs font-medium text-slate-600">
         Necessário
-        <Input inputMode="numeric" value={row.required} onChange={(e) => setRow({ ...row, required: e.target.value.replace(/\D/g, "") })} className="mt-1" />
+        <Input
+          inputMode="numeric"
+          value={row.required}
+          onChange={(e) => setRow({ ...row, required: e.target.value.replace(/\D/g, "") })}
+          className="mt-1"
+        />
       </label>
       <label className="text-xs font-medium text-slate-600">
         Já tem
-        <Input inputMode="numeric" value={row.existing} onChange={(e) => setRow({ ...row, existing: e.target.value.replace(/\D/g, "") })} className="mt-1" />
+        <Input
+          inputMode="numeric"
+          value={row.existing}
+          onChange={(e) => setRow({ ...row, existing: e.target.value.replace(/\D/g, "") })}
+          className="mt-1"
+        />
       </label>
-      <Button type="submit" size="sm" className="h-9 gap-1" disabled={!row.name.trim() || add.isPending}>
+      <Button
+        type="submit"
+        size="sm"
+        className="h-9 gap-1"
+        disabled={!row.name.trim() || add.isPending}
+      >
         <Plus className="h-4 w-4" /> {add.isPending ? "Salvando…" : "Adicionar"}
       </Button>
     </form>

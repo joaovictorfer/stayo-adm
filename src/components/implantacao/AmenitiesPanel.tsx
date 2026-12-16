@@ -1,10 +1,25 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ImageIcon, Loader2, MoreHorizontal, Pencil, Plus, Trash2, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ImageIcon,
+  Loader2,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { InventoryDetailLayout } from "./guide/InventoryDetailLayout";
 import { InventoryDetailFields } from "./guide/InventoryDetailFields";
 import type { InventoryCondition } from "@/lib/guided-inventory";
@@ -12,7 +27,10 @@ import { inventorySubItemsFor } from "@/lib/inventory-subitems";
 import { InventoryRow } from "./ficha/InventoryRow";
 import { AnswerBtn, type InventoryRoomSlot } from "./ficha/FichaImplantacao";
 import { matchingInventoryItem, amenityDisplayKey } from "@/lib/inventory-amenities-view";
-import { inventoryReferenceFor, loadInventoryReferenceMedia } from "@/lib/api/inventory-reference-media";
+import {
+  inventoryReferenceFor,
+  loadInventoryReferenceMedia,
+} from "@/lib/api/inventory-reference-media";
 import { Switch } from "@/components/ui/switch";
 import { inventoryCharacteristic } from "@/lib/inventory-characteristics";
 import {
@@ -46,9 +64,21 @@ type Save = "idle" | "saving" | "saved" | "error";
 
 async function load(implementationId: string) {
   const [a, cat, det] = await Promise.all([
-    supabase.from("implementation_amenities").select("data").eq("implementation_id", implementationId).maybeSingle(),
-    supabase.from("supplier_catalog").select("id,name,status").neq("status", "archived").order("name"),
-    supabase.from("implementation_property_details").select("bathrooms,lavatories").eq("implementation_id", implementationId).maybeSingle(),
+    supabase
+      .from("implementation_amenities")
+      .select("data")
+      .eq("implementation_id", implementationId)
+      .maybeSingle(),
+    supabase
+      .from("supplier_catalog")
+      .select("id,name,status")
+      .neq("status", "archived")
+      .order("name"),
+    supabase
+      .from("implementation_property_details")
+      .select("bathrooms,lavatories")
+      .eq("implementation_id", implementationId)
+      .maybeSingle(),
   ]);
   if (a.error) throw a.error;
   if (cat.error) throw cat.error;
@@ -56,7 +86,8 @@ async function load(implementationId: string) {
     data: (a.data?.data ?? null) as AmenitiesData | null,
     bathrooms: det.data?.bathrooms ?? null,
     lavatories: det.data?.lavatories ?? null,
-    catalog: (cat.data ?? []).map((c) => c.name as string) };
+    catalog: (cat.data ?? []).map((c) => c.name as string),
+  };
 }
 
 export function AmenitiesPanel({
@@ -75,7 +106,10 @@ export function AmenitiesPanel({
   render?: (slot: InventoryRoomSlot) => ReactNode;
 }) {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["amenities", implementationId], queryFn: () => load(implementationId) });
+  const q = useQuery({
+    queryKey: ["amenities", implementationId],
+    queryFn: () => load(implementationId),
+  });
   const [data, setData] = useState<AmenitiesData | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [save, setSave] = useState<Save>("idle");
@@ -129,7 +163,9 @@ export function AmenitiesPanel({
     const clean = name.trim();
     if (!clean) return;
     if (catalogRef.current.some((n) => n.toLowerCase() === clean.toLowerCase())) return;
-    await supabase.from("supplier_catalog").insert({ name: clean, specialties: [specialty], status: "suggested" });
+    await supabase
+      .from("supplier_catalog")
+      .insert({ name: clean, specialties: [specialty], status: "suggested" });
     void qc.invalidateQueries({ queryKey: ["amenities", implementationId] });
   };
 
@@ -151,7 +187,7 @@ export function AmenitiesPanel({
     reconciled.current = true;
     const next = reconcileRooms(data.rooms, comp);
     if (next.length !== data.rooms.length) update(() => ({ rooms: next }));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [comp, data]);
   useEffect(() => {
     void 0;
@@ -161,10 +197,15 @@ export function AmenitiesPanel({
     setComp(next);
     update((d) => ({ rooms: reconcileRooms(d.rooms, next) }));
     const [p1, p2] = await Promise.all([
-      supabase.from("implementation_projects").update({ bedrooms: next.bedrooms }).eq("id", implementationId),
       supabase
-        .from("implementation_property_details")
-        .upsert({ implementation_id: implementationId, bathrooms: next.bathrooms, lavatories: next.lavatories }),
+        .from("implementation_projects")
+        .update({ bedrooms: next.bedrooms })
+        .eq("id", implementationId),
+      supabase.from("implementation_property_details").upsert({
+        implementation_id: implementationId,
+        bathrooms: next.bathrooms,
+        lavatories: next.lavatories,
+      }),
     ]);
     if (p1.error || p2.error) setSave("error");
     else {
@@ -182,7 +223,10 @@ export function AmenitiesPanel({
         </Button>
       </div>
     ) : (
-      <div className="flex items-center gap-2 p-4 text-sm" style={{ color: "var(--stayo-ink-muted)" }}>
+      <div
+        className="flex items-center gap-2 p-4 text-sm"
+        style={{ color: "var(--stayo-ink-muted)" }}
+      >
         <Loader2 className="size-4 animate-spin" /> Carregando…
       </div>
     );
@@ -247,8 +291,10 @@ export function AmenitiesPanel({
         rs = r ? [r] : [];
       } else {
         const kinds: Record<string, RoomKind[]> = {
-          cozinha: ["cozinha"], sala: ["sala"],
-          lavanderia: ["servico"], outros: ["geral", "externa", "outro"],
+          cozinha: ["cozinha"],
+          sala: ["sala"],
+          lavanderia: ["servico"],
+          outros: ["geral", "externa", "outro"],
         };
         rs = data.rooms.filter((r) => (kinds[tab] ?? []).includes(r.kind));
       }
@@ -261,14 +307,31 @@ export function AmenitiesPanel({
         const suites = quartos.filter((r) => r.suite).length;
         const canLink = bedroom.suite || suites < totalBaths;
         rows.push(
-          <li key={`${bedroom.id}:suite`} className="flex flex-wrap items-center justify-between gap-3 border-b px-3 py-3" style={{ borderColor: "var(--stayo-border)" }}>
+          <li
+            key={`${bedroom.id}:suite`}
+            className="flex flex-wrap items-center justify-between gap-3 border-b px-3 py-3"
+            style={{ borderColor: "var(--stayo-border)" }}
+          >
             <div className="min-w-0">
-              <p className="text-sm font-semibold" style={{ color: "var(--stayo-navy)" }}>{bedroom.suite ? "Suíte com banheiro privativo" : "Banheiro vinculado"}</p>
+              <p className="text-sm font-semibold" style={{ color: "var(--stayo-navy)" }}>
+                {bedroom.suite ? "Suíte com banheiro privativo" : "Banheiro vinculado"}
+              </p>
               <p className="text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
-                {bedroom.suite ? "Os itens do banheiro deste quarto aparecem logo abaixo." : canLink ? "Marque se este quarto tem banheiro próprio." : "Todos os banheiros já estão vinculados. Aumente o número de banheiros no topo."}
+                {bedroom.suite
+                  ? "Os itens do banheiro deste quarto aparecem logo abaixo."
+                  : canLink
+                    ? "Marque se este quarto tem banheiro próprio."
+                    : "Todos os banheiros já estão vinculados. Aumente o número de banheiros no topo."}
               </p>
             </div>
-            <Button type="button" size="sm" variant={bedroom.suite ? "default" : "outline"} disabled={!canLink} aria-pressed={!!bedroom.suite} onClick={() => setSuite(bedroom.id, !bedroom.suite)}>
+            <Button
+              type="button"
+              size="sm"
+              variant={bedroom.suite ? "default" : "outline"}
+              disabled={!canLink}
+              aria-pressed={!!bedroom.suite}
+              onClick={() => setSuite(bedroom.id, !bedroom.suite)}
+            >
               {bedroom.suite ? "✓ É suíte" : "Vincular banheiro"}
             </Button>
           </li>,
@@ -276,20 +339,44 @@ export function AmenitiesPanel({
       }
       if (tab.startsWith("banheiro") && tab === "banheiro1") {
         const linked = quartos.filter((r) => r.suite);
-        if (linked.length) rows.push(
-          <li key="suite-note" className="border-b px-3 py-2.5 text-xs" style={{ borderColor: "var(--stayo-border)", color: "var(--stayo-ink-muted)" }}>
-            {linked.length === 1 ? "Banheiro da suíte" : "Banheiros das suítes"} ({linked.map((r) => r.name).join(", ")}) {linked.length === 1 ? "fica" : "ficam"} dentro do próprio quarto.
-          </li>,
-        );
+        if (linked.length)
+          rows.push(
+            <li
+              key="suite-note"
+              className="border-b px-3 py-2.5 text-xs"
+              style={{ borderColor: "var(--stayo-border)", color: "var(--stayo-ink-muted)" }}
+            >
+              {linked.length === 1 ? "Banheiro da suíte" : "Banheiros das suítes"} (
+              {linked.map((r) => r.name).join(", ")}) {linked.length === 1 ? "fica" : "ficam"}{" "}
+              dentro do próprio quarto.
+            </li>,
+          );
       }
       for (const room of rs) {
         const supplierRows: ReactNode[] = [];
-        const definitions = tab === "outros" ? ROOM_SECTIONS[room.kind].flatMap((section) => section.items).filter((def) => room.items[def.key]?.on !== undefined) : ROOM_SECTIONS[room.kind].flatMap((section) => section.items);
+        const definitions =
+          tab === "outros"
+            ? ROOM_SECTIONS[room.kind]
+                .flatMap((section) => section.items)
+                .filter((def) => room.items[def.key]?.on !== undefined)
+            : ROOM_SECTIONS[room.kind].flatMap((section) => section.items);
         const installs = hasInstall(room.kind) ? INSTALL_ROWS : [];
         const allDefs = [...definitions];
         for (const install of installs) {
-          if (!allDefs.some((def) => amenityDisplayKey(def.label) === amenityDisplayKey(install.label))) {
-            allDefs.push({ key: install.key === "ar" ? "ar_condicionado" : install.key === "aquecimento" ? "aquecedor" : "moveis", label: install.label });
+          if (
+            !allDefs.some(
+              (def) => amenityDisplayKey(def.label) === amenityDisplayKey(install.label),
+            )
+          ) {
+            allDefs.push({
+              key:
+                install.key === "ar"
+                  ? "ar_condicionado"
+                  : install.key === "aquecimento"
+                    ? "aquecedor"
+                    : "moveis",
+              label: install.label,
+            });
           }
         }
         for (const def of allDefs) {
@@ -299,20 +386,33 @@ export function AmenitiesPanel({
           // quando o item real do guia não existe — mantém a linha unificada com foto e detalhes.
           const match = isGroup
             ? null
-            : matchingInventoryItem(free.filter((item) => item.category !== "Comodidades"), def.label) ??
-              matchingInventoryItem(free.filter((item) => item.category === "Comodidades" && item.enabled), def.label);
-          const install = installs.find((entry) => amenityDisplayKey(entry.label) === amenityDisplayKey(def.label));
+            : (matchingInventoryItem(
+                free.filter((item) => item.category !== "Comodidades"),
+                def.label,
+              ) ??
+              matchingInventoryItem(
+                free.filter((item) => item.category === "Comodidades" && item.enabled),
+                def.label,
+              ));
+          const install = installs.find(
+            (entry) => amenityDisplayKey(entry.label) === amenityDisplayKey(def.label),
+          );
           const groupSubs: ReactNode[] = [];
           let groupItems = room.items;
           if (isGroup && def.sub) {
             if (match) used.add(match.id);
-            const pool = inventoryItems.filter((item) => !used.has(item.id) && item.category !== "Comodidades");
+            const pool = inventoryItems.filter(
+              (item) => !used.has(item.id) && item.category !== "Comodidades",
+            );
             for (const child of def.sub) {
               const cm = matchingInventoryItem(pool, child.label);
               if (cm) {
                 used.add(cm.id);
                 if (groupItems[child.key]?.on === undefined && cm.inventory_answer) {
-                  groupItems = { ...groupItems, [child.key]: { ...groupItems[child.key], on: cm.inventory_answer === "tenho" } };
+                  groupItems = {
+                    ...groupItems,
+                    [child.key]: { ...groupItems[child.key], on: cm.inventory_answer === "tenho" },
+                  };
                 }
                 groupSubs.push(renderItem(cm));
               } else {
@@ -321,7 +421,12 @@ export function AmenitiesPanel({
                     key={`${room.id}:${def.key}:${child.key}`}
                     def={{ key: child.key, label: child.label }}
                     items={groupItems}
-                    setItem={(key, patch) => updateRoom(room.id, (r) => ({ ...r, items: { ...r.items, [key]: { ...r.items[key], ...patch } } }))}
+                    setItem={(key, patch) =>
+                      updateRoom(room.id, (r) => ({
+                        ...r,
+                        items: { ...r.items, [key]: { ...r.items[key], ...patch } },
+                      }))
+                    }
                     unified
                   />,
                 );
@@ -331,26 +436,152 @@ export function AmenitiesPanel({
           const fields = (
             <div key={`${room.id}:${def.key}`} className="space-y-4">
               {rs.length > 1 && <p className="text-sm font-medium text-foreground">{room.name}</p>}
-              {install && <InstallationFields installKey={install.key} state={room.items[def.key] ?? {}} supplier={installValue(room, install.key, "installer")} catalog={catalog} onType={(value) => updateRoom(room.id, (r) => ({ ...r, items: { ...r.items, [def.key]: { ...r.items[def.key], characteristics: { ...r.items[def.key]?.characteristics, installType: value } } } }))} onSupplier={(value) => update((d) => ({ rooms: setInstall(d.rooms, room.id, install.key, "installer", value) }))} onNewCompany={(name) => addCompany(name, install.key)} />}
-              {!install && match && <CharacteristicFields name={def.label} state={room.items[def.key] ?? {}} onChange={(patch) => updateRoom(room.id, (r) => ({ ...r, items: { ...r.items, [def.key]: { ...r.items[def.key], ...patch } } }))} />}
-              {!match && !install && <ItemRow def={def} items={room.items} setItem={(key, patch) => updateRoom(room.id, (r) => ({ ...r, items: { ...r.items, [key]: { ...r.items[key], ...patch } } }))} fieldsOnly />}
+              {install && (
+                <InstallationFields
+                  installKey={install.key}
+                  state={room.items[def.key] ?? {}}
+                  supplier={installValue(room, install.key, "installer")}
+                  catalog={catalog}
+                  onType={(value) =>
+                    updateRoom(room.id, (r) => ({
+                      ...r,
+                      items: {
+                        ...r.items,
+                        [def.key]: {
+                          ...r.items[def.key],
+                          characteristics: {
+                            ...r.items[def.key]?.characteristics,
+                            installType: value,
+                          },
+                        },
+                      },
+                    }))
+                  }
+                  onSupplier={(value) =>
+                    update((d) => ({
+                      rooms: setInstall(d.rooms, room.id, install.key, "installer", value),
+                    }))
+                  }
+                  onNewCompany={(name) => addCompany(name, install.key)}
+                />
+              )}
+              {!install && match && (
+                <CharacteristicFields
+                  name={def.label}
+                  state={room.items[def.key] ?? {}}
+                  onChange={(patch) =>
+                    updateRoom(room.id, (r) => ({
+                      ...r,
+                      items: { ...r.items, [def.key]: { ...r.items[def.key], ...patch } },
+                    }))
+                  }
+                />
+              )}
+              {!match && !install && (
+                <ItemRow
+                  def={def}
+                  items={room.items}
+                  setItem={(key, patch) =>
+                    updateRoom(room.id, (r) => ({
+                      ...r,
+                      items: { ...r.items, [key]: { ...r.items[key], ...patch } },
+                    }))
+                  }
+                  fieldsOnly
+                />
+              )}
             </div>
           );
           if (match && !install && !isGroup) {
             used.add(match.id);
-            rows.push(renderItem(match.category === "Comodidades" ? { ...match, name: def.label } : match, fields, !!install));
+            rows.push(
+              renderItem(
+                match.category === "Comodidades" ? { ...match, name: def.label } : match,
+                fields,
+                !!install,
+              ),
+            );
           } else {
             if (match) used.add(match.id);
-            const displayedItems = match && room.items[def.key]?.on === undefined && match.inventory_answer
-              ? { ...room.items, [def.key]: { ...room.items[def.key], on: match.inventory_answer === "tenho" } } : room.items;
-            const row = <ItemRow key={`${room.id}:${def.key}`} def={def} items={isGroup ? groupItems : displayedItems} setItem={(key, patch) => {
-              if (install && patch.on !== undefined) update((d) => ({ rooms: setInstallationAnswer(d.rooms, room.id, install.key, patch.on === true) }));
-              else updateRoom(room.id, (r) => ({ ...r, items: { ...r.items, [key]: { ...r.items[key], ...patch } } }));
-            }} unified subNodes={isGroup ? groupSubs : undefined} extraFields={install ? fields : undefined}
-              brandSlot={install ? <Input className="h-11 text-sm" value={installValue(room, install.key, "brand")} maxLength={80} placeholder="Ex.: LG" aria-label={`${install.label} — marca`} onChange={(e) => update((d) => ({ rooms: setInstall(d.rooms, room.id, install.key, "brand", e.target.value) }))} /> : undefined}
-              hideQuantity={!!install && install.key !== "moveis"}
-              onDuplicate={install ? (name) => updateRoom(room.id, (r) => ({ ...r, custom: [...r.custom, { id: uid(), name, on: true, brand: installValue(room, install.key, "brand"), supplier: installValue(room, install.key, "installer"), characteristics: r.items[def.key]?.characteristics ?? {} }] })) : undefined}
-              installationSummary={install ? [installValue(room, install.key, "brand"), installValue(room, install.key, "installer")].filter(Boolean).join(" · ") : ""} />;
+            const displayedItems =
+              match && room.items[def.key]?.on === undefined && match.inventory_answer
+                ? {
+                    ...room.items,
+                    [def.key]: { ...room.items[def.key], on: match.inventory_answer === "tenho" },
+                  }
+                : room.items;
+            const row = (
+              <ItemRow
+                key={`${room.id}:${def.key}`}
+                def={def}
+                items={isGroup ? groupItems : displayedItems}
+                setItem={(key, patch) => {
+                  if (install && patch.on !== undefined)
+                    update((d) => ({
+                      rooms: setInstallationAnswer(
+                        d.rooms,
+                        room.id,
+                        install.key,
+                        patch.on === true,
+                      ),
+                    }));
+                  else
+                    updateRoom(room.id, (r) => ({
+                      ...r,
+                      items: { ...r.items, [key]: { ...r.items[key], ...patch } },
+                    }));
+                }}
+                unified
+                subNodes={isGroup ? groupSubs : undefined}
+                extraFields={install ? fields : undefined}
+                brandSlot={
+                  install ? (
+                    <Input
+                      className="h-11 text-sm"
+                      value={installValue(room, install.key, "brand")}
+                      maxLength={80}
+                      placeholder="Ex.: LG"
+                      aria-label={`${install.label} — marca`}
+                      onChange={(e) =>
+                        update((d) => ({
+                          rooms: setInstall(d.rooms, room.id, install.key, "brand", e.target.value),
+                        }))
+                      }
+                    />
+                  ) : undefined
+                }
+                hideQuantity={!!install && install.key !== "moveis"}
+                onDuplicate={
+                  install
+                    ? (name) =>
+                        updateRoom(room.id, (r) => ({
+                          ...r,
+                          custom: [
+                            ...r.custom,
+                            {
+                              id: uid(),
+                              name,
+                              on: true,
+                              brand: installValue(room, install.key, "brand"),
+                              supplier: installValue(room, install.key, "installer"),
+                              characteristics: r.items[def.key]?.characteristics ?? {},
+                            },
+                          ],
+                        }))
+                    : undefined
+                }
+                installationSummary={
+                  install
+                    ? [
+                        installValue(room, install.key, "brand"),
+                        installValue(room, install.key, "installer"),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : ""
+                }
+              />
+            );
             if (install) supplierRows.push(row);
             else rows.push(row);
           }
@@ -370,52 +601,158 @@ export function AmenitiesPanel({
           );
         }
         for (const custom of room.custom) {
-          const match = matchingInventoryItem(inventoryItems.filter((item) => !used.has(item.id) && item.category !== "Comodidades"), custom.name);
-          if (match) { used.add(match.id); rows.push(renderItem(match)); }
-          else {
-            const setCustom = (patch: Partial<typeof custom>) => updateRoom(room.id, (r) => ({ ...r, custom: r.custom.map((item) => item.id === custom.id ? { ...item, ...patch } : item) }));
-            rows.push(<ItemRow key={custom.id} def={{ key: custom.id, label: custom.name }} items={{ [custom.id]: custom }} setItem={(_key, patch) => setCustom(patch)} unified
-              onRename={(name) => setCustom({ name })}
-              onDuplicate={(name) => updateRoom(room.id, (r) => ({ ...r, custom: [...r.custom, { ...custom, id: uid(), name }] }))}
-              extraFields={<SupplierPicker label="Fornecedor" value={custom.supplier ?? ""} catalog={catalog} onChange={(supplier) => setCustom({ supplier })} onNewCompany={(name) => addCompany(name, "outros")} />} />);
+          const match = matchingInventoryItem(
+            inventoryItems.filter((item) => !used.has(item.id) && item.category !== "Comodidades"),
+            custom.name,
+          );
+          if (match) {
+            used.add(match.id);
+            rows.push(renderItem(match));
+          } else {
+            const setCustom = (patch: Partial<typeof custom>) =>
+              updateRoom(room.id, (r) => ({
+                ...r,
+                custom: r.custom.map((item) =>
+                  item.id === custom.id ? { ...item, ...patch } : item,
+                ),
+              }));
+            rows.push(
+              <ItemRow
+                key={custom.id}
+                def={{ key: custom.id, label: custom.name }}
+                items={{ [custom.id]: custom }}
+                setItem={(_key, patch) => setCustom(patch)}
+                unified
+                onRename={(name) => setCustom({ name })}
+                onDuplicate={(name) =>
+                  updateRoom(room.id, (r) => ({
+                    ...r,
+                    custom: [...r.custom, { ...custom, id: uid(), name }],
+                  }))
+                }
+                extraFields={
+                  <SupplierPicker
+                    label="Fornecedor"
+                    value={custom.supplier ?? ""}
+                    catalog={catalog}
+                    onChange={(supplier) => setCustom({ supplier })}
+                    onNewCompany={(name) => addCompany(name, "outros")}
+                  />
+                }
+              />,
+            );
           }
         }
         if (room.suite && room.bath) {
-          const bathItems = inventoryItems.filter((item) => item.inventory_room_key === `${room.id}:bath`);
+          const bathItems = inventoryItems.filter(
+            (item) => item.inventory_room_key === `${room.id}:bath`,
+          );
           for (const def of ROOM_SECTIONS.banheiro.flatMap((section) => section.items)) {
             const match = matchingInventoryItem(bathItems, def.label);
-            if (match) { used.add(match.id); rows.push(renderItem({ ...match, name: `${match.name} · Banheiro da suíte` })); }
-            else rows.push(<ItemRow key={`${room.id}:bath:${def.key}`} def={{ ...def, label: `${def.label} · Banheiro da suíte` }} items={room.bath.items} setItem={(key, patch) => updateRoom(room.id, (r) => r.bath ? ({ ...r, bath: { ...r.bath, items: { ...r.bath.items, [key]: { ...r.bath.items[key], ...patch } } } }) : r)} unified />);
+            if (match) {
+              used.add(match.id);
+              rows.push(renderItem({ ...match, name: `${match.name} · Banheiro da suíte` }));
+            } else
+              rows.push(
+                <ItemRow
+                  key={`${room.id}:bath:${def.key}`}
+                  def={{ ...def, label: `${def.label} · Banheiro da suíte` }}
+                  items={room.bath.items}
+                  setItem={(key, patch) =>
+                    updateRoom(room.id, (r) =>
+                      r.bath
+                        ? {
+                            ...r,
+                            bath: {
+                              ...r.bath,
+                              items: { ...r.bath.items, [key]: { ...r.bath.items[key], ...patch } },
+                            },
+                          }
+                        : r,
+                    )
+                  }
+                  unified
+                />,
+              );
           }
         }
       }
       // Synced amenity rows are represented by their editable source above, not twice.
-      rows.push(...inventoryItems.filter((item) => !used.has(item.id) && item.category !== "Comodidades").map((item) => {
-        const room = rs[0];
-        const subFields: Record<string, ReactNode> = {};
-        if (room) for (const child of inventorySubItemsFor(item.name)) {
-          const st = room.items[child.key] ?? {};
-          subFields[child.key] = <InventoryDetailFields values={{ name: child.label, quantity: st.qty == null ? "" : String(st.qty), brand: st.brand ?? "", condition: (st.characteristics?.['inventory_condition'] as InventoryCondition) || null, notes: st.notes ?? "" }} nameReadOnly onChange={(patch) => updateRoom(room.id, (r) => ({ ...r, items: { ...r.items, [child.key]: { ...r.items[child.key],
-            ...(patch.quantity !== undefined ? { qty: patch.quantity === "" ? null : Number(patch.quantity) } : {}),
-            ...(patch.brand !== undefined ? { brand: patch.brand } : {}),
-            ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
-            ...(patch.condition !== undefined ? { characteristics: { ...r.items[child.key]?.characteristics, inventory_condition: patch.condition ?? "" } } : {}),
-          } } }))} />;
-        }
-        return renderItem(item, undefined, false, subFields);
-      }));
+      rows.push(
+        ...inventoryItems
+          .filter((item) => !used.has(item.id) && item.category !== "Comodidades")
+          .map((item) => {
+            const room = rs[0];
+            const subFields: Record<string, ReactNode> = {};
+            if (room)
+              for (const child of inventorySubItemsFor(item.name)) {
+                const st = room.items[child.key] ?? {};
+                subFields[child.key] = (
+                  <InventoryDetailFields
+                    values={{
+                      name: child.label,
+                      quantity: st.qty == null ? "" : String(st.qty),
+                      brand: st.brand ?? "",
+                      condition:
+                        (st.characteristics?.["inventory_condition"] as InventoryCondition) || null,
+                      notes: st.notes ?? "",
+                    }}
+                    nameReadOnly
+                    onChange={(patch) =>
+                      updateRoom(room.id, (r) => ({
+                        ...r,
+                        items: {
+                          ...r.items,
+                          [child.key]: {
+                            ...r.items[child.key],
+                            ...(patch.quantity !== undefined
+                              ? { qty: patch.quantity === "" ? null : Number(patch.quantity) }
+                              : {}),
+                            ...(patch.brand !== undefined ? { brand: patch.brand } : {}),
+                            ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+                            ...(patch.condition !== undefined
+                              ? {
+                                  characteristics: {
+                                    ...r.items[child.key]?.characteristics,
+                                    inventory_condition: patch.condition ?? "",
+                                  },
+                                }
+                              : {}),
+                          },
+                        },
+                      }))
+                    }
+                  />
+                );
+              }
+            return renderItem(item, undefined, false, subFields);
+          }),
+      );
       if (group === "fornecedores")
-        return supplierAll.length ? <>{supplierAll}</> : <li className="list-none px-2 py-6 text-center text-sm text-muted-foreground">Nenhum fornecedor ou equipamento neste ambiente.</li>;
-      return <>
-        {rows}
-        <li className="flex flex-wrap items-center justify-between gap-2 px-2 py-3">
-          {tab === "outros" ? addRoom : <span />}
-          <SaveBadge state={save} onRetry={() => void persist()} />
-        </li>
-      </>;
+        return supplierAll.length ? (
+          <>{supplierAll}</>
+        ) : (
+          <li className="list-none px-2 py-6 text-center text-sm text-muted-foreground">
+            Nenhum fornecedor ou equipamento neste ambiente.
+          </li>
+        );
+      return (
+        <>
+          {rows}
+          <li className="flex flex-wrap items-center justify-between gap-2 px-2 py-3">
+            {tab === "outros" ? addRoom : <span />}
+            <SaveBadge state={save} onRetry={() => void persist()} />
+          </li>
+        </>
+      );
     };
     slot.bathTabs = [
-      ...banheiros.map((r, i) => ({ id: `banheiro${i + 1}`, label: /^Banheiro( social)?( \d+)?$/.test(r.name) ? `Banheiro ${String(i + 1).padStart(2, "0")}` : r.name })),
+      ...banheiros.map((r, i) => ({
+        id: `banheiro${i + 1}`,
+        label: /^Banheiro( social)?( \d+)?$/.test(r.name)
+          ? `Banheiro ${String(i + 1).padStart(2, "0")}`
+          : r.name,
+      })),
       ...lavabos.map((r, i) => ({ id: `lavabo${i + 1}`, label: r.name })),
     ];
     slot.roomKeys = Object.fromEntries([
@@ -426,8 +763,13 @@ export function AmenitiesPanel({
     return (
       <div className="flex flex-col gap-4">
         {comp && (
-          <section className="rounded-xl border bg-white p-4" style={{ borderColor: "var(--stayo-border)" }}>
-            <h3 className="mb-2 text-base font-semibold" style={{ color: "var(--stayo-navy)" }}>Composição do imóvel</h3>
+          <section
+            className="rounded-xl border bg-white p-4"
+            style={{ borderColor: "var(--stayo-border)" }}
+          >
+            <h3 className="mb-2 text-base font-semibold" style={{ color: "var(--stayo-navy)" }}>
+              Composição do imóvel
+            </h3>
             <CompositionBar value={comp} onChange={(c) => void changeComp(c)} />
           </section>
         )}
@@ -452,11 +794,16 @@ export function AmenitiesPanel({
 }
 
 export function AmenitiesSummary({ implementationId }: { implementationId: string }) {
-  const q = useQuery({ queryKey: ["amenities", implementationId], queryFn: () => load(implementationId) });
+  const q = useQuery({
+    queryKey: ["amenities", implementationId],
+    queryFn: () => load(implementationId),
+  });
   const rooms = q.data?.data?.rooms ?? [];
   if (!rooms.length) return <>Nada marcado ainda</>;
   const marked = rooms.reduce((n, r) => n + roomProgress(r).marked, 0);
-  return <>{`${marked} ${marked === 1 ? "item marcado" : "itens marcados"} em ${rooms.length} ${rooms.length === 1 ? "ambiente" : "ambientes"}`}</>;
+  return (
+    <>{`${marked} ${marked === 1 ? "item marcado" : "itens marcados"} em ${rooms.length} ${rooms.length === 1 ? "ambiente" : "ambientes"}`}</>
+  );
 }
 
 function SaveBadge({ state, onRetry }: { state: Save; onRetry: () => void }) {
@@ -469,7 +816,11 @@ function SaveBadge({ state, onRetry }: { state: Save; onRetry: () => void }) {
     );
   if (state === "error")
     return (
-      <button className="text-xs underline" style={{ color: "var(--stayo-danger)" }} onClick={onRetry}>
+      <button
+        className="text-xs underline"
+        style={{ color: "var(--stayo-danger)" }}
+        onClick={onRetry}
+      >
         Não salvou · tentar de novo
       </button>
     );
@@ -508,7 +859,10 @@ function RoomCard({
     onChange((r) => ({ ...r, items: { ...r.items, [key]: { ...r.items[key], ...patch } } }));
 
   return (
-    <section className="rounded-[var(--radius-card)] border bg-white" style={{ borderColor: "var(--stayo-border)" }}>
+    <section
+      className="rounded-[var(--radius-card)] border bg-white"
+      style={{ borderColor: "var(--stayo-border)" }}
+    >
       <div className="flex items-center gap-2 p-3">
         {renaming ? (
           <form
@@ -519,11 +873,22 @@ function RoomCard({
               setRenaming(false);
             }}
           >
-            <Input value={name} onChange={(e) => setName(e.target.value)} autoFocus className="h-8" />
-            <Button size="sm" type="submit">OK</Button>
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              autoFocus
+              className="h-8"
+            />
+            <Button size="sm" type="submit">
+              OK
+            </Button>
           </form>
         ) : (
-          <button className="flex flex-1 items-center gap-2 text-left" onClick={onToggle} aria-expanded={open}>
+          <button
+            className="flex flex-1 items-center gap-2 text-left"
+            onClick={onToggle}
+            aria-expanded={open}
+          >
             <ChevronDown className={`size-4 transition-transform ${open ? "" : "-rotate-90"}`} />
             <span className="font-semibold">{room.name}</span>
             <span className="text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
@@ -546,7 +911,13 @@ function RoomCard({
         )}
         {!renaming && (
           <>
-            <Button variant="ghost" size="icon" className="size-7" aria-label="Renomear ambiente" onClick={() => setRenaming(true)}>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              aria-label="Renomear ambiente"
+              onClick={() => setRenaming(true)}
+            >
               <Pencil className="size-3.5" />
             </Button>
             <Button
@@ -554,7 +925,9 @@ function RoomCard({
               size="icon"
               className="size-7"
               aria-label="Remover ambiente"
-              onClick={() => window.confirm(`Remover "${room.name}" e tudo que foi marcado nele?`) && onRemove()}
+              onClick={() =>
+                window.confirm(`Remover "${room.name}" e tudo que foi marcado nele?`) && onRemove()
+              }
             >
               <Trash2 className="size-3.5" />
             </Button>
@@ -563,21 +936,34 @@ function RoomCard({
       </div>
 
       {open && (
-        <div className="flex flex-col gap-4 border-t p-3" style={{ borderColor: "var(--stayo-border)" }}>
+        <div
+          className="flex flex-col gap-4 border-t p-3"
+          style={{ borderColor: "var(--stayo-border)" }}
+        >
           {hasInstall(room.kind) && (
             <div>
-              <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--stayo-ink-muted)" }}>
+              <h4
+                className="mb-1 text-xs font-semibold uppercase tracking-wide"
+                style={{ color: "var(--stayo-ink-muted)" }}
+              >
                 Equipamentos e instalações
               </h4>
               <p className="mb-2 text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
-                O que você preencher aqui vale para todos os ambientes; ajuste em cada um se for diferente.
+                O que você preencher aqui vale para todos os ambientes; ajuste em cada um se for
+                diferente.
               </p>
               <datalist id={`fornecedores-${room.id}`}>
-                {catalog.map((c) => <option key={c} value={c} />)}
+                {catalog.map((c) => (
+                  <option key={c} value={c} />
+                ))}
               </datalist>
               <div className="flex flex-col gap-1.5">
                 {INSTALL_ROWS.map((row) => (
-                  <div key={row.key} className="grid items-center gap-2 rounded-lg border px-3 py-2 sm:grid-cols-[8rem_1fr_1fr]" style={{ borderColor: "var(--stayo-border)" }}>
+                  <div
+                    key={row.key}
+                    className="grid items-center gap-2 rounded-lg border px-3 py-2 sm:grid-cols-[8rem_1fr_1fr]"
+                    style={{ borderColor: "var(--stayo-border)" }}
+                  >
                     <span className="text-sm font-medium">{row.label}</span>
                     <Input
                       placeholder="Marca"
@@ -606,7 +992,10 @@ function RoomCard({
 
           {ROOM_SECTIONS[room.kind].map((s) => (
             <div key={s.title}>
-              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--stayo-ink-muted)" }}>
+              <h4
+                className="mb-2 text-xs font-semibold uppercase tracking-wide"
+                style={{ color: "var(--stayo-ink-muted)" }}
+              >
                 {s.title}
               </h4>
               <div className="flex flex-col gap-1.5">
@@ -623,29 +1012,39 @@ function RoomCard({
           />
 
           {room.suite && room.bath && (
-            <div className="flex flex-col gap-3 rounded-lg border-l-4 pl-3" style={{ borderColor: "var(--stayo-forest)" }}>
+            <div
+              className="flex flex-col gap-3 rounded-lg border-l-4 pl-3"
+              style={{ borderColor: "var(--stayo-forest)" }}
+            >
               <h4 className="text-sm font-semibold">Banheiro da suíte</h4>
               <CompanyPicker
                 label="Móveis do banheiro"
                 value={room.bath.furnitureSupplier ?? ""}
                 catalog={catalog}
-                onChange={(v) => onChange((r) => ({ ...r, bath: { ...r.bath!, furnitureSupplier: v || null } }))}
+                onChange={(v) =>
+                  onChange((r) => ({ ...r, bath: { ...r.bath!, furnitureSupplier: v || null } }))
+                }
                 onNew={onNewCompany}
               />
               <div className="flex flex-col gap-1.5">
-                {ROOM_SECTIONS.banheiro.flatMap((s) => s.items).map((def) => (
-                  <ItemRow
-                    key={def.key}
-                    def={def}
-                    items={room.bath!.items}
-                    setItem={(key, patch) =>
-                      onChange((r) => ({
-                        ...r,
-                        bath: { ...r.bath!, items: { ...r.bath!.items, [key]: { ...r.bath!.items[key], ...patch } } },
-                      }))
-                    }
-                  />
-                ))}
+                {ROOM_SECTIONS.banheiro
+                  .flatMap((s) => s.items)
+                  .map((def) => (
+                    <ItemRow
+                      key={def.key}
+                      def={def}
+                      items={room.bath!.items}
+                      setItem={(key, patch) =>
+                        onChange((r) => ({
+                          ...r,
+                          bath: {
+                            ...r.bath!,
+                            items: { ...r.bath!.items, [key]: { ...r.bath!.items[key], ...patch } },
+                          },
+                        }))
+                      }
+                    />
+                  ))}
               </div>
               <CustomItems
                 items={room.bath.custom}
@@ -665,53 +1064,209 @@ const INSTALL_TYPES: Record<InstallKey, string[]> = {
   moveis: ["Planejados", "Soltos", "Misto"],
 };
 
-function InstallationFields({ installKey, state, supplier, catalog, onType, onSupplier, onNewCompany }: { installKey: InstallKey; state: ItemState; supplier: string; catalog: string[]; onType: (value: string) => void; onSupplier: (value: string) => void; onNewCompany: (value: string) => Promise<void> }) {
-  const type = state.characteristics?.['installType'] ?? "";
-  return <div className="space-y-4">
-    <div className="space-y-1.5"><p className="text-sm text-muted-foreground">Tipo</p><div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Tipo">
-      {INSTALL_TYPES[installKey].map((option) => <Button key={option} type="button" className="h-11 px-3 text-xs" variant={type === option ? "default" : "outline"} role="radio" aria-checked={type === option} onClick={() => onType(type === option ? "" : option)}>{option}</Button>)}
-    </div></div>
-    <SupplierPicker label="Fornecedor" value={supplier} catalog={catalog} onChange={onSupplier} onNewCompany={onNewCompany} />
-  </div>;
+function InstallationFields({
+  installKey,
+  state,
+  supplier,
+  catalog,
+  onType,
+  onSupplier,
+  onNewCompany,
+}: {
+  installKey: InstallKey;
+  state: ItemState;
+  supplier: string;
+  catalog: string[];
+  onType: (value: string) => void;
+  onSupplier: (value: string) => void;
+  onNewCompany: (value: string) => Promise<void>;
+}) {
+  const type = state.characteristics?.["installType"] ?? "";
+  return (
+    <div className="space-y-4">
+      <div className="space-y-1.5">
+        <p className="text-sm text-muted-foreground">Tipo</p>
+        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Tipo">
+          {INSTALL_TYPES[installKey].map((option) => (
+            <Button
+              key={option}
+              type="button"
+              className="h-11 px-3 text-xs"
+              variant={type === option ? "default" : "outline"}
+              role="radio"
+              aria-checked={type === option}
+              onClick={() => onType(type === option ? "" : option)}
+            >
+              {option}
+            </Button>
+          ))}
+        </div>
+      </div>
+      <SupplierPicker
+        label="Fornecedor"
+        value={supplier}
+        catalog={catalog}
+        onChange={onSupplier}
+        onNewCompany={onNewCompany}
+      />
+    </div>
+  );
 }
 
-function SupplierPicker({ label, value, catalog, onChange, onNewCompany }: { label: string; value: string; catalog: string[]; onChange: (value: string) => void; onNewCompany: (value: string) => Promise<void> }) {
+function SupplierPicker({
+  label,
+  value,
+  catalog,
+  onChange,
+  onNewCompany,
+}: {
+  label: string;
+  value: string;
+  catalog: string[];
+  onChange: (value: string) => void;
+  onNewCompany: (value: string) => Promise<void>;
+}) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const term = query.trim().toLowerCase();
   const matches = catalog.filter((name) => !term || name.toLowerCase().includes(term)).slice(0, 6);
   const exact = catalog.some((name) => name.toLowerCase() === term);
-  const pick = (name: string) => { onChange(name); setQuery(""); setOpen(false); };
-  return <div className="space-y-1.5 text-sm">
-    <p className="text-muted-foreground">{label}</p>
-    {value && !open ? <div className="flex min-h-11 items-center justify-between gap-2 rounded-md border border-input px-3">
-      <span className="truncate font-medium text-foreground">{value}</span>
-      <span className="flex shrink-0 gap-1">
-        <Button type="button" variant="ghost" className="h-9 px-2 text-xs" onClick={() => setOpen(true)}>Trocar</Button>
-        <Button type="button" variant="ghost" className="h-9 w-9 p-0" aria-label="Remover fornecedor" onClick={() => onChange("")}><X className="size-4" /></Button>
-      </span>
-    </div> : <div className="space-y-1">
-      <Input className="h-11 text-sm" value={query} placeholder="Buscar fornecedor" aria-label={`${label} — buscar`} onFocus={() => setOpen(true)} onChange={(e) => { setQuery(e.target.value); setOpen(true); }} />
-      {open && <ul className="max-h-56 overflow-auto rounded-md border border-border bg-background" role="listbox" aria-label="Fornecedores cadastrados">
-        {matches.map((name) => <li key={name}><button type="button" role="option" aria-selected={name === value} className="flex min-h-11 w-full items-center px-3 text-left hover:bg-muted" onClick={() => pick(name)}>{name}</button></li>)}
-        {term && !exact && <li><button type="button" className="flex min-h-11 w-full items-center gap-2 px-3 text-left font-medium text-primary hover:bg-muted" onClick={() => { const name = query.trim(); void onNewCompany(name); pick(name); }}><Plus className="size-4" /> Novo fornecedor “{query.trim()}”</button></li>}
-        {!term && !matches.length && <li className="px-3 py-3 text-muted-foreground">Digite o nome para cadastrar</li>}
-      </ul>}
-    </div>}
-  </div>;
+  const pick = (name: string) => {
+    onChange(name);
+    setQuery("");
+    setOpen(false);
+  };
+  return (
+    <div className="space-y-1.5 text-sm">
+      <p className="text-muted-foreground">{label}</p>
+      {value && !open ? (
+        <div className="flex min-h-11 items-center justify-between gap-2 rounded-md border border-input px-3">
+          <span className="truncate font-medium text-foreground">{value}</span>
+          <span className="flex shrink-0 gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-9 px-2 text-xs"
+              onClick={() => setOpen(true)}
+            >
+              Trocar
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-9 w-9 p-0"
+              aria-label="Remover fornecedor"
+              onClick={() => onChange("")}
+            >
+              <X className="size-4" />
+            </Button>
+          </span>
+        </div>
+      ) : (
+        <div className="space-y-1">
+          <Input
+            className="h-11 text-sm"
+            value={query}
+            placeholder="Buscar fornecedor"
+            aria-label={`${label} — buscar`}
+            onFocus={() => setOpen(true)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setOpen(true);
+            }}
+          />
+          {open && (
+            <ul
+              className="max-h-56 overflow-auto rounded-md border border-border bg-background"
+              role="listbox"
+              aria-label="Fornecedores cadastrados"
+            >
+              {matches.map((name) => (
+                <li key={name}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={name === value}
+                    className="flex min-h-11 w-full items-center px-3 text-left hover:bg-muted"
+                    onClick={() => pick(name)}
+                  >
+                    {name}
+                  </button>
+                </li>
+              ))}
+              {term && !exact && (
+                <li>
+                  <button
+                    type="button"
+                    className="flex min-h-11 w-full items-center gap-2 px-3 text-left font-medium text-primary hover:bg-muted"
+                    onClick={() => {
+                      const name = query.trim();
+                      void onNewCompany(name);
+                      pick(name);
+                    }}
+                  >
+                    <Plus className="size-4" /> Novo fornecedor “{query.trim()}”
+                  </button>
+                </li>
+              )}
+              {!term && !matches.length && (
+                <li className="px-3 py-3 text-muted-foreground">Digite o nome para cadastrar</li>
+              )}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
-function CharacteristicFields({ name, state, onChange }: { name: string; state: ItemState; onChange: (patch: Partial<ItemState>) => void }) {
+function CharacteristicFields({
+  name,
+  state,
+  onChange,
+}: {
+  name: string;
+  state: ItemState;
+  onChange: (patch: Partial<ItemState>) => void;
+}) {
   const field = inventoryCharacteristic(name);
   if (!field) return null;
   const value = state.characteristics?.[field.key] ?? "";
-  const change = (next: string) => onChange({ characteristics: { ...state.characteristics, [field.key]: next } });
-  return <div className="space-y-2">
-    <p className="text-sm text-muted-foreground">{field.label}</p>
-    {field.options ? <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={field.label}>
-      {field.options.map((option) => <Button key={option} type="button" variant={value === option ? "default" : "outline"} role="radio" aria-checked={value === option} onClick={() => change(option)}>{option}</Button>)}
-    </div> : <Input type="number" min={1} step={1} aria-label={field.label} value={value} onChange={(e) => { const next = e.target.value; if (!next || (Number.isInteger(Number(next)) && Number(next) >= 1)) change(next); }} />}
-  </div>;
+  const change = (next: string) =>
+    onChange({ characteristics: { ...state.characteristics, [field.key]: next } });
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">{field.label}</p>
+      {field.options ? (
+        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={field.label}>
+          {field.options.map((option) => (
+            <Button
+              key={option}
+              type="button"
+              variant={value === option ? "default" : "outline"}
+              role="radio"
+              aria-checked={value === option}
+              onClick={() => change(option)}
+            >
+              {option}
+            </Button>
+          ))}
+        </div>
+      ) : (
+        <Input
+          type="number"
+          min={1}
+          step={1}
+          aria-label={field.label}
+          value={value}
+          onChange={(e) => {
+            const next = e.target.value;
+            if (!next || (Number.isInteger(Number(next)) && Number(next) >= 1)) change(next);
+          }}
+        />
+      )}
+    </div>
+  );
 }
 
 function ItemRow({
@@ -746,54 +1301,160 @@ function ItemRow({
   nested?: boolean;
 }) {
   const st = items[def.key] ?? {};
-  const mediaQuery = useQuery({ queryKey: ["inventory-reference-media"], queryFn: loadInventoryReferenceMedia, staleTime: 30 * 60_000, enabled: !!unified });
+  const mediaQuery = useQuery({
+    queryKey: ["inventory-reference-media"],
+    queryFn: loadInventoryReferenceMedia,
+    staleTime: 30 * 60_000,
+    enabled: !!unified,
+  });
   const media = inventoryReferenceFor(def.label, mediaQuery.data);
   const [details, setDetails] = useState(false);
   const on = fieldsOnly || !!st.on;
-  if (unified) return (
-    <InventoryRow name={def.label} image={media?.url} onOpen={() => setDetails(true)} testId="amenity-inventory-row" group={!!subNodes}
-      meta={subNodes ? `Grupo · ${Array.isArray(subNodes) ? subNodes.length : 0} itens` : installationSummary || summary(st, def) || (st.on === undefined ? "Ainda não respondido" : st.on ? "STAYO · Disponível" : "STAYO · Não disponível")}
-      actions={<>
-        <AnswerBtn kind="no" on={st.on === false} onClick={() => setItem(def.key, { on: false })} />
-        <AnswerBtn kind="yes" on={st.on === true} onClick={() => { setItem(def.key, { on: true }); if (extraFields) setDetails(true); }} />
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild><Button variant="ghost" className="inline-flex h-11 w-9 shrink-0 rounded-lg p-0 sm:inline-flex" aria-label={`Mais ações para ${def.label}`}><MoreHorizontal /></Button></DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => setDetails(true)}>Detalhes</DropdownMenuItem>
-            {onDuplicate && <DropdownMenuItem onSelect={() => { const name = window.prompt("Nome do novo item (só neste imóvel)", `${def.label} 2`)?.trim(); if (name) onDuplicate(name); }}>Duplicar e renomear</DropdownMenuItem>}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </>}
-    >
-      {subNodes && (
-        <ul className="col-span-full ml-2 list-none border-l border-border pl-2 sm:ml-7 sm:pl-3">
-                    {subNodes}
-        </ul>
-      )}
-      <InventoryDetailLayout open={details} onOpenChange={setDetails} name={def.label} media={media}>
-        <InventoryDetailFields values={{ name: def.label, quantity: st.qty == null ? "" : String(st.qty), brand: st.brand ?? "", condition: (st.characteristics?.['inventory_condition'] as InventoryCondition) || null, notes: st.notes ?? "" }} nameReadOnly={!onRename} hideQuantity={hideQuantity} brandSlot={brandSlot} onChange={(patch) => patch.name !== undefined && onRename ? (patch.name.trim() && onRename(patch.name)) : setItem(def.key, {
-          ...(patch.quantity !== undefined ? { qty: patch.quantity === "" ? null : Number(patch.quantity) } : {}),
-          ...(patch.brand !== undefined ? { brand: patch.brand } : {}),
-          ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
-          ...(patch.condition !== undefined ? { characteristics: { ...st.characteristics, inventory_condition: patch.condition ?? "" } } : {}),
-        })} extra={extraFields ?? <CharacteristicFields name={def.label} state={st} onChange={(patch) => setItem(def.key, patch)} />} />
-      </InventoryDetailLayout>
-    </InventoryRow>
-  );
+  if (unified)
+    return (
+      <InventoryRow
+        name={def.label}
+        image={media?.url}
+        onOpen={() => setDetails(true)}
+        testId="amenity-inventory-row"
+        group={!!subNodes}
+        meta={
+          subNodes
+            ? `Grupo · ${Array.isArray(subNodes) ? subNodes.length : 0} itens`
+            : installationSummary ||
+              summary(st, def) ||
+              (st.on === undefined
+                ? "Ainda não respondido"
+                : st.on
+                  ? "STAYO · Disponível"
+                  : "STAYO · Não disponível")
+        }
+        actions={
+          <>
+            <AnswerBtn
+              kind="no"
+              on={st.on === false}
+              onClick={() => setItem(def.key, { on: false })}
+            />
+            <AnswerBtn
+              kind="yes"
+              on={st.on === true}
+              onClick={() => {
+                setItem(def.key, { on: true });
+                if (extraFields) setDetails(true);
+              }}
+            />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  className="inline-flex h-11 w-9 shrink-0 rounded-lg p-0 sm:inline-flex"
+                  aria-label={`Mais ações para ${def.label}`}
+                >
+                  <MoreHorizontal />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => setDetails(true)}>Detalhes</DropdownMenuItem>
+                {onDuplicate && (
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      const name = window
+                        .prompt("Nome do novo item (só neste imóvel)", `${def.label} 2`)
+                        ?.trim();
+                      if (name) onDuplicate(name);
+                    }}
+                  >
+                    Duplicar e renomear
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        }
+      >
+        {subNodes && (
+          <ul className="col-span-full ml-2 list-none border-l border-border pl-2 sm:ml-7 sm:pl-3">
+            {subNodes}
+          </ul>
+        )}
+        <InventoryDetailLayout
+          open={details}
+          onOpenChange={setDetails}
+          name={def.label}
+          media={media}
+        >
+          <InventoryDetailFields
+            values={{
+              name: def.label,
+              quantity: st.qty == null ? "" : String(st.qty),
+              brand: st.brand ?? "",
+              condition:
+                (st.characteristics?.["inventory_condition"] as InventoryCondition) || null,
+              notes: st.notes ?? "",
+            }}
+            nameReadOnly={!onRename}
+            hideQuantity={hideQuantity}
+            brandSlot={brandSlot}
+            onChange={(patch) =>
+              patch.name !== undefined && onRename
+                ? patch.name.trim() && onRename(patch.name)
+                : setItem(def.key, {
+                    ...(patch.quantity !== undefined
+                      ? { qty: patch.quantity === "" ? null : Number(patch.quantity) }
+                      : {}),
+                    ...(patch.brand !== undefined ? { brand: patch.brand } : {}),
+                    ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+                    ...(patch.condition !== undefined
+                      ? {
+                          characteristics: {
+                            ...st.characteristics,
+                            inventory_condition: patch.condition ?? "",
+                          },
+                        }
+                      : {}),
+                  })
+            }
+            extra={
+              extraFields ?? (
+                <CharacteristicFields
+                  name={def.label}
+                  state={st}
+                  onChange={(patch) => setItem(def.key, patch)}
+                />
+              )
+            }
+          />
+        </InventoryDetailLayout>
+      </InventoryRow>
+    );
   return (
     <div
       className={fieldsOnly ? "space-y-3" : `rounded-lg border ${nested ? "bg-white" : ""}`}
-      style={{ borderColor: on ? "var(--stayo-forest)" : "var(--stayo-border)", backgroundColor: on && !nested ? "var(--stayo-bg)" : undefined }}
+      style={{
+        borderColor: on ? "var(--stayo-forest)" : "var(--stayo-border)",
+        backgroundColor: on && !nested ? "var(--stayo-bg)" : undefined,
+      }}
     >
-      {!fieldsOnly && <div className="flex min-h-11 items-center gap-3 px-3 py-2">
-        <Switch checked={on} onCheckedChange={(v) => setItem(def.key, { on: v })} aria-label={def.label} />
-        <span className="flex-1 text-sm font-medium">{def.label}</span>
-        {on && !def.sub && (
-          <button className="text-xs underline" style={{ color: "var(--stayo-ink-muted)" }} onClick={() => setDetails((d) => !d)}>
-            {details ? "Fechar" : summary(st, def) || "Detalhes"}
-          </button>
-        )}
-      </div>}
+      {!fieldsOnly && (
+        <div className="flex min-h-11 items-center gap-3 px-3 py-2">
+          <Switch
+            checked={on}
+            onCheckedChange={(v) => setItem(def.key, { on: v })}
+            aria-label={def.label}
+          />
+          <span className="flex-1 text-sm font-medium">{def.label}</span>
+          {on && !def.sub && (
+            <button
+              className="text-xs underline"
+              style={{ color: "var(--stayo-ink-muted)" }}
+              onClick={() => setDetails((d) => !d)}
+            >
+              {details ? "Fechar" : summary(st, def) || "Detalhes"}
+            </button>
+          )}
+        </div>
+      )}
 
       {on && def.options && (
         <div className="flex flex-wrap gap-2 px-3 pb-2">
@@ -803,7 +1464,10 @@ function ItemRow({
               <div
                 key={o}
                 className="flex items-center gap-1 rounded-full border px-1 py-0.5 text-sm"
-                style={{ borderColor: n ? "var(--stayo-forest)" : "var(--stayo-border)", backgroundColor: n ? "var(--stayo-forest-soft)" : "white" }}
+                style={{
+                  borderColor: n ? "var(--stayo-forest)" : "var(--stayo-border)",
+                  backgroundColor: n ? "var(--stayo-forest-soft)" : "white",
+                }}
               >
                 <button
                   className="px-2"
@@ -814,9 +1478,21 @@ function ItemRow({
                 </button>
                 {n > 0 && (
                   <>
-                    <button className="size-6 rounded-full" aria-label={`Menos ${o}`} onClick={() => setItem(def.key, { opts: { ...st.opts, [o]: n - 1 } })}>−</button>
+                    <button
+                      className="size-6 rounded-full"
+                      aria-label={`Menos ${o}`}
+                      onClick={() => setItem(def.key, { opts: { ...st.opts, [o]: n - 1 } })}
+                    >
+                      −
+                    </button>
                     <span className="w-4 text-center tabular-nums">{n}</span>
-                    <button className="size-6 rounded-full" aria-label={`Mais ${o}`} onClick={() => setItem(def.key, { opts: { ...st.opts, [o]: n + 1 } })}>+</button>
+                    <button
+                      className="size-6 rounded-full"
+                      aria-label={`Mais ${o}`}
+                      onClick={() => setItem(def.key, { opts: { ...st.opts, [o]: n + 1 } })}
+                    >
+                      +
+                    </button>
                   </>
                 )}
               </div>
@@ -838,7 +1514,13 @@ function ItemRow({
 
       {on && (details || fieldsOnly) && (
         <div className={fieldsOnly ? "grid gap-3" : "grid gap-2 px-3 pb-3 sm:grid-cols-3"}>
-          <div className="sm:col-span-full"><CharacteristicFields name={def.label} state={st} onChange={(patch) => setItem(def.key, patch)} /></div>
+          <div className="sm:col-span-full">
+            <CharacteristicFields
+              name={def.label}
+              state={st}
+              onChange={(patch) => setItem(def.key, patch)}
+            />
+          </div>
           {!def.options && (
             <Input
               type="number"
@@ -846,11 +1528,21 @@ function ItemRow({
               placeholder="Quantidade"
               aria-label="Quantidade"
               value={st.qty ?? ""}
-              onChange={(e) => setItem(def.key, { qty: e.target.value === "" ? null : Number(e.target.value) })}
+              onChange={(e) =>
+                setItem(def.key, { qty: e.target.value === "" ? null : Number(e.target.value) })
+              }
               className="h-9"
             />
           )}
-          {!hideBrand && <Input placeholder="Marca" aria-label="Marca" value={st.brand ?? ""} onChange={(e) => setItem(def.key, { brand: e.target.value })} className="h-9" />}
+          {!hideBrand && (
+            <Input
+              placeholder="Marca"
+              aria-label="Marca"
+              value={st.brand ?? ""}
+              onChange={(e) => setItem(def.key, { brand: e.target.value })}
+              className="h-9"
+            />
+          )}
           <Input
             placeholder="Observação"
             aria-label="Observação"
@@ -877,33 +1569,89 @@ function SubBtn({ kind, on, onClick }: { kind: "no" | "yes"; on: boolean; onClic
 }
 
 function summary(st: ItemState, def: ItemDef) {
-  return [!def.options && st.qty ? `${st.qty} un.` : "", st.brand, st.notes ? "obs." : ""].filter(Boolean).join(" · ");
+  return [!def.options && st.qty ? `${st.qty} un.` : "", st.brand, st.notes ? "obs." : ""]
+    .filter(Boolean)
+    .join(" · ");
 }
 
-function CustomItems({ items, onChange }: { items: CustomItem[]; onChange: (c: CustomItem[]) => void }) {
-  const set = (id: string, patch: Partial<CustomItem>) => onChange(items.map((i) => (i.id === id ? { ...i, ...patch } : i)));
+function CustomItems({
+  items,
+  onChange,
+}: {
+  items: CustomItem[];
+  onChange: (c: CustomItem[]) => void;
+}) {
+  const set = (id: string, patch: Partial<CustomItem>) =>
+    onChange(items.map((i) => (i.id === id ? { ...i, ...patch } : i)));
   return (
     <div>
       {items.length > 0 && (
-        <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--stayo-ink-muted)" }}>
+        <h4
+          className="mb-2 text-xs font-semibold uppercase tracking-wide"
+          style={{ color: "var(--stayo-ink-muted)" }}
+        >
           Outros itens
         </h4>
       )}
       <div className="flex flex-col gap-2">
         {items.map((i) => (
-          <div key={i.id} className="grid gap-2 rounded-lg border p-2 sm:grid-cols-[2fr_80px_1fr_1fr_1.5fr_auto]" style={{ borderColor: "var(--stayo-border)" }}>
-            <Input placeholder="Nome do item" value={i.name} onChange={(e) => set(i.id, { name: e.target.value })} className="h-9" />
-            <Input type="number" min={0} placeholder="Qtd" value={i.qty ?? ""} onChange={(e) => set(i.id, { qty: e.target.value === "" ? null : Number(e.target.value) })} className="h-9" />
-            <Input placeholder="Marca" value={i.brand ?? ""} onChange={(e) => set(i.id, { brand: e.target.value })} className="h-9" />
-            <Input placeholder="Fornecedor" value={i.supplier ?? ""} onChange={(e) => set(i.id, { supplier: e.target.value })} className="h-9" />
-            <Input placeholder="Observação" value={i.notes ?? ""} onChange={(e) => set(i.id, { notes: e.target.value })} className="h-9" />
-            <Button variant="ghost" size="icon" className="size-9" aria-label="Remover item" onClick={() => onChange(items.filter((x) => x.id !== i.id))}>
+          <div
+            key={i.id}
+            className="grid gap-2 rounded-lg border p-2 sm:grid-cols-[2fr_80px_1fr_1fr_1.5fr_auto]"
+            style={{ borderColor: "var(--stayo-border)" }}
+          >
+            <Input
+              placeholder="Nome do item"
+              value={i.name}
+              onChange={(e) => set(i.id, { name: e.target.value })}
+              className="h-9"
+            />
+            <Input
+              type="number"
+              min={0}
+              placeholder="Qtd"
+              value={i.qty ?? ""}
+              onChange={(e) =>
+                set(i.id, { qty: e.target.value === "" ? null : Number(e.target.value) })
+              }
+              className="h-9"
+            />
+            <Input
+              placeholder="Marca"
+              value={i.brand ?? ""}
+              onChange={(e) => set(i.id, { brand: e.target.value })}
+              className="h-9"
+            />
+            <Input
+              placeholder="Fornecedor"
+              value={i.supplier ?? ""}
+              onChange={(e) => set(i.id, { supplier: e.target.value })}
+              className="h-9"
+            />
+            <Input
+              placeholder="Observação"
+              value={i.notes ?? ""}
+              onChange={(e) => set(i.id, { notes: e.target.value })}
+              className="h-9"
+            />
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-9"
+              aria-label="Remover item"
+              onClick={() => onChange(items.filter((x) => x.id !== i.id))}
+            >
               <X className="size-4" />
             </Button>
           </div>
         ))}
       </div>
-      <Button variant="outline" size="sm" className="mt-2" onClick={() => onChange([...items, { id: uid(), name: "", on: true, qty: 1 }])}>
+      <Button
+        variant="outline"
+        size="sm"
+        className="mt-2"
+        onClick={() => onChange([...items, { id: uid(), name: "", on: true, qty: 1 }])}
+      >
         <Plus /> Adicionar outro item
       </Button>
     </div>
@@ -941,20 +1689,34 @@ function CompanyPicker({
             setText("");
           }}
         >
-          <Input autoFocus placeholder="Nome da empresa" value={text} onChange={(e) => setText(e.target.value)} className="h-9 bg-white" />
-          <Button size="sm" type="submit">Salvar</Button>
-          <Button size="sm" variant="ghost" type="button" onClick={() => setOther(false)}>Cancelar</Button>
+          <Input
+            autoFocus
+            placeholder="Nome da empresa"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            className="h-9 bg-white"
+          />
+          <Button size="sm" type="submit">
+            Salvar
+          </Button>
+          <Button size="sm" variant="ghost" type="button" onClick={() => setOther(false)}>
+            Cancelar
+          </Button>
         </form>
       ) : (
         <select
           className="h-9 w-full rounded-md border bg-white px-2 text-sm"
           style={{ borderColor: "var(--stayo-border)" }}
           value={value}
-          onChange={(e) => (e.target.value === "__other" ? setOther(true) : onChange(e.target.value))}
+          onChange={(e) =>
+            e.target.value === "__other" ? setOther(true) : onChange(e.target.value)
+          }
         >
           <option value="">Não informado</option>
           {options.map((c) => (
-            <option key={c} value={c}>{c}</option>
+            <option key={c} value={c}>
+              {c}
+            </option>
           ))}
           <option value="__other">+ Outra empresa…</option>
         </select>
@@ -963,9 +1725,24 @@ function CompanyPicker({
   );
 }
 
-function AddRoom({ onAdd, bedroomsCount }: { onAdd: (k: RoomKind, name: string) => void; bedroomsCount: number }) {
+function AddRoom({
+  onAdd,
+  bedroomsCount,
+}: {
+  onAdd: (k: RoomKind, name: string) => void;
+  bedroomsCount: number;
+}) {
   const [open, setOpen] = useState(false);
-  const kinds: RoomKind[] = ["quarto", "banheiro", "lavabo", "sala", "cozinha", "servico", "externa", "outro"];
+  const kinds: RoomKind[] = [
+    "quarto",
+    "banheiro",
+    "lavabo",
+    "sala",
+    "cozinha",
+    "servico",
+    "externa",
+    "outro",
+  ];
   if (!open)
     return (
       <Button variant="outline" onClick={() => setOpen(true)}>
@@ -973,36 +1750,60 @@ function AddRoom({ onAdd, bedroomsCount }: { onAdd: (k: RoomKind, name: string) 
       </Button>
     );
   return (
-    <div className="flex flex-wrap gap-2 rounded-lg border p-3" style={{ borderColor: "var(--stayo-border)" }}>
+    <div
+      className="flex flex-wrap gap-2 rounded-lg border p-3"
+      style={{ borderColor: "var(--stayo-border)" }}
+    >
       {kinds.map((k) => (
         <Button
           key={k}
           size="sm"
           variant="outline"
           onClick={() => {
-            onAdd(k, k === "quarto" ? `Quarto ${String(bedroomsCount + 1).padStart(2, "0")}` : ROOM_KIND_LABEL[k]);
+            onAdd(
+              k,
+              k === "quarto"
+                ? `Quarto ${String(bedroomsCount + 1).padStart(2, "0")}`
+                : ROOM_KIND_LABEL[k],
+            );
             setOpen(false);
           }}
         >
           {ROOM_KIND_LABEL[k]}
         </Button>
       ))}
-      <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button>
+      <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+        Cancelar
+      </Button>
     </div>
   );
 }
 
-function CompositionBar({ value, onChange }: { value: Composition; onChange: (c: Composition) => void }) {
+function CompositionBar({
+  value,
+  onChange,
+}: {
+  value: Composition;
+  onChange: (c: Composition) => void;
+}) {
   const fields: [keyof Composition, string, number][] = [
     ["bedrooms", "Quartos", 1],
     ["bathrooms", "Banheiros", 1],
     ["lavatories", "Lavabos", 0],
   ];
   return (
-    <div className="grid gap-2 rounded-[var(--radius-card)] border bg-white p-3 sm:grid-cols-3" style={{ borderColor: "var(--stayo-border)" }}>
+    <div
+      className="grid gap-2 rounded-[var(--radius-card)] border bg-white p-3 sm:grid-cols-3"
+      style={{ borderColor: "var(--stayo-border)" }}
+    >
       {fields.map(([k, label, min]) => (
-        <div key={k} className="flex items-center justify-between gap-2 sm:flex-col sm:items-center sm:gap-1">
-          <span className="text-xs" style={{ color: "var(--stayo-ink-muted)" }}>{label}</span>
+        <div
+          key={k}
+          className="flex items-center justify-between gap-2 sm:flex-col sm:items-center sm:gap-1"
+        >
+          <span className="text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
+            {label}
+          </span>
           <div className="flex items-center gap-0.5">
             <Button
               variant="outline"

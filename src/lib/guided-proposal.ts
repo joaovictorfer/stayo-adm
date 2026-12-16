@@ -8,6 +8,9 @@ import type {
   ProposalDraftInput,
   ProposalItemOption,
 } from "../types/commercial-proposal";
+import { draftPricingIssue } from "./proposal-draft-pricing";
+import { resolvePricing } from "./proposal-pricing";
+import { roundCents } from "./money";
 
 const cleanScope = (scope: string[] | undefined) =>
   (scope ?? []).map((entry) => entry.trim()).filter(Boolean);
@@ -45,8 +48,10 @@ function optionFromItem(item: ProposalItem): ProposalItemOption {
     optional: false,
     templateKey: template?.key ?? null,
     details: item.details ?? template?.details ?? "",
-    scope: item.scope ?? template?.scope ?? [],
-    pricing: item.pricing ?? "fixed",
+    scope: [...(item.scope ?? template?.scope ?? [])],
+    pricing: resolvePricing(item),
+    paid: item.paid ?? false,
+    paidAt: item.paidAt ?? null,
   };
 }
 
@@ -80,16 +85,72 @@ export function includedProposalItems(options: ProposalItemOption[]): ProposalIt
         quantity,
         unitValue,
         discount,
-        total: Math.max(0, gross - discount),
+        total: roundCents(Math.max(0, gross - discount)),
         details: option.details?.trim() || null,
         scope: cleanScope(option.scope),
-        pricing: option.pricing ?? "fixed",
+        pricing: resolvePricing(option),
+        paid: option.paid ?? false,
+        paidAt: option.paidAt ?? null,
       };
     });
 }
 
 export function guidedProposalIssue(options: ProposalItemOption[]): string | null {
-  return includedProposalItems(options).length > 0 ? null : "Falta adicionar ao menos um serviço.";
+  if (!options.some((option) => option.included)) return "Falta adicionar ao menos um serviço.";
+  for (const option of options) {
+    const { description, quantity, unitValue, discount, paid, paidAt } = option;
+    if (!description.trim() || description.trim().length > 240)
+      return "Informe um serviço com até 240 caracteres.";
+    if (
+      ![quantity, unitValue, discount, quantity * unitValue].every(Number.isFinite) ||
+      quantity <= 0 ||
+      unitValue < 0 ||
+      discount < 0 ||
+      discount > roundCents(quantity * unitValue)
+    )
+      return `Revise quantidade, valor e desconto de “${description}”.`;
+    if (
+      paidAt &&
+      (!paid ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(paidAt) ||
+        !Number.isFinite(Date.parse(paidAt)) ||
+        new Date(paidAt).toISOString().slice(0, 10) !== paidAt)
+    )
+      return `Revise o pagamento de “${description}” na área Comercial.`;
+  }
+  return draftPricingIssue(options);
+}
+
+export interface GuidedDraftQueue {
+  source: CommercialProposalVersion | null;
+  pending: ProposalItemOption[] | null;
+  running: Promise<void> | null;
+}
+
+/** Mantém as edições feitas durante uma gravação e encadeia a revisão devolvida pela RPC. */
+export async function flushGuidedDraft(
+  queue: GuidedDraftQueue,
+  save: (
+    source: CommercialProposalVersion | null,
+    options: ProposalItemOption[],
+  ) => Promise<CommercialProposalVersion>,
+): Promise<void> {
+  if (queue.running) return queue.running;
+  const run = async () => {
+    while (queue.pending) {
+      const options = queue.pending;
+      const issue = guidedProposalIssue(options);
+      if (issue) throw new Error(issue);
+      queue.source = await save(queue.source, options);
+      if (queue.pending === options) queue.pending = null;
+    }
+  };
+  queue.running = run();
+  try {
+    await queue.running;
+  } finally {
+    queue.running = null;
+  }
 }
 
 export function buildGuidedDraftInput(input: {

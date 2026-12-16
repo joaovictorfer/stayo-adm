@@ -1,22 +1,21 @@
-/**
- * Autenticação real do time interno (Fase 17 — Supabase Auth).
- *
- * Só faz algo quando `isSupabaseConfigured()` for verdadeiro — sem
- * Supabase, `useAuthSession()` resolve para `"not_required"` (nenhum
- * gate, o app continua funcionando exatamente como antes, sobre o
- * adapter local — mesmo princípio de todo o resto do `AdminApiClient`).
- *
- * Autorização de verdade nunca vem daqui: este módulo só decide se
- * existe uma sessão e busca o `AdminProfile` associado para exibição —
- * quem decide o que cada papel pode fazer é sempre a RLS no banco
- * (`has_admin_role(...)`, ver docs/AUTH_AND_ROLES.md).
- */
-
+/** Sessão do time interno. O perfil governa a interface. A autorização permanece no servidor. */
 import type { Session } from "@supabase/supabase-js";
-import { createContext, createElement, useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { getSupabaseBrowserClient, isSupabaseConfigured } from "../api/supabase-client";
+import {
+  getSupabaseBrowserClient,
+  isLocalAdminSandbox,
+  isSupabaseConfigured,
+} from "../api/supabase-client";
+import { canAccessModule } from "../../config/navigation";
 import type { AdminProfile } from "../../types/admin";
 
 interface AdminProfileRow {
@@ -42,13 +41,15 @@ export async function signInWithPassword(email: string, password: string): Promi
 export async function signOut(): Promise<void> {
   const client = getSupabaseBrowserClient();
   if (!client) return;
-  await client.auth.signOut();
+  const { error } = await client.auth.signOut();
+  if (error) throw error;
 }
 
 export async function getCurrentSession(): Promise<Session | null> {
   const client = getSupabaseBrowserClient();
   if (!client) return null;
-  const { data } = await client.auth.getSession();
+  const { data, error } = await client.auth.getSession();
+  if (error) throw error;
   return data.session;
 }
 
@@ -66,11 +67,19 @@ export async function getAdminProfile(userId: string): Promise<AdminProfile | nu
   if (!client) return null;
   const { data, error } = await client
     .from("admin_profiles")
-    .select()
+    .select("id, full_name, role, active")
     .eq("id", userId)
     .maybeSingle<AdminProfileRow>();
   if (error) throw error;
-  return data ? profileFromRow(data) : null;
+  if (!data) return null;
+  if (
+    data.id !== userId ||
+    typeof data.active !== "boolean" ||
+    typeof data.full_name !== "string"
+  ) {
+    throw new Error("Não foi possível confirmar o perfil da equipe.");
+  }
+  return profileFromRow(data);
 }
 
 /**
@@ -94,6 +103,14 @@ export async function tryBootstrapFirstSuperAdmin(
   return profileFromRow(data);
 }
 
+/** A consulta direta à tabela seria filtrada por RLS. Só o sinal positivo da 0008 é válido. */
+export async function canBootstrapAdmin(): Promise<boolean> {
+  const client = getSupabaseBrowserClient();
+  if (!client) return false;
+  const { data, error } = await client.rpc("admin_profiles_is_empty");
+  return !error && data === true;
+}
+
 export async function signUp(
   email: string,
   password: string,
@@ -101,17 +118,26 @@ export async function signUp(
 ): Promise<{ session: Session | null; bootstrapped: boolean }> {
   const client = getSupabaseBrowserClient();
   if (!client) throw new Error("Supabase não configurado");
+  if (!(await canBootstrapAdmin())) throw new Error("O primeiro acesso não está disponível.");
   const { data, error } = await client.auth.signUp({ email, password });
   if (error) throw error;
   let bootstrapped = false;
-  if (data.user) {
+  if (data.session && data.user && data.session.user.id === data.user.id) {
     const profile = await tryBootstrapFirstSuperAdmin(data.user.id, fullName);
     bootstrapped = profile !== null;
   }
   return { session: data.session, bootstrapped };
 }
 
-export type AuthStatus = "loading" | "not_required" | "authenticated" | "unauthenticated";
+export type AuthStatus =
+  | "loading"
+  | "not_required"
+  | "authenticated"
+  | "unauthenticated"
+  | "error"
+  | "inactive"
+  | "missing_profile"
+  | "not_configured";
 
 export interface AuthState {
   status: AuthStatus;
@@ -130,7 +156,11 @@ const AuthSessionContext = createContext<AuthState | null>(null);
 export function AuthSessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [state, setState] = useState<AuthState>({
-    status: isSupabaseConfigured() ? "loading" : "not_required",
+    status: isSupabaseConfigured()
+      ? "loading"
+      : isLocalAdminSandbox()
+        ? "not_required"
+        : "not_configured",
     session: null,
     profile: null,
   });
@@ -141,6 +171,12 @@ export function AuthSessionProvider({ children }: { children: ReactNode }) {
     let lastToken: string | null | undefined;
     let lastUserId: string | null | undefined;
     let revision = 0;
+    let lastRole: AdminProfile["role"] | undefined;
+    const clearCache = () => {
+      void queryClient.cancelQueries();
+      queryClient.clear();
+      lastRole = undefined;
+    };
 
     const apply = async (session: Session | null) => {
       const token = session?.access_token ?? null;
@@ -149,8 +185,7 @@ export function AuthSessionProvider({ children }: { children: ReactNode }) {
       const currentRevision = ++revision;
       const userId = session?.user.id ?? null;
       if (lastUserId !== undefined && userId !== lastUserId) {
-        void queryClient.cancelQueries();
-        queryClient.clear();
+        clearCache();
         setState({ status: session ? "loading" : "unauthenticated", session: null, profile: null });
       }
       lastUserId = userId;
@@ -158,11 +193,36 @@ export function AuthSessionProvider({ children }: { children: ReactNode }) {
         if (!cancelled) setState({ status: "unauthenticated", session: null, profile: null });
         return;
       }
-      const profile = await getAdminProfile(session.user.id).catch(() => null);
-      if (!cancelled && revision === currentRevision) setState({ status: "authenticated", session, profile });
+      try {
+        const profile = await getAdminProfile(session.user.id);
+        if (cancelled || revision !== currentRevision) return;
+        const status =
+          !profile || !canAccessModule("dashboard", profile.role)
+            ? "missing_profile"
+            : !profile.active
+              ? "inactive"
+              : "authenticated";
+        const allowed = status === "authenticated" ? profile : null;
+        if (lastRole && lastRole !== allowed?.role) clearCache();
+        lastRole = allowed?.role;
+        setState({ status, session, profile: allowed });
+      } catch {
+        if (cancelled || revision !== currentRevision) return;
+        if (lastRole) clearCache();
+        setState({ status: "error", session, profile: null });
+      }
     };
 
-    void getCurrentSession().then(apply);
+    // Uma notificação mais recente prevalece sobre a leitura inicial atrasada.
+    void getCurrentSession().then(
+      (session) => {
+        if (revision === 0) void apply(session);
+      },
+      () => {
+        if (!cancelled && revision === 0)
+          setState({ status: "error", session: null, profile: null });
+      },
+    );
     const unsubscribe = onAuthStateChange((session) => {
       // Avoid network reads inside the auth client's callback lock.
       queueMicrotask(() => void apply(session));

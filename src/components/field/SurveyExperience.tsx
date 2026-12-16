@@ -11,7 +11,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { StayoLogo, stayoLogoUrl } from "@/components/brand/StayoLogo";
+import { StayoLogo } from "@/components/brand/StayoLogo";
+import { stayoLogoUrl } from "@/components/brand/stayo-logo";
 import { inventoryRooms, inventoryConditionLabel, surveyConditions } from "@/lib/guided-inventory";
 import { generatedInventoryImage } from "@/lib/inventory-generated-media";
 import {
@@ -36,7 +37,8 @@ import {
 type Photo = { id: string; itemId: string; url: string };
 const BRAND_SPECIAL = ["N/A", "Não identificada"];
 const roomLabel = (k: string) => inventoryRooms.find((r) => r.key === k)?.label ?? k;
-const roomKey = (item: SurveyItem) => item.roomKey ?? (["quartos", "banheiros"].includes(item.room) ? item.category : item.room);
+const roomKey = (item: SurveyItem) =>
+  item.roomKey ?? (["quartos", "banheiros"].includes(item.room) ? item.category : item.room);
 
 export function SurveyExperience({
   token,
@@ -56,17 +58,20 @@ export function SurveyExperience({
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const pendingItems = useRef<Record<string, SurveyItem>>({});
   const chain = useRef(Promise.resolve());
-  const persist = (entry: SurveyItem) => {
-    chain.current = chain.current.then(async () => {
-      try {
-        await saveSurveyItem(token, entry);
-        if (pendingItems.current[entry.id] === entry) delete pendingItems.current[entry.id];
-        setSaving(Object.keys(pendingItems.current).length ? "saving" : "saved");
-      } catch {
-        setSaving("error");
-      }
-    });
-  };
+  const persist = useCallback(
+    (entry: SurveyItem) => {
+      chain.current = chain.current.then(async () => {
+        try {
+          await saveSurveyItem(token, entry);
+          if (pendingItems.current[entry.id] === entry) delete pendingItems.current[entry.id];
+          setSaving(Object.keys(pendingItems.current).length ? "saving" : "saved");
+        } catch {
+          setSaving("error");
+        }
+      });
+    },
+    [token],
+  );
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
       if (Object.keys(pendingItems.current).length) e.preventDefault();
@@ -117,7 +122,7 @@ export function SurveyExperience({
         return next;
       });
     },
-    [index, token],
+    [index, persist],
   );
 
   if (error)
@@ -178,9 +183,7 @@ export function SurveyExperience({
         </Button>
         {!embedded && <StayoLogo variant="white" className="h-6 w-auto" />}
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
-          <p className="truncate text-sm font-semibold leading-tight">
-            {data.implementation.name}
-          </p>
+          <p className="truncate text-sm font-semibold leading-tight">{data.implementation.name}</p>
           <p className="shrink-0 text-[11px] opacity-75">
             {answered}/{items.length}
           </p>

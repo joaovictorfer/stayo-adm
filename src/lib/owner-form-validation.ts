@@ -223,7 +223,9 @@ export const MARITAL_STATUS_OPTIONS = [
 ] as const;
 
 export function validateMaritalStatus(value: string | null | undefined): string | undefined {
-  return MARITAL_STATUS_OPTIONS.some((option) => option.value === value) ? undefined : "Informe o estado civil.";
+  return MARITAL_STATUS_OPTIONS.some((option) => option.value === value)
+    ? undefined
+    : "Informe o estado civil.";
 }
 
 export function validateProfession(value: string | null | undefined): string | undefined {

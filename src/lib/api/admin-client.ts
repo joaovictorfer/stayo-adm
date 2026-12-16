@@ -14,6 +14,7 @@
  * até aqui.
  */
 
+import { readPortfolioPages } from "./portfolio-pages";
 import type { AuditEvent, AuditLogEntry, AuditLogInput } from "../../types/audit";
 import type {
   CommercialTerm,
@@ -1078,7 +1079,8 @@ function ownerOnboardingFromDraft(
     propertyCondominiumLinked: value["propertyCondominiumLinked"] === true,
     propertyUnit: text("propertyUnit"),
     propertyParkingBox: text("propertyParkingBox"),
-    propertyLavatories: typeof value["propertyLavatories"] === "number" ? value["propertyLavatories"] : null,
+    propertyLavatories:
+      typeof value["propertyLavatories"] === "number" ? value["propertyLavatories"] : null,
     propertyBedrooms:
       typeof value["propertyBedrooms"] === "number" ? value["propertyBedrooms"] : null,
     propertySuites: typeof value["propertySuites"] === "number" ? value["propertySuites"] : null,
@@ -1161,10 +1163,18 @@ export function createSupabaseAdminApiClient(): AdminApiClient {
   const owners: AdminApiClient["owners"] = {
     list: async (params) => {
       const supabase = client();
-      let query = supabase.from("owner_records").select().order("name");
-      if (params?.q) query = query.or(`name.ilike.%${params.q}%,phone.ilike.%${params.q}%`);
-      const { data, error } = await query.returns<OwnerRecordRow[]>();
-      if (error) throw error;
+      const data = await readPortfolioPages<OwnerRecordRow>((from, to) => {
+        let query = supabase
+          .from("owner_records")
+          .select(
+            "id,name,phone,email,document,lifecycle_status,core_owner_id,created_at,updated_at",
+            { count: "exact" },
+          )
+          .order("name")
+          .order("id");
+        if (params?.q) query = query.or(`name.ilike.%${params.q}%,phone.ilike.%${params.q}%`);
+        return query.range(from, to).returns<OwnerRecordRow[]>();
+      });
       return data.map(ownerFromRow);
     },
     get: async (id) => {
@@ -1256,11 +1266,16 @@ export function createSupabaseAdminApiClient(): AdminApiClient {
 
   const condominiums: AdminApiClient["condominiums"] = {
     list: async (query) => {
-      let request = client().from("admin_condominiums").select("*").order("name").limit(500);
-      if (query?.trim()) request = request.ilike("name", `%${query.trim()}%`);
-      const { data, error } = await request;
-      if (error) throw error;
-      return (data ?? []).map(condominiumFromRow);
+      const rows = await readPortfolioPages((from, to) => {
+        let request = client()
+          .from("admin_condominiums")
+          .select("*", { count: "exact" })
+          .order("name")
+          .order("id");
+        if (query?.trim()) request = request.ilike("name", `%${query.trim()}%`);
+        return request.range(from, to);
+      });
+      return rows.map(condominiumFromRow);
     },
     get: async (id) => {
       const { data, error } = await client()
@@ -1672,7 +1687,9 @@ export function createSupabaseAdminApiClient(): AdminApiClient {
               .maybeSingle(),
             client()
               .from("owner_onboarding_people")
-              .select("position,role,person_type,full_name,document,email,phone,marital_status,profession")
+              .select(
+                "position,role,person_type,full_name,document,email,phone,marital_status,profession",
+              )
               .eq("implementation_id", implementationId)
               .order("position", { ascending: true }),
           ]);
@@ -1713,7 +1730,19 @@ export function createSupabaseAdminApiClient(): AdminApiClient {
               const max = rows.reduce((m, r) => Math.max(m, r.position ?? 0), -1);
               return Array.from({ length: max + 1 }, (_, i) => {
                 const r = rows.find((x) => x.position === i);
-                return r ?? { position: i, role: i === 0 ? "proprietario" : "coproprietario", person_type: "pf", full_name: "", document: "", email: "", phone: "", marital_status: null, profession: null };
+                return (
+                  r ?? {
+                    position: i,
+                    role: i === 0 ? "proprietario" : "coproprietario",
+                    person_type: "pf",
+                    full_name: "",
+                    document: "",
+                    email: "",
+                    phone: "",
+                    marital_status: null,
+                    profession: null,
+                  }
+                );
               });
             })().map((person) => ({
               role: person.role,

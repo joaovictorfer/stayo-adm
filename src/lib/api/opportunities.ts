@@ -66,12 +66,11 @@ export async function findOpportunityContactDuplicates(
   const { data, error } = await client().rpc("admin_find_owner_phone_duplicates", {
     p_phone: normalized,
   });
-  if (error) {
-    if (migrationPending(error)) return [];
-    throw new Error(error.message || "Não foi possível verificar contatos existentes.");
+  if (error || !Array.isArray(data)) {
+    throw new Error("Não foi possível verificar contatos existentes.");
   }
 
-  return ((data ?? []) as DuplicateRow[]).map((row) => ({
+  return (data as DuplicateRow[]).map((row) => ({
     id: row.id,
     name: row.name,
     phone: row.phone,

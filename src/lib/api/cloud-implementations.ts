@@ -1,3 +1,4 @@
+import { readPortfolioPages } from "./portfolio-pages";
 import { getSupabaseBrowserClient } from "./supabase-client";
 import type { CoreApiClient, Page } from "./core-client";
 import type {
@@ -20,7 +21,12 @@ function projectFromRow(row: Record<string, unknown>): ImplementationProject {
     id: String(row["id"]),
     code: String(row["code"]),
     status: row["status"] as ImplementationStatus,
-    operationalStatus: row["operational_status"] === 'operacao' ? 'operacao' : row["operational_status"] === 'implantacao' ? 'implantacao' : 'nao_classificado',
+    operationalStatus:
+      row["operational_status"] === "operacao"
+        ? "operacao"
+        : row["operational_status"] === "implantacao"
+          ? "implantacao"
+          : "nao_classificado",
     ownerId: (row["owner_id"] as string | null) ?? null,
     ownerName: owner?.name ?? null,
     ownerPhone: owner?.phone ?? null,
@@ -77,14 +83,16 @@ const projectSelection = "*,owner_records(name,phone)";
 export function createCloudImplementationApi(): ImplementationApi {
   return {
     list: async (params): Promise<Page<ImplementationProject>> => {
-      let query = client()
-        .from("implementation_projects")
-        .select(projectSelection)
-        .order("created_at", { ascending: false });
-      if (params?.status) query = query.eq("status", params.status as ImplementationStatus);
-      const { data, error } = await query;
-      if (error) throw error;
-      return { data: (data ?? []).map((row) => projectFromRow(row)), nextCursor: null };
+      const rows = await readPortfolioPages((from, to) => {
+        let query = client()
+          .from("implementation_projects")
+          .select(projectSelection, { count: "exact" })
+          .order("created_at", { ascending: false })
+          .order("id");
+        if (params?.status) query = query.eq("status", params.status as ImplementationStatus);
+        return query.range(from, to);
+      });
+      return { data: rows.map(projectFromRow), nextCursor: null };
     },
     get: async (id) => {
       const { data, error } = await client()

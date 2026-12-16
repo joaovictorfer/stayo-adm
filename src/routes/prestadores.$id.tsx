@@ -1,3 +1,4 @@
+import { CoreReader } from "@/components/admin/CoreReader";
 import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useMemo } from "react";
@@ -28,7 +29,11 @@ export const Route = createFileRoute("/prestadores/$id")({
       { property: "og:description", content: "Dados de um prestador de serviço Stayo." },
     ],
   }),
-  component: ProviderDetailPage,
+  component: () => (
+    <CoreReader source="serviceProviders">
+      <ProviderDetailPage />
+    </CoreReader>
+  ),
 });
 
 function ProviderDetailPage() {

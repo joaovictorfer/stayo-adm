@@ -1,20 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { ArrowLeft, ChevronRight, Pencil } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 
 import { AdminSection, AdminStatusBadge } from "@/components/admin/AdminPrimitives";
+import { CondominiumForm } from "@/components/condominios/CondominiumForm";
 import {
-  CondominiumForm,
   formFromCondominium,
   inputFromForm,
   type CondominiumFormValues,
-} from "@/components/condominios/CondominiumForm";
+} from "@/lib/condominium-form";
 import { DetailSkeleton, ErrorRows, NotFoundPanel } from "@/components/data/ListStates";
 import { Button } from "@/components/ui/button";
 import { CondominiumCoverPanel } from "@/components/implantacao/CoverPicker";
-import { adminApi, adminCondominiumQuery, implementationsListQuery } from "@/lib/api/queries";
+import {
+  useCondominiumAccess,
+  useCondominiumProperties,
+} from "@/components/condominios/useCondominiumProperties";
+import { adminApi, adminCondominiumQuery } from "@/lib/api/queries";
 import { statusLabels } from "@/lib/implementation-status";
 import type { AdminCondominium } from "@/types/admin";
 
@@ -22,9 +26,9 @@ export const Route = createFileRoute("/condominios/$id")({
   head: () => ({
     meta: [
       { title: "Condomínio — Stayo Admin" },
-      { name: "description", content: "Ficha do condomínio e apartamentos vinculados." },
+      { name: "description", content: "Ficha do condomínio e imóveis vinculados." },
       { property: "og:title", content: "Condomínio — Stayo Admin" },
-      { property: "og:description", content: "Ficha do condomínio e apartamentos vinculados." },
+      { property: "og:description", content: "Ficha do condomínio e imóveis vinculados." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -34,6 +38,7 @@ export const Route = createFileRoute("/condominios/$id")({
 
 function CondominiumDetailPage() {
   const { id } = Route.useParams();
+  const { canManage } = useCondominiumAccess();
   const query = useQuery(adminCondominiumQuery(id));
   const condo = query.data;
   const [editing, setEditing] = useState(false);
@@ -56,12 +61,12 @@ function CondominiumDetailPage() {
   });
 
   const startEdit = () => {
-    if (!condo) return;
+    if (!canManage || !condo) return;
     setValues(formFromCondominium(condo));
     setEditing(true);
   };
   const save = () => {
-    if (!values) return;
+    if (!canManage || !values) return;
     if (!values.name.trim()) {
       setNameError("Informe o nome do condomínio.");
       return;
@@ -88,7 +93,8 @@ function CondominiumDetailPage() {
             {condo.status === "complete" ? "Completo" : "Pendente"}
           </AdminStatusBadge>
         )}
-        {condo &&
+        {canManage &&
+          condo &&
           (editing ? (
             <div className="flex gap-2">
               <Button variant="outline" onClick={() => setEditing(false)}>
@@ -114,16 +120,18 @@ function CondominiumDetailPage() {
       ) : (
         <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
           <AdminSection title="Dados do condomínio" className="admin-panel p-4">
-            {editing && values ? (
+            {canManage && editing && values ? (
               <CondominiumForm values={values} onChange={setValues} nameError={nameError} />
             ) : (
               <ReadView condo={condo} />
             )}
           </AdminSection>
-          <AdminSection title="Foto do condomínio" className="admin-panel p-4">
-            <CondominiumCoverPanel condominiumId={condo.id} condominiumName={condo.name} />
-          </AdminSection>
-          <LinkedApartments condominiumId={condo.id} />
+          {canManage && (
+            <AdminSection title="Foto do condomínio" className="admin-panel p-4">
+              <CondominiumCoverPanel condominiumId={condo.id} condominiumName={condo.name} />
+            </AdminSection>
+          )}
+          <LinkedProperties condominiumId={condo.id} />
         </div>
       )}
     </div>
@@ -161,36 +169,39 @@ function ReadView({ condo }: { condo: AdminCondominium }) {
   );
 }
 
-function LinkedApartments({ condominiumId }: { condominiumId: string }) {
-  const impls = useQuery(implementationsListQuery());
-  const linked = useMemo(
-    () => (impls.data?.data ?? []).filter((i) => i.condominiumId === condominiumId),
-    [impls.data, condominiumId],
-  );
+function LinkedProperties({ condominiumId }: { condominiumId: string }) {
+  const properties = useCondominiumProperties();
+  const linked = properties.data?.filter((item) => item.condominiumId === condominiumId) ?? [];
   return (
     <AdminSection
-      title="Apartamentos vinculados"
-      action={<span className="text-sm text-[var(--admin-muted)]">{linked.length}</span>}
+      title="Imóveis vinculados"
+      action={
+        <span className="text-sm text-[var(--admin-muted)]">
+          {properties.isSuccess ? linked.length : "—"}
+        </span>
+      }
       className="admin-panel p-4"
     >
-      {impls.isPending ? (
+      {properties.isError || properties.isPaused ? (
+        <ErrorRows onRetry={() => void properties.refetch()} />
+      ) : properties.isPending ? (
         <div className="admin-skeleton h-10 rounded" />
       ) : linked.length === 0 ? (
         <p className="py-6 text-center text-sm text-[var(--admin-muted)]">
-          Nenhum apartamento vinculado a este condomínio.
+          Nenhum imóvel vinculado disponível para consulta.
         </p>
       ) : (
         <ul className="divide-y divide-[var(--admin-border)]">
           {linked.map((i) => (
             <li key={i.id}>
               <Link
-                to="/implantacao/$id"
+                to={i.to}
                 params={{ id: i.id }}
                 className="flex items-center gap-3 py-2.5 text-sm"
               >
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium text-[var(--admin-text)]">
-                    {i.nickname ||
+                    {i.name ||
                       [i.tower && `Torre ${i.tower}`, i.unit && `Unidade ${i.unit}`]
                         .filter(Boolean)
                         .join(" · ") ||

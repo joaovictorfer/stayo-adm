@@ -1,7 +1,20 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { Bell, ClipboardList, CreditCard, DatabaseZap, HandCoins, Plug, Server, Smartphone, Users, Zap } from "lucide-react";
+import {
+  Bell,
+  ClipboardList,
+  ChevronRight,
+  DatabaseZap,
+  HandCoins,
+  Plug,
+  Server,
+  Smartphone,
+  Users,
+  Zap,
+} from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 
+import { useAuthSession } from "@/lib/auth/session";
+import { blockedSectionFor } from "@/config/navigation";
 import { AdminPageHeader } from "@/components/admin/AdminPrimitives";
 
 /** `to` vem de dados de configuração, então usamos o Link com tipagem solta. */
@@ -26,8 +39,6 @@ export const Route = createFileRoute("/configuracoes/")({
   component: SettingsPage,
 });
 
-const surface = { backgroundColor: "var(--stayo-surface)", borderColor: "var(--stayo-border)" };
-
 interface SettingsLink {
   icon: ComponentType<{ size?: number; className?: string }>;
   to: string;
@@ -35,24 +46,51 @@ interface SettingsLink {
   description: string;
 }
 
+const demos: SettingsLink[] = [
+  {
+    icon: Users,
+    to: "/configuracoes/equipe",
+    title: "Equipe",
+    description: "Usuários, papéis e escopos.",
+  },
+  {
+    icon: Bell,
+    to: "/configuracoes/alertas",
+    title: "Alertas",
+    description: "Regras de atenção para a equipe.",
+  },
+  {
+    icon: Zap,
+    to: "/configuracoes/automacoes",
+    title: "Automações",
+    description: "Mensagens e rotinas do STAYO APP.",
+  },
+  {
+    icon: Smartphone,
+    to: "/configuracoes/portal-staff",
+    title: "Portal Staff",
+    description: "Acesso da equipe de campo.",
+  },
+  {
+    icon: ClipboardList,
+    to: "/configuracoes/vistorias-prototipo",
+    title: "Vistorias (protótipo)",
+    description: "Modelos, ambientes e itens de vistoria — protótipo visual, sem persistência.",
+  },
+];
+
 const links: SettingsLink[] = [
-  { icon: CreditCard, to: "/configuracoes/integracoes", title: "Pagar.me", description: "Chave de teste, conexão segura e configuração das cobranças." },
-  { icon: Users, to: "/configuracoes/equipe", title: "Equipe", description: "Usuários, papéis e escopos (demonstração)." },
-  { icon: Bell, to: "/configuracoes/alertas", title: "Alertas", description: "Regras de atenção para a equipe (demonstração)." },
-  { icon: Zap, to: "/configuracoes/automacoes", title: "Automações", description: "Mensagens e rotinas do STAYO APP (demonstração)." },
-  { icon: Smartphone, to: "/configuracoes/portal-staff", title: "Portal Staff", description: "Acesso da equipe de campo (demonstração)." },
   {
     icon: Server,
     to: "/configuracoes/stayo-core",
     title: "Stayo Core",
-    description: "Status da API, aplicativos, scopes, webhooks e logs.",
+    description: "Conexão e diagnóstico da API Central.",
   },
   {
     icon: Plug,
     to: "/configuracoes/integracoes",
-    title: "Integrações",
-    description:
-      "Pagar.me e referência das integrações externas do STAYO.APP.",
+    title: "Integrações e Pagar.me",
+    description: "Configuração das cobranças e integrações com o STAYO APP.",
   },
   {
     icon: ClipboardList,
@@ -74,47 +112,50 @@ const links: SettingsLink[] = [
     description: "Recomendações reutilizáveis do Guia de Utensílios aplicadas às implantações.",
   },
   {
-    icon: ClipboardList,
-    to: "/configuracoes/vistorias-prototipo",
-    title: "Vistorias (protótipo)",
-    description: "Modelos, ambientes e itens de vistoria — protótipo visual, sem persistência.",
-  },
-  {
     icon: DatabaseZap,
-    to: "/configuracoes/migracao",
+    to: "/painel-migracao",
     title: "Migração de dados",
-    description: "Mapa de todo dado hoje em localStorage e o status da migração para o Supabase.",
+    description: "Conferência dos dados importados e complementos pendentes.",
   },
 ];
 
 function SettingsPage() {
-  return (
-    <>
-      <AdminPageHeader eyebrow="Sistema" title="Configurações" description="Integrações, equipe, regras e dados do Admin." />
-      <div className="mt-5" />
-      <div className="grid gap-3 sm:grid-cols-2">
-        {links.map((l) => (
-          <DynamicLink
-            key={l.title}
-            to={l.to}
-            className="admin-panel flex items-start gap-3 p-4 transition hover:-translate-y-0.5"
-            style={{ ...surface, color: "var(--stayo-ink)" }}
-          >
-            <span
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-              style={{ backgroundColor: "var(--stayo-forest-soft)", color: "var(--stayo-forest)" }}
+  const auth = useAuthSession();
+  const role = auth.status === "not_required" ? "super_admin" : auth.profile?.role;
+  function renderLinks(items: SettingsLink[]) {
+    return (
+      <div className="admin-panel divide-y divide-[var(--admin-border)]">
+        {items
+          .filter((item) => !blockedSectionFor(item.to, role))
+          .map((item) => (
+            <DynamicLink
+              key={item.to}
+              to={item.to}
+              className="flex items-center gap-3 p-4 hover:bg-[var(--admin-surface-subtle)]"
             >
-              <l.icon size={18} />
-            </span>
-            <div>
-              <p style={{ fontFamily: "var(--stayo-font-display)" }}>{l.title}</p>
-              <p className="mt-1 text-sm" style={{ color: "var(--stayo-ink-muted)" }}>
-                {l.description}
-              </p>
-            </div>
-          </DynamicLink>
-        ))}
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[var(--admin-info-soft)] text-[var(--admin-primary)]">
+                <item.icon size={18} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-sm font-semibold">{item.title}</h2>
+                <p className="mt-0.5 text-xs text-[var(--admin-muted)]">{item.description}</p>
+              </div>
+              <ChevronRight className="size-4 shrink-0 text-[var(--admin-muted)]" aria-hidden />
+            </DynamicLink>
+          ))}
       </div>
-    </>
+    );
+  }
+  return (
+    <div className="max-w-4xl">
+      <AdminPageHeader title="Configurações" />
+      {renderLinks(links)}
+      <details className="mt-5">
+        <summary className="cursor-pointer py-3 text-sm font-medium text-[var(--admin-muted)]">
+          Demonstrações sem efeito na operação
+        </summary>
+        {renderLinks(demos)}
+      </details>
+    </div>
   );
 }

@@ -1,3 +1,4 @@
+import { CoreReader } from "@/components/admin/CoreReader";
 import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { FileText, FileWarning } from "lucide-react";
@@ -29,7 +30,11 @@ export const Route = createFileRoute("/contratos/")({
       },
     ],
   }),
-  component: ContractsPage,
+  component: () => (
+    <CoreReader source="contracts">
+      <ContractsPage />
+    </CoreReader>
+  ),
 });
 
 function ContractsPage() {

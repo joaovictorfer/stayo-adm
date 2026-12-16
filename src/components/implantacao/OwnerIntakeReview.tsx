@@ -169,8 +169,8 @@ export function OwnerIntakeReview({
         Coleta comercial inicial
       </h2>
       <p className="mt-1 text-xs text-[var(--stayo-ink-muted)]">
-         Contato e características iniciais, sem CPF ou participantes. Para os dados do contrato,
-         use o “Link de acesso do proprietário”. Nada entra na ficha sem aprovação.
+        Contato e características iniciais, sem CPF ou participantes. Para os dados do contrato, use
+        o “Link de acesso do proprietário”. Nada entra na ficha sem aprovação.
       </p>
 
       {/* Link */}
@@ -288,23 +288,39 @@ export function OwnerIntakeReview({
             {FIELDS.map(({ key, label }) => {
               const received = sub.data[key];
               const current = official?.[key];
-              const differs = received !== undefined && received !== "" && norm(received) !== norm(current);
+              const differs =
+                received !== undefined && received !== "" && norm(received) !== norm(current);
               return (
-                <div key={key} className="rounded-[var(--radius-card)] border border-[var(--stayo-border)] bg-[var(--stayo-surface)] p-3 text-sm">
+                <div
+                  key={key}
+                  className="rounded-[var(--radius-card)] border border-[var(--stayo-border)] bg-[var(--stayo-surface)] p-3 text-sm"
+                >
                   <p className="text-xs font-medium text-[var(--stayo-ink-muted)]">{label}</p>
                   <dl className="mt-2 grid grid-cols-2 gap-3">
                     <div className="min-w-0">
-                      <dt className="text-[10px] uppercase text-[var(--stayo-ink-muted)]">Recebido</dt>
-                      <dd className={`break-words ${differs ? "font-semibold text-[var(--stayo-ink)]" : ""}`}>
+                      <dt className="text-[10px] uppercase text-[var(--stayo-ink-muted)]">
+                        Recebido
+                      </dt>
+                      <dd
+                        className={`break-words ${differs ? "font-semibold text-[var(--stayo-ink)]" : ""}`}
+                      >
                         {show(key, received)}
                       </dd>
                     </div>
                     <div className="min-w-0">
-                      <dt className="text-[10px] uppercase text-[var(--stayo-ink-muted)]">Atual na ficha</dt>
-                      <dd className="break-words text-[var(--stayo-ink-muted)]">{officialQ.isPending ? "…" : show(key, current)}</dd>
+                      <dt className="text-[10px] uppercase text-[var(--stayo-ink-muted)]">
+                        Atual na ficha
+                      </dt>
+                      <dd className="break-words text-[var(--stayo-ink-muted)]">
+                        {officialQ.isPending ? "…" : show(key, current)}
+                      </dd>
                     </div>
                   </dl>
-                  {differs && <span className="mt-2 block text-[10px] font-medium text-[var(--stayo-warning)]">Informação diferente</span>}
+                  {differs && (
+                    <span className="mt-2 block text-[10px] font-medium text-[var(--stayo-warning)]">
+                      Informação diferente
+                    </span>
+                  )}
                 </div>
               );
             })}

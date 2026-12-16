@@ -43,7 +43,13 @@ export interface OwnerSubmission {
   updatedAt: string;
 }
 export interface OwnerInventory {
-  implementation: { id: string; code: string; nickname: string | null; condominiumName: string | null; unit: string | null };
+  implementation: {
+    id: string;
+    code: string;
+    nickname: string | null;
+    condominiumName: string | null;
+    unit: string | null;
+  };
   items: OwnerInventoryItem[];
   submissions: OwnerSubmission[];
 }
@@ -51,14 +57,20 @@ export interface OwnerInventory {
 export const ownerInventoryQuery = (implementationId: string) => ({
   queryKey: ["owner-inventory", implementationId] as const,
   queryFn: async (): Promise<OwnerInventory> => {
-    const { data, error } = await supabase.rpc("owner_inventory_resolve", { p_implementation_id: implementationId });
+    const { data, error } = await supabase.rpc("owner_inventory_resolve", {
+      p_implementation_id: implementationId,
+    });
     if (error) throw error;
     return data as unknown as OwnerInventory;
   },
   retry: 1,
 });
 
-export async function ownerSubmitInventory(implementationId: string, itemId: string | null, proposal: OwnerProposal) {
+export async function ownerSubmitInventory(
+  implementationId: string,
+  itemId: string | null,
+  proposal: OwnerProposal,
+) {
   const { error } = await supabase.rpc("owner_inventory_submit", {
     p_implementation_id: implementationId,
     p_item_id: itemId as string,
@@ -87,7 +99,9 @@ export const inventorySubmissionsQuery = (implementationId: string) => ({
   queryFn: async (): Promise<InventorySubmissionRow[]> => {
     const { data, error } = await supabase
       .from("implementation_inventory_submissions")
-      .select("id, item_id, kind, proposed, previous, status, owner_message, decision_internal_note, decided_at, created_at, updated_at")
+      .select(
+        "id, item_id, kind, proposed, previous, status, owner_message, decision_internal_note, decided_at, created_at, updated_at",
+      )
       .eq("implementation_id", implementationId)
       .order("updated_at", { ascending: false });
     if (error) throw error;

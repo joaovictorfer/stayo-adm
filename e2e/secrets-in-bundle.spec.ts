@@ -33,21 +33,32 @@ function collectTextFiles(dir: string, out: string[] = []): string[] {
     const full = join(dir, entry);
     const st = statSync(full);
     if (st.isDirectory()) collectTextFiles(full, out);
-    else if (/\.(js|mjs|cjs|css|html|json)$/.test(entry)) out.push(full);
+    else if (/\.(js|mjs|cjs|css|html|json|map)$/.test(entry)) out.push(full);
   }
   return out;
 }
 
-test("build de produção nunca inclui service_role ou outro segredo", () => {
+test("build de produção não inclui segredos nem a identificação da testemunha da minuta", () => {
   execSync("bun run build", { cwd: process.cwd(), stdio: "pipe" });
 
   const publicDir = join(process.cwd(), ".output", "public");
   const files = collectTextFiles(publicDir);
   expect(files.length).toBeGreaterThan(0);
 
+  // Procurar os campos do modelo sem copiá-los para fixtures ou mensagens de erro.
+  const { paragraphs } = JSON.parse(readFileSync("src/lib/contract-template-map.json", "utf8"));
+  const name = paragraphs["175"].slice("Nome: ".length);
+  const cpf = paragraphs["177"].slice("CPF: ".length);
+  const identifiers: string[] = [name.toLowerCase(), cpf, cpf.replace(/\D/g, "")];
+  expect(identifiers.every((value) => value.length > 0)).toBe(true);
+
   const offenders: string[] = [];
   for (const file of files) {
     const content = readFileSync(file, "utf8");
+    const normalized = content.toLowerCase();
+    if (identifiers.some((value) => normalized.includes(value))) {
+      offenders.push(`${file} contém dados pessoais da minuta`);
+    }
     for (const pattern of FORBIDDEN_PATTERNS) {
       if (pattern.test(content)) offenders.push(`${file} matches ${pattern}`);
     }

@@ -21,7 +21,12 @@ const aliases: Record<string, string> = {
 
 export function amenityDisplayKey(name: string): string {
   const plain = name.split(" · ").at(-1) ?? name;
-  const key = plain.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  const key = plain
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
   return aliases[key] ?? key;
 }
 

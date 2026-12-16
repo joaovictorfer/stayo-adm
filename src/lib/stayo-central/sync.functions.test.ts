@@ -25,61 +25,199 @@ let localRows: Record<string, unknown>[] = [];
 let lastDelete: ReturnType<typeof vi.fn> | null = null;
 
 async function sync(titular: Record<string, unknown>, existing = true, statementOk = true) {
-  const deleteRow = vi.fn(() => ({ eq: vi.fn(async () => ({ error: null })) }));
+  const scopedWrite = () => ({
+    match: vi.fn(() => ({ select: () => ({ single: async () => ({ error: null }) }) })),
+  });
+  const deleteRow = vi.fn(scopedWrite);
   lastDelete = deleteRow;
-  const writes = { update: vi.fn((_row: Record<string, unknown>) => ({ eq: vi.fn(async () => ({ error: null })) })), insert: vi.fn(async (_row: Record<string, unknown>) => ({ error: null })) };
+  const writes = {
+    update: vi.fn((_row: Record<string, unknown>) => scopedWrite()),
+    insert: vi.fn(async (_row: Record<string, unknown>) => ({ error: null })),
+  };
+  const rows = [
+    ...(existing
+      ? [
+          {
+            id: "r-valid",
+            implementation_id: projectId,
+            checkin_date: "2026-10-07",
+            central_reservation_id: reservationId,
+            payout_flow: "platform_auto",
+            owner_direct_cents: 0,
+          },
+        ]
+      : []),
+    ...localRows,
+  ];
   const supabase = {
     rpc: vi.fn(async () => ({ data: true, error: null })),
     from: (table: string) => {
-      if (table === "implementation_projects") return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: projectId, core_property_id: propertyId }, error: null }) }) }) };
-      if (table === "implementation_contract_conditions") return { select: () => ({ eq: () => ({ limit: () => ({ maybeSingle: async () => ({ data: { payout_mode: "platform_auto" } }) }) }) }) };
-      if (table === "payout_transfers" || table === "op_tasks") return { select: () => ({ eq: () => ({ limit: async () => ({ data: [], error: null }) }) }) };
-      return { ...writes, delete: deleteRow, select: () => ({ eq: () => ({ limit: async () => ({ data: [...(existing ? [{ id: "r-valid", implementation_id: projectId, checkin_date: "2026-10-07", central_reservation_id: reservationId, payout_flow: "platform_auto", owner_direct_cents: 0 }] : []), ...localRows] }) }) }) };
+      if (table === "implementation_projects")
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: { id: projectId, core_property_id: propertyId },
+                error: null,
+              }),
+            }),
+          }),
+        };
+      if (table === "implementation_contract_conditions")
+        return {
+          select: () => ({
+            eq: () => ({
+              limit: () => ({
+                maybeSingle: async () => ({ data: { payout_mode: "platform_auto" } }),
+              }),
+            }),
+          }),
+        };
+      if (table === "payout_transfers" || table === "op_tasks")
+        return {
+          select: () => ({
+            eq: () => ({ limit: async () => ({ data: [], count: 0, error: null }) }),
+          }),
+        };
+      return {
+        ...writes,
+        delete: deleteRow,
+        select: () => ({ eq: () => ({ limit: async () => ({ data: rows, count: rows.length }) }) }),
+      };
     },
   };
-  mocks.get.mockImplementation(async (path: string) => path.endsWith("/statement")
-    ? { ok: statementOk, data: { data: { reservation: { id: reservationId }, property: { id: propertyId }, titular_guest: { identity: { version: 1, source: "reservation", source_id: reservationId }, document_visibility: "sensitive_scope", document_status: "valid_cpf", document: syntheticCpf, ...titular }, finance: { status: "available", gross: { cents: 250000 }, cleaning: { cents: 30000 }, platform_fee: { cents: 0 } } } } }
-    : path.includes("/finance/receivables/") ? { ok: false, kind: "unavailable", status: 503 }
-    : { ok: true, data: { data: { items: [{ id: reservationId, property_id: propertyId, status: "confirmed", channel: "airbnb", guest_name: "Titular sintético", checkin_date: "2026-10-07", checkout_date: "2026-10-15" }], page: { has_more: false } } } });
+  const active = {
+    id: reservationId,
+    property_id: propertyId,
+    status: "confirmed",
+    is_block: false,
+    channel: "airbnb",
+    guest_name: "Titular sintético",
+    checkin_date: "2026-10-07",
+    checkout_date: "2026-10-15",
+  };
+  const items = [
+    active,
+    ...localRows.map((r) => ({ ...active, id: r["central_reservation_id"], status: "cancelled" })),
+  ];
+  mocks.get.mockImplementation(async (path: string) =>
+    path.endsWith("/statement")
+      ? {
+          ok: statementOk,
+          data: {
+            data: {
+              reservation: { id: reservationId },
+              property: { id: propertyId },
+              titular_guest: {
+                identity: { version: 1, source: "reservation", source_id: reservationId },
+                document_visibility: "sensitive_scope",
+                document_status: "valid_cpf",
+                document: syntheticCpf,
+                ...titular,
+              },
+              finance: {
+                status: "available",
+                gross: { cents: 250000 },
+                cleaning: { cents: 30000 },
+                platform_fee: { cents: 0 },
+              },
+            },
+          },
+        }
+      : path.includes("/finance/receivables/")
+        ? { ok: false, kind: "unavailable", status: 503 }
+        : {
+            ok: true,
+            data: {
+              data: {
+                items,
+                page: { has_more: false, next_cursor: null, count: items.length, limit: 100 },
+              },
+            },
+          },
+  );
   const handler = syncCentralReservations as unknown as (input: unknown) => Promise<unknown>;
-  await handler({ context: { supabase, userId: "synthetic-admin" }, data: { implementationId: projectId, month: "2026-10" } });
-  return (existing ? writes.update : writes.insert).mock.calls[0]?.[0] as Record<string, unknown> | undefined;
+  await handler({
+    context: { supabase, userId: "synthetic-admin" },
+    data: { implementationId: projectId, month: "2026-10" },
+  });
+  return (existing ? writes.update : writes.insert).mock.calls[0]?.[0] as
+    Record<string, unknown> | undefined;
 }
 
 describe("Central reservation CPF import", () => {
-  beforeEach(() => { localRows = []; vi.clearAllMocks(); vi.stubEnv("STAYO_API_TOKEN", "synthetic-test-token"); });
+  beforeEach(() => {
+    localRows = [];
+    vi.clearAllMocks();
+    vi.stubEnv("STAYO_API_TOKEN", "synthetic-test-token");
+  });
 
   it("updates an existing reservation with the resolved titular CPF", async () => {
-    expect(await sync({ status: "resolved", name: "Titular sintético", cpf: syntheticCpf })).toMatchObject({ guest_cpf: "52998224725", gross_cents: 250000, cleaning_cents: 30000 });
+    expect(
+      await sync({ status: "resolved", name: "Titular sintético", cpf: syntheticCpf }),
+    ).toMatchObject({ guest_cpf: "52998224725", gross_cents: 250000, cleaning_cents: 30000 });
   });
 
   it("marks missing individual payment instead of retaining a real-looking zero", async () => {
-    expect(await sync({ status: "resolved" }, false)).toMatchObject({ owner_direct_cents: 0, missing_amounts: expect.arrayContaining(["owner_direct", "legacy_unreconciled"]) });
+    expect(await sync({ status: "resolved" }, false)).toMatchObject({
+      owner_direct_cents: 0,
+      missing_amounts: expect.arrayContaining(["owner_direct", "legacy_unreconciled"]),
+    });
   });
 
   it("imports the titular CPF on new reservations without changing payout routing", async () => {
-    expect(await sync({ status: "resolved", name: "Titular sintético", cpf: syntheticCpf }, false)).toMatchObject({ guest_name: "Titular sintético", guest_cpf: "52998224725", guest_document: null, payout_flow: "platform_auto" });
+    expect(
+      await sync({ status: "resolved", name: "Titular sintético", cpf: syntheticCpf }, false),
+    ).toMatchObject({
+      guest_name: "Titular sintético",
+      guest_cpf: "52998224725",
+      guest_document: null,
+      payout_flow: "platform_auto",
+    });
   });
 
-  it.each([{}, { status: "resolved", cpf: null }, { status: "resolved", cpf: "" }, { status: "ambiguous", cpf: syntheticCpf }, { status: "missing", cpf: syntheticCpf }, { status: "resolved", cpf: "00000000000" }])("does not erase a saved CPF for unavailable or invalid titular data: %j", async (titular) => {
+  it.each([
+    {},
+    { status: "resolved", cpf: null },
+    { status: "resolved", cpf: "" },
+    { status: "ambiguous", cpf: syntheticCpf },
+    { status: "missing", cpf: syntheticCpf },
+    { status: "resolved", cpf: "00000000000" },
+  ])("does not erase a saved CPF for unavailable or invalid titular data: %j", async (titular) => {
     expect(await sync(titular)).not.toHaveProperty("guest_cpf");
   });
 
   it("preserves a saved CPF when the provider statement request fails", async () => {
-    expect(await sync({ status: "resolved", cpf: syntheticCpf }, true, false)).not.toHaveProperty("guest_cpf");
+    expect(await sync({ status: "resolved", cpf: syntheticCpf }, true, false)).not.toHaveProperty(
+      "guest_cpf",
+    );
   });
-  it("removes imported reservations no longer valid in the Guide, keeping manually adjusted ones", async () => {
+  it("removes explicitly cancelled reservations in the Guide, keeping manually adjusted ones", async () => {
     localRows = [
-      { id: "r-valid", central_reservation_id: reservationId, manual_amounts: [], checkin_date: "2026-10-07" },
-      { id: "r-cancelled", central_reservation_id: "cancelled-id", manual_amounts: [], checkin_date: "2026-10-07" },
-      { id: "r-manual", central_reservation_id: "moved-id", manual_amounts: ["gross"], checkin_date: "2026-10-07" },
+      {
+        id: "r-cancelled",
+        central_reservation_id: "44444444-4444-4444-8444-444444444444",
+        manual_amounts: [],
+        checkin_date: "2026-10-07",
+      },
+      {
+        id: "r-manual",
+        central_reservation_id: "55555555-5555-4555-8555-555555555555",
+        manual_amounts: ["gross"],
+        checkin_date: "2026-10-07",
+      },
     ];
     await sync({});
     expect(lastDelete).toHaveBeenCalledTimes(1);
     const result = lastDelete?.mock.results[0];
     expect(result).toBeDefined();
-    const eq = result?.value.eq;
-    expect(eq).toHaveBeenCalledWith("id", "r-cancelled");
+    expect(result?.value.match).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "r-cancelled",
+        implementation_id: projectId,
+        central_reservation_id: "44444444-4444-4444-8444-444444444444",
+      }),
+    );
   });
 });
 

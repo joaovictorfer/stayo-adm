@@ -4,13 +4,31 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Copy, ExternalLink, Send } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "../ui/button";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "../ui/alert-dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "../ui/alert-dialog";
 import { Field } from "../data/ListStates";
-import { adminApi, ownerOnboardingLinkQuery, ownerOnboardingSubmissionQuery } from "../../lib/api/queries";
+import {
+  adminApi,
+  ownerOnboardingLinkQuery,
+  ownerOnboardingSubmissionQuery,
+} from "../../lib/api/queries";
 import { commercialProposalsApi } from "../../lib/api/commercial-proposals";
+import { currentPublishedProposal } from "../../lib/journey-states";
 import { countsInDefinedTotal } from "../../lib/proposal-pricing";
 import { maskDocument, maskPixKey } from "../../lib/owner-form-validation";
-import { ownerOnboardingLinkStatus, type OwnerOnboardingLinkStatus } from "../../types/owner-onboarding";
+import {
+  ownerOnboardingLinkStatus,
+  type OwnerOnboardingLinkStatus,
+} from "../../types/owner-onboarding";
 import type { CommercialProposalVersion } from "../../types/commercial-proposal";
 import type { EntityId } from "../../types/core";
 
@@ -28,7 +46,12 @@ function ProposalGate({
   hasDraftChanges: boolean;
 }) {
   const navigate = useNavigate();
-  const goToConditions = () => void navigate({ to: "/implantacao/$id", params: { id: implementationId }, search: { secao: "proposta" } });
+  const goToConditions = () =>
+    void navigate({
+      to: "/implantacao/$id",
+      params: { id: implementationId },
+      search: { secao: "proposta" },
+    });
   void implementationId;
   const box = "rounded-[var(--radius-control)] border p-3 text-sm";
   if (pending)
@@ -54,8 +77,8 @@ function ProposalGate({
           Falta publicar as condições comerciais
         </p>
         <p className="mt-1 text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
-          A oportunidade continua em rascunho. Para enviar o link de acesso ao proprietário, revise e publique
-          as condições; é a versão publicada que o proprietário verá no link.
+          A oportunidade continua em rascunho. Para enviar o link de acesso ao proprietário, revise
+          e publique as condições; é a versão publicada que o proprietário verá no link.
         </p>
         <Button size="sm" variant="outline" className="mt-2 min-h-10" onClick={goToConditions}>
           Revisar e publicar condições
@@ -71,8 +94,8 @@ function ProposalGate({
   return (
     <div className={box} style={{ borderColor: "var(--stayo-border)" }}>
       <p className="font-medium" style={{ color: "var(--stayo-ink)" }}>
-        Proposta disponível para o proprietário
-        {published.status === "accepted" ? " (já confirmada)" : ""}
+        Proposta v{published.version} disponível para o proprietário
+        {published.status === "accepted" ? " (aceite comercial registrado)" : ""}
       </p>
       <p className="mt-1 text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
         Publicada em{" "}
@@ -83,13 +106,14 @@ function ProposalGate({
               timeZone: "America/Sao_Paulo",
             })
           : "—"}{" "}
-        · {(published.snapshot?.items ?? published.items).length} {(published.snapshot?.items ?? published.items).length === 1 ? "serviço" : "serviços"} · valor definido{" "}
-        {fixedTotal.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+        · {(published.snapshot?.items ?? published.items).length}{" "}
+        {(published.snapshot?.items ?? published.items).length === 1 ? "serviço" : "serviços"} ·
+        valor definido {fixedTotal.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
       </p>
       {hasDraftChanges && (
         <p className="mt-1 text-xs" style={{ color: "var(--stayo-warning)" }}>
-          Há alterações que ainda não aparecem no link. Use “Salvar condições” na aba Comercial para
-          publicá-las.
+          Há alterações em rascunho que ainda não aparecem no link. Revise a proposta na aba
+          Comercial antes de publicar.
         </p>
       )}
       <Button variant="link" size="sm" className="mt-1 px-0" onClick={goToConditions}>
@@ -142,7 +166,7 @@ export function OwnerPortalPanel({
   const status = link ? ownerOnboardingLinkStatus(link) : null;
   const tokenQuery = useQuery({
     queryKey: ["owner-onboarding", "link-token", link?.id],
-    queryFn: () => link ? adminApi.ownerOnboarding.getLinkToken(link.id) : Promise.resolve(null),
+    queryFn: () => (link ? adminApi.ownerOnboarding.getLinkToken(link.id) : Promise.resolve(null)),
     enabled: Boolean(link && status === "ativo"),
     staleTime: 60_000,
   });
@@ -216,9 +240,7 @@ export function OwnerPortalPanel({
     queryFn: () => commercialProposalsApi.list(implementationId),
   });
   const versions = proposalsQuery.data ?? [];
-  const published = versions
-    .filter((v) => v.status === "published" || v.status === "accepted")
-    .sort((a, b) => b.version - a.version)[0];
+  const published = proposalsQuery.isSuccess ? currentPublishedProposal(versions) : null;
   const hasDraftChanges = versions.some(
     (v) => v.status === "draft" && (!published || v.updatedAt > (published.publishedAt ?? "")),
   );
@@ -226,7 +248,13 @@ export function OwnerPortalPanel({
 
   const submission = submissionQuery.data;
   const fmt = (iso: string | null | undefined) =>
-    iso ? new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" }) : null;
+    iso
+      ? new Date(iso).toLocaleString("pt-BR", {
+          dateStyle: "short",
+          timeStyle: "short",
+          timeZone: "America/Sao_Paulo",
+        })
+      : null;
 
   const steps: { label: string; done: boolean; detail: string }[] = [
     {
@@ -268,7 +296,11 @@ export function OwnerPortalPanel({
   return (
     <section
       aria-labelledby="owner-link-title"
-      className={compact ? "min-w-0 text-[var(--stayo-navy)]" : "rounded-[var(--radius-card)] border-2 bg-white p-4 shadow-sm sm:p-5"}
+      className={
+        compact
+          ? "min-w-0 text-[var(--stayo-navy)]"
+          : "rounded-[var(--radius-card)] border-2 bg-white p-4 shadow-sm sm:p-5"
+      }
       style={compact ? undefined : { borderColor: "var(--stayo-forest)" }}
     >
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
@@ -276,9 +308,12 @@ export function OwnerPortalPanel({
           <h2
             id="owner-link-title"
             className="text-base font-semibold"
-            style={{ fontFamily: compact ? "Outfit, sans-serif" : "var(--stayo-font-display)", color: "var(--stayo-navy)" }}
+            style={{
+              fontFamily: compact ? "Outfit, sans-serif" : "var(--stayo-font-display)",
+              color: "var(--stayo-navy)",
+            }}
           >
-             {status === "usado" ? "Portal do proprietário" : "Link de acesso do proprietário"}
+            {status === "usado" ? "Portal do proprietário" : "Link de acesso do proprietário"}
           </h2>
           <p className="mt-0.5 text-xs" style={{ color: "var(--stayo-ink-muted)" }}>
             {linkQuery.isPending ? "Verificando link…" : statusDetail}
@@ -290,7 +325,20 @@ export function OwnerPortalPanel({
       </div>
 
       <div className="mt-4">
-        {needsNewLink && <ProposalGate implementationId={implementationId} pending={proposalsQuery.isPending} error={proposalsQuery.isError} published={published ?? null} hasDraftChanges={hasDraftChanges} />}
+        {needsNewLink && (
+          <ProposalGate
+            implementationId={implementationId}
+            pending={proposalsQuery.isPending}
+            error={proposalsQuery.isError}
+            published={published ?? null}
+            hasDraftChanges={hasDraftChanges}
+          />
+        )}
+        {status !== "usado" && proposalsQuery.isError && (
+          <Button variant="link" size="sm" onClick={() => void proposalsQuery.refetch()}>
+            Conferir proposta novamente
+          </Button>
+        )}
         {linkQuery.isError ? (
           <p className="text-sm text-[var(--stayo-danger)]">
             Não foi possível verificar o link agora.{" "}
@@ -301,7 +349,12 @@ export function OwnerPortalPanel({
         ) : linkQuery.isPending || (status === "ativo" && tokenQuery.isPending) ? (
           <div className="h-11 animate-pulse rounded-[var(--radius-control)] bg-[var(--stayo-surface-muted,#f1efe9)]" />
         ) : tokenQuery.isError ? (
-          <p role="alert" className="text-sm text-destructive">Não foi possível recuperar o link. <Button variant="link" size="sm" onClick={() => void tokenQuery.refetch()}>Tentar novamente</Button></p>
+          <p role="alert" className="text-sm text-destructive">
+            Não foi possível recuperar o link.{" "}
+            <Button variant="link" size="sm" onClick={() => void tokenQuery.refetch()}>
+              Tentar novamente
+            </Button>
+          </p>
         ) : needsNewLink ? (
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm" style={{ color: "var(--stayo-ink-muted)" }}>
@@ -311,25 +364,36 @@ export function OwnerPortalPanel({
             </p>
             <Button
               onClick={() => createLink.mutate()}
-              disabled={createLink.isPending || proposalsQuery.isPending || proposalsQuery.isError || !canSend}
+              disabled={
+                createLink.isPending ||
+                proposalsQuery.isPending ||
+                proposalsQuery.isError ||
+                !canSend
+              }
               className="min-h-11"
             >
-               <Send /> {createLink.isPending ? "Gerando…" : "Gerar link de acesso"}
+              <Send /> {createLink.isPending ? "Gerando…" : "Gerar link de acesso"}
             </Button>
           </div>
         ) : ownerUrl ? (
           <>
-            {status !== "usado" && <ProposalGate
-              implementationId={implementationId}
-              pending={proposalsQuery.isPending}
-              error={proposalsQuery.isError}
-              published={published ?? null}
-              hasDraftChanges={hasDraftChanges}
-            />}
-            <div className={compact ? "mt-3 flex flex-wrap gap-2" : "mt-3 grid gap-2 sm:grid-cols-3"}>
+            {status !== "usado" && (
+              <ProposalGate
+                implementationId={implementationId}
+                pending={proposalsQuery.isPending}
+                error={proposalsQuery.isError}
+                published={published ?? null}
+                hasDraftChanges={hasDraftChanges}
+              />
+            )}
+            <div
+              className={compact ? "mt-3 flex flex-wrap gap-2" : "mt-3 grid gap-2 sm:grid-cols-3"}
+            >
               <Button
                 className="min-h-11"
-                disabled={!canSend || tokenQuery.isError || createLink.isPending || revokeLink.isPending}
+                disabled={
+                  !canSend || tokenQuery.isError || createLink.isPending || revokeLink.isPending
+                }
                 onClick={() => void copy(ownerUrl, "Link copiado")}
               >
                 <Copy /> Copiar link
@@ -337,94 +401,111 @@ export function OwnerPortalPanel({
               <Button
                 variant="outline"
                 className="min-h-11"
-                disabled={!canSend || tokenQuery.isError || createLink.isPending || revokeLink.isPending}
+                disabled={
+                  !canSend || tokenQuery.isError || createLink.isPending || revokeLink.isPending
+                }
                 onClick={() => void copy(message, "Mensagem copiada")}
               >
                 <Copy /> Copiar mensagem
               </Button>
-              <Button asChild variant="outline" className="min-h-11">
-                <a
-                  href={ownerUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="Abre a jornada real deste proprietário em nova aba"
-                >
-                   <ExternalLink /> {status === "usado" ? "Abrir Portal" : "Abrir jornada"}
-                </a>
+              <Button asChild={canSend} disabled={!canSend} variant="outline" className="min-h-11">
+                {canSend ? (
+                  <a
+                    href={ownerUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Abre a jornada real deste proprietário em nova aba"
+                  >
+                    <ExternalLink /> {status === "usado" ? "Abrir Portal" : "Abrir jornada"}
+                  </a>
+                ) : (
+                  "Abrir jornada"
+                )}
               </Button>
             </div>
-            <details className="mt-3">
-            {<summary className="cursor-pointer text-xs text-[var(--stayo-ink-muted)]">Ver mensagem para WhatsApp</summary>}
-            <div
-              className="mt-3 rounded-[var(--radius-control)] border p-3"
-              style={{ borderColor: "var(--stayo-border)" }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium" style={{ color: "var(--stayo-ink-muted)" }}>
-                  Mensagem do link de acesso (WhatsApp)
-                </span>
-                <Button variant="link" size="sm"
-                  onClick={() => setEditingMessage((v) => !v)}
+            {canSend && (
+              <details className="mt-3">
+                <summary className="cursor-pointer text-xs text-[var(--stayo-ink-muted)]">
+                  Ver mensagem para WhatsApp
+                </summary>
+                <div
+                  className="mt-3 rounded-[var(--radius-control)] border p-3"
+                  style={{ borderColor: "var(--stayo-border)" }}
                 >
-                  {editingMessage ? "Pronto" : "Editar"}
-                </Button>
-              </div>
-              {editingMessage ? (
-                <textarea
-                  value={message}
-                  onChange={(event) => setMessage(event.target.value)}
-                  rows={4}
-                  aria-label="Mensagem do link de acesso"
-                  className="mt-2 w-full rounded-[var(--radius-control)] border px-3 py-2 text-sm"
-                />
-              ) : (
-                <p className="mt-1 text-sm break-words" style={{ color: "var(--stayo-ink)" }}>
-                  {message}
-                </p>
-              )}
-              <p className="mt-2 text-[11px]" style={{ color: "var(--stayo-ink-muted)" }}>
-                Copiar não envia nada. Cole a mensagem no WhatsApp do proprietário.
-              </p>
-            </div>
-            </details>
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-xs font-medium"
+                      style={{ color: "var(--stayo-ink-muted)" }}
+                    >
+                      Mensagem do link de acesso (WhatsApp)
+                    </span>
+                    <Button variant="link" size="sm" onClick={() => setEditingMessage((v) => !v)}>
+                      {editingMessage ? "Pronto" : "Editar"}
+                    </Button>
+                  </div>
+                  {editingMessage ? (
+                    <textarea
+                      value={message}
+                      onChange={(event) => setMessage(event.target.value)}
+                      rows={4}
+                      aria-label="Mensagem do link de acesso"
+                      className="mt-2 w-full rounded-[var(--radius-control)] border px-3 py-2 text-sm"
+                    />
+                  ) : (
+                    <p className="mt-1 text-sm break-words" style={{ color: "var(--stayo-ink)" }}>
+                      {message}
+                    </p>
+                  )}
+                  <p className="mt-2 text-[11px]" style={{ color: "var(--stayo-ink-muted)" }}>
+                    Copiar não envia nada. Cole a mensagem no WhatsApp do proprietário.
+                  </p>
+                </div>
+              </details>
+            )}
           </>
         ) : null}
       </div>
 
-      {!compact && <ol
-        className="mt-4 grid grid-cols-2 gap-2 border-t pt-4 sm:grid-cols-4"
-        style={{ borderColor: "var(--stayo-border)" }}
-      >
-        {steps.map((step) => (
-          <li key={step.label} className="flex min-w-0 items-start gap-2">
-            {step.done ? (
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[var(--stayo-success)]" />
-            ) : (
-              <span
-                className="mt-0.5 size-4 shrink-0 rounded-full border"
-                style={{ borderColor: "var(--stayo-border-strong)" }}
-              />
-            )}
-            <span className="min-w-0">
-              <span className="block text-xs font-medium" style={{ color: "var(--stayo-ink)" }}>
-                {step.label}
+      {!compact && (
+        <ol
+          className="mt-4 grid grid-cols-2 gap-2 border-t pt-4 sm:grid-cols-4"
+          style={{ borderColor: "var(--stayo-border)" }}
+        >
+          {steps.map((step) => (
+            <li key={step.label} className="flex min-w-0 items-start gap-2">
+              {step.done ? (
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[var(--stayo-success)]" />
+              ) : (
+                <span
+                  className="mt-0.5 size-4 shrink-0 rounded-full border"
+                  style={{ borderColor: "var(--stayo-border-strong)" }}
+                />
+              )}
+              <span className="min-w-0">
+                <span className="block text-xs font-medium" style={{ color: "var(--stayo-ink)" }}>
+                  {step.label}
+                </span>
+                <span
+                  className="block truncate text-[11px]"
+                  style={{ color: "var(--stayo-ink-muted)" }}
+                >
+                  {step.detail}
+                </span>
               </span>
-              <span
-                className="block truncate text-[11px]"
-                style={{ color: "var(--stayo-ink-muted)" }}
-              >
-                {step.detail}
-              </span>
-            </span>
-          </li>
-        ))}
-      </ol>}
+            </li>
+          ))}
+        </ol>
+      )}
 
       <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
         {status === "ativo" && link && (
           <AlertDialog>
             <AlertDialogTrigger asChild>
-              <Button variant="link" size="sm" disabled={revokeLink.isPending} className="px-0 text-destructive"
+              <Button
+                variant="link"
+                size="sm"
+                disabled={revokeLink.isPending}
+                className="px-0 text-destructive"
               >
                 Revogar link
               </Button>
@@ -447,8 +528,31 @@ export function OwnerPortalPanel({
         )}
         {status === "ativo" && !needsNewLink && (
           <AlertDialog>
-            <AlertDialogTrigger asChild><Button variant="link" size="sm" className="px-0" disabled={createLink.isPending || !canSend}>Gerar novo link</Button></AlertDialogTrigger>
-            <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Substituir o link atual?</AlertDialogTitle><AlertDialogDescription>O link anterior deixará de funcionar. Copie e compartilhe o novo link com o proprietário.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancelar</AlertDialogCancel><AlertDialogAction onClick={() => createLink.mutate()}>Gerar novo link</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+            <AlertDialogTrigger asChild>
+              <Button
+                variant="link"
+                size="sm"
+                className="px-0"
+                disabled={createLink.isPending || !canSend}
+              >
+                Gerar novo link
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Substituir o link atual?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  O link anterior deixará de funcionar. Copie e compartilhe o novo link com o
+                  proprietário.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                <AlertDialogAction onClick={() => createLink.mutate()}>
+                  Gerar novo link
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
           </AlertDialog>
         )}
         <Link

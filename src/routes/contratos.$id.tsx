@@ -1,3 +1,4 @@
+import { CoreReader } from "@/components/admin/CoreReader";
 import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 
@@ -22,7 +23,11 @@ export const Route = createFileRoute("/contratos/$id")({
       { property: "og:description", content: "Dados de um contrato da operação Stayo." },
     ],
   }),
-  component: ContractDetailPage,
+  component: () => (
+    <CoreReader source="contracts">
+      <ContractDetailPage />
+    </CoreReader>
+  ),
 });
 
 function ContractDetailPage() {

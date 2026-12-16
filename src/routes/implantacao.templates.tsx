@@ -71,7 +71,7 @@ function ImplementationTemplatesPage() {
     },
   });
 
-  const items = query.data ?? [];
+  const items = useMemo(() => query.data ?? [], [query.data]);
 
   const groups = useMemo(() => {
     const map = new Map<string, Map<string, ChecklistTemplateItem[]>>();
