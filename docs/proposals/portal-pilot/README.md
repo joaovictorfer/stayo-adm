@@ -33,7 +33,7 @@ As sete reservas têm `identity_pending` da identificação da **reserva**, sem 
 
 ## Ensaios em isolamento
 
-**CONFIRMADO em PostgreSQL 17.** Usar a raiz do Admin, dependências instaladas, binários de PostgreSQL e pgcrypto. Para reproduzir também o teste cruzado, o diretório irmão admin deve conter a [#54 em c99a2752](https://github.com/joaovictorfer/stayo-adm/tree/c99a2752dc4fb062c089894bef0e5885661db451). As rotinas sobem clusters próprios em loopback com senha efêmera. Não fornecer URL de banco.
+**CONFIRMADO em PostgreSQL 17.** Usar a raiz do Admin, dependências instaladas, binários de PostgreSQL e pgcrypto. Para reproduzir também o teste cruzado, o diretório irmão admin deve conter a [#54 em 3610f8e3](https://github.com/joaovictorfer/stayo-adm/tree/3610f8e3cc30882a88313c82befa45ca1f784c10). As rotinas sobem clusters próprios em loopback com senha efêmera. Não fornecer URL de banco.
 
 ```sh
 export PATH="$(pg_config --bindir):$PATH"
@@ -52,3 +52,12 @@ node tests/sql/portal-pilot.mjs
 2. Conferir os contratos por imóvel, titular e vigência, revisar participante e papéis no Core e no Admin. Exigir prova independente para os documentos avulsos. Se houver exposição confirmada, restringir somente a publicação afetada em procedimento autorizado. Rever as duas despesas, as cinco tarefas e os marcadores sem apagar histórico. Repetir os preflights e interromper diante de mudança.
 3. Somente com os destinos comprovados, projetar a operação real autorizada, incluindo trilha de versões, manifesto por reserva, reversão, limites de bloqueio, compatibilidade com C1 e revalidação antes de liberar escritores. Antes do commit, falha implica rollback. Após o commit, manter a proteção e exigir nova conferência para qualquer compensação. Nunca aplicar o laboratório.
 4. Tratar o índice, a instalação do acesso e a retirada das retenções explícitas da #54 em decisões próprias. Confirmar o bloqueio na origem, cobertura e credenciais entre servidores. Validar carteiras completas, isolamento entre proprietários e revogação antes de liberar. Nenhuma autorização para merge, deploy, emissão de link ou alteração real é implícita.
+
+
+## Complemento de 16/12/2026 · participantes
+
+**CONFIRMADO.** O ensaio original de unicidade em `d59f2f64` utilizou a #54 em `c99a2752`. O [novo ensaio](../../../tests/sql/portal-owner-key.mjs) usa a revisão `3610f8e3`, com a projeção sintética de participantes do mesmo checkout. O índice foi reconhecido junto com as duas relações obrigatórias de participantes, sem alterar os cadastros sintéticos, gerar link ou criar sessão. O caso sem instalação da importação continua coberto.
+
+[OC-Admin-02 e 03](https://github.com/joaovictorfer/stayo-adm/blob/3610f8e3cc30882a88313c82befa45ca1f784c10/docs/proposals/owner-calendar/README.md) confirmaram o cruzamento de cadastros entre 15, 23 e 24. A IMP-00026 tem mais de uma parte e exige conferência própria para o calendário. Isso não prova erro cadastral nem inversão de imóveis. A ficha permanece fora do ensaio corretivo. O recorte de contas, convites e relatórios não evidenciou exposição por esses caminhos.
+
+**NÃO VERIFICADO.** O [diagnóstico de origem da A106](https://github.com/joaovictorfer/stayoapp/blob/eafd3a8d7545b4092d3ac1ff73139c64927b356a/docs/proposals/owner-calendar/preflight-block.sql) identifica a coleta de um bloqueio em 13/12, mas não comprova a vigência atual na Ayrton. Manter A106 sem vínculo. Não inferir disponibilidade pelas seis noites sem coleta diária.

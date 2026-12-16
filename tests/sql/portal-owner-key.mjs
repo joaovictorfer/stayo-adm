@@ -6,6 +6,7 @@ import { randomUUID, randomInt } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import postgres from "postgres";
 
 const dir = mkdtempSync("/tmp/stayo-owner-index-");
@@ -112,10 +113,22 @@ try {
     ]) {
       await sql.unsafe(readFileSync(`drizzle/migrations/${file}.sql`, "utf8"));
     }
+    // A instalação agora valida também as FKs das partes locais. O modelo
+    // vem do mesmo checkout revisado do calendário, sem migração ou carga real.
+    const { partiesFixture } = await import(
+      pathToFileURL(join(process.argv[2], "tests/sql/owner-calendar-participants.mjs")).href
+    );
+    await sql.unsafe(partiesFixture);
+    const beforeAccess = await rows();
     await install(join(process.argv[2], "docs/proposals/owner-calendar/access.sql"));
     const [info] = await sql`select owner_calendar_private.keys_ready() as ready,
+      owner_calendar_private.parties_ready() as parties,
+      (select count(*) from owner_calendar_private.owner_access_sessions) as sessions,
       (select count(*) from owner_calendar_private.owner_access_links) as links`;
     assert.equal(info.ready, true);
+    assert.equal(info.parties, true);
+    assert.equal(Number(info.sessions), 0);
+    assert.deepEqual(await rows(), beforeAccess);
     assert.equal(Number(info.links), 0);
     console.log("OK · chave aceita pela #54, nenhum acesso emitido");
   }
