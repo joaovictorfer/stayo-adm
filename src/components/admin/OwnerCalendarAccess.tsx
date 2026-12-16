@@ -78,7 +78,8 @@ function AccessActions({
 
 const messages = {
   disabled: "A gestão do calendário ainda não está habilitada.",
-  scope: "Confira a titularidade e todos os vínculos dos imóveis antes de liberar o calendário.",
+  scope:
+    "Confira o titular, os participantes e o vínculo oficial de cada imóvel antes de gerar o link.",
   forbidden: "Acesso restrito à administração. Confira sua sessão.",
   unavailable: "Não foi possível confirmar a operação. Confira o acesso antes de tentar novamente.",
 };

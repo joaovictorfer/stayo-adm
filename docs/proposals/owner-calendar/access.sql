@@ -55,6 +55,45 @@ begin
   end if;
 end $$;
 
+-- Uma inclusão nova toma KEY SHARE sobre a ficha e o cadastro. A proteção
+-- contra a ausência aparente de partes depende das duas FKs reais, inclusive
+-- seus gatilhos de inserção e alteração. Não usar em snapshots antigos.
+create function owner_calendar_private.parties_ready()
+returns boolean language sql stable set search_path = pg_catalog as $$
+  select current_setting('session_replication_role')='origin'
+    and current_setting('transaction_isolation')='read committed'
+    and (select count(*)=3 and bool_and(c.relkind='r' and not c.relhassubclass
+           and has_table_privilege(c.oid,'SELECT') and not row_security_active(c.oid))
+         from pg_class c where c.relnamespace='public'::regnamespace
+         and c.relname in ('implementation_owners','implementation_projects','owner_records'))
+    and (select count(*)=4 and bool_and(a.attnotnull and a.atttypid=
+            case a.attname when 'role' then 'text'::regtype else 'uuid'::regtype end)
+         from pg_attribute a where a.attrelid=to_regclass('public.implementation_owners')
+           and not a.attisdropped and a.attname in ('id','implementation_id','owner_id','role'))
+    and bool_and(exists (
+      select from pg_constraint k
+      join pg_attribute s on s.attrelid=k.conrelid and s.attname=col and k.conkey=array[s.attnum]
+      join pg_attribute d on d.attrelid=k.confrelid and d.attname='id' and k.confkey=array[d.attnum]
+      where k.conrelid=to_regclass('public.implementation_owners') and k.contype='f'
+        and k.confrelid=parent and k.convalidated and not k.condeferrable
+        and (select count(distinct t.tgtype) from pg_trigger t where t.tgconstraint=k.oid
+          and t.tgrelid=k.conrelid and t.tgisinternal and t.tgenabled in ('O','A')
+          and t.tgtype in (5,17))=2
+    ))
+  from (values ('implementation_id','public.implementation_projects'::regclass),
+    ('owner_id','public.owner_records'::regclass)) kref(col,parent)
+$$;
+do $$
+begin
+  if to_regclass('public.implementation_owners') is null then
+    raise exception 'Tabela de participantes obrigatória';
+  end if;
+  lock table public.implementation_owners in share update exclusive mode;
+  if owner_calendar_private.parties_ready() is not true then
+    raise exception 'Catálogo dos participantes ou visibilidade incompatível';
+  end if;
+end $$;
+
 create table owner_calendar_private.owner_access_links (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references public.owner_records(id),
@@ -62,6 +101,7 @@ create table owner_calendar_private.owner_access_links (
   generation bigint not null check (generation > 0),
   token_hash text unique not null check (token_hash ~ '^[0-9a-f]{64}$'),
   scope_hash bytea not null,
+  local_hash bytea not null,
   created_by uuid not null references auth.users(id),
   created_at timestamptz not null,
   expires_at timestamptz not null,
@@ -137,48 +177,77 @@ create trigger owner_calendar_identity_change
     or old.lifecycle_status is distinct from new.lifecycle_status)
   execute function owner_calendar_private.identity_change();
 
--- Exige igualdade de conjuntos. Um UUID faltante, uma ficha ativa adicional,
--- um titular divergente ou uma duplicação impedem a carteira inteira.
--- Para este canal, operação e ativação precisam concordar nos dois sentidos.
--- Este piloto ainda não autoriza um coproprietário divergente do titular local.
+-- Não ampliar a carteira por participação. Uma pessoa que só consta como
+-- parte de outra ficha operacional precisa de revisão. Prospects não contam.
+-- O chamador já detém o cadastro FOR UPDATE. Ordem fixa de pais e depois
+-- filhos. A instrução posterior aos locks enxerga commits concorrentes em
+-- READ COMMITTED, inclusive a primeira parte inserida em uma ficha.
+create function owner_calendar_private.local_portfolio(local_owner uuid, subject uuid)
+returns table(properties uuid[], fingerprint bytea)
+language plpgsql set search_path = pg_catalog as $$
+declare
+  locked uuid[];
+begin
+  lock table public.implementation_projects, public.implementation_owners in row share mode;
+  if owner_calendar_private.parties_ready() is not true then return; end if;
+
+  select array_agg(id order by id) into locked from (
+    select p.id from public.implementation_projects p
+    where p.owner_id=local_owner or p.core_owner_id=subject or exists (
+      select from public.implementation_owners o
+      where o.implementation_id=p.id and o.owner_id=local_owner)
+    order by p.id for update of p
+  ) owned;
+  if locked is null then return; end if;
+
+  perform o.id from public.implementation_owners o
+    where o.implementation_id=any(locked) or o.owner_id=local_owner
+    order by o.id for share of o;
+
+  -- Avaliar a composição novamente, sem aceitar uma ficha que não foi
+  -- travada. A ausência de parte é compatível com o cadastro legado e
+  -- jamais substitui a validação posterior do vínculo ativo no Core.
+  return query
+  with candidates as (
+    select p.id,p.code,p.status,p.operational_status,p.owner_id,p.core_owner_id,
+      p.core_property_id,parts.n,parts.matches,parts.party_id
+    from public.implementation_projects p
+    cross join lateral (
+      select count(*) n, bool_and((o.owner_id=local_owner and o.role='proprietario') is true) matches,
+        bool_or(o.owner_id=local_owner) involves, min(o.id::text) party_id
+      from public.implementation_owners o where o.implementation_id=p.id
+    ) parts
+    where (p.status='ativo' or p.operational_status='operacao')
+      and (p.owner_id=local_owner or p.core_owner_id=subject or parts.involves)
+  )
+  select array_agg(core_property_id order by core_property_id),
+    sha256(convert_to(string_agg(id::text || '/' || core_property_id::text || '/' ||
+      coalesce(party_id,'-'), ',' order by core_property_id),'UTF8'))
+  from candidates
+  having count(*)>0 and bool_and((id=any(locked) and status='ativo' and operational_status='operacao'
+    and owner_id=local_owner and core_owner_id=subject and (n=0 or (n=1 and matches))
+    and code not in ('IMP-00007','IMP-00015','IMP-00023','IMP-00024')
+    and id not in ('aa6bcfe3-daff-48a8-b5da-7968fcb68e50','e5c7fbb5-fc64-447a-b2af-01817517c57b')
+    and core_property_id not in ('8a63f56b-9d47-4c25-809f-6bf54f0b1d9a',
+      '828b38a7-9250-48f5-9633-6f11b4183015','179ea1e1-2512-497b-9d3e-05c4c4c15cd8')) is true);
+end $$;
+
+-- A chave única de imóvel e a igualdade dos dois conjuntos impedem uma
+-- ficha ausente, repetida ou de terceiro no retorno do Core.
 create function owner_calendar_private.checked_scope(
-  local_owner uuid, subject uuid, properties jsonb, revision text
+  actual uuid[], properties jsonb, revision text
 ) returns bytea language plpgsql set search_path = pg_catalog as $$
 declare
   wanted uuid[];
-  actual uuid[];
-  binding text;
-  valid boolean;
 begin
   if jsonb_typeof(properties) is distinct from 'array'
      or (revision ~ '^[a-f0-9]{64}$') is not true then return null; end if;
   select array_agg(distinct value::uuid order by value::uuid) into wanted
     from jsonb_array_elements_text(properties);
   if wanted is null or array_position(wanted,null) is not null
-     or cardinality(wanted) <> jsonb_array_length(properties) then return null; end if;
-  with candidates as (
-    select id, code, owner_id, core_owner_id, core_property_id, status, operational_status
-    from public.implementation_projects
-    where core_property_id = any(wanted)
-       or ((status = 'ativo' or operational_status = 'operacao')
-           and (owner_id = local_owner or core_owner_id = subject))
-    order by id for share
-  )
-  select array_agg(core_property_id order by core_property_id),
-    string_agg(id::text || '/' || core_property_id::text, ',' order by core_property_id),
-    bool_and((status = 'ativo' and operational_status = 'operacao'
-      and owner_id = local_owner and core_owner_id = subject
-      and code not in ('IMP-00007','IMP-00015','IMP-00023','IMP-00024')
-      and id not in ('aa6bcfe3-daff-48a8-b5da-7968fcb68e50','e5c7fbb5-fc64-447a-b2af-01817517c57b')
-      and core_property_id not in ('8a63f56b-9d47-4c25-809f-6bf54f0b1d9a',
-        '828b38a7-9250-48f5-9633-6f11b4183015','179ea1e1-2512-497b-9d3e-05c4c4c15cd8')) is true)
-    into actual, binding, valid
-    from candidates;
-  if valid is true and actual = wanted then
-    -- Trocar fichas sem mudar o conjunto de UUIDs também exige nova emissão.
-    return sha256(convert_to(revision || ':' || binding,'UTF8'));
-  end if;
-  return null;
+     or cardinality(wanted) <> jsonb_array_length(properties)
+     or actual is distinct from wanted then return null; end if;
+  return sha256(convert_to(revision || ':' || array_to_string(wanted,','),'UTF8'));
 end $$;
 
 create function owner_calendar_private.rate_allowed(kind_in text, key_in text)
@@ -226,6 +295,8 @@ declare
   sess owner_calendar_private.owner_access_sessions%rowtype;
   by_token boolean;
   digest_scope bytea;
+  local_ids uuid[];
+  local_digest bytea;
   hours integer;
   checked_at timestamptz;
   deadline timestamptz;
@@ -308,6 +379,16 @@ begin
         if not found or deadline <= clock_timestamp() then reason := 'invalid'; exit decision; end if;
       end if;
     end if;
+    -- Nenhuma ida ao Core, renovação da atividade ou emissão se as partes
+    -- já divergem. Confirmar a mesma composição após cada leitura remota.
+    if p_action <> 'suspend' then
+      select properties,fingerprint into local_ids,local_digest
+        from owner_calendar_private.local_portfolio(local_owner,subject);
+      if local_digest is null or (p_action not in ('issue','subject')
+         and local_digest is distinct from link.local_hash) then
+        reason := 'scope'; exit decision;
+      end if;
+    end if;
     if p_action not in ('resolve','subject') then
       if subject is distinct from (p_args->>'core_owner_id')::uuid then
         reason := 'scope'; exit decision;
@@ -317,7 +398,7 @@ begin
         return response;
       end if;
       digest_scope := owner_calendar_private.checked_scope(
-        local_owner,subject,p_args->'property_ids',p_args->>'access_revision');
+        local_ids,p_args->'property_ids',p_args->>'access_revision');
       if digest_scope is null or (p_action <> 'issue' and digest_scope <> link.scope_hash) then
         reason := 'scope'; exit decision;
       end if;
@@ -334,9 +415,9 @@ begin
         where (owner_id = local_owner or core_owner_id_at_issue = subject) and revoked_at is null;
       deadline := checked_at + make_interval(hours => hours);
       insert into owner_calendar_private.owner_access_links
-        (owner_id,core_owner_id_at_issue,generation,token_hash,scope_hash,created_by,created_at,expires_at)
+        (owner_id,core_owner_id_at_issue,generation,token_hash,scope_hash,local_hash,created_by,created_at,expires_at)
         select local_owner,subject,coalesce(max(generation),0)+1,p_args->>'token_hash',
-               digest_scope,actor,checked_at,deadline
+               digest_scope,local_digest,actor,checked_at,deadline
           from owner_calendar_private.owner_access_links where core_owner_id_at_issue = subject
         returning * into link;
     elsif p_action = 'exchange' then

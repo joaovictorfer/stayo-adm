@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import postgres from "postgres";
+import { checkConflicts } from "./owner-calendar-conflicts.mjs";
 import { partiesFixture, checkParticipants } from "./owner-calendar-participants.mjs";
 
 const dir = mkdtempSync("/tmp/stayo-owner-");
@@ -145,7 +146,15 @@ try {
     await sql`insert into implementation_projects(code,status,operational_status,owner_id,core_owner_id,core_property_id)
       values (${code},'ativo','operacao',${owner},${core},${id})`;
   }
+  await assert.rejects(install(), /Tabela de participantes/);
   await sql.unsafe(partiesFixture);
+  await sql.unsafe(
+    "alter table implementation_owners alter constraint implementation_owners_implementation_id_fkey deferrable",
+  );
+  await assert.rejects(install(), /Catálogo dos participantes/);
+  await sql.unsafe(
+    "alter table implementation_owners alter constraint implementation_owners_implementation_id_fkey not deferrable",
+  );
   await checkParticipants(sql);
   const clean = await check();
   assert.equal(clean.visibilidade, "2/2 SELECT sem RLS efetiva");
@@ -229,6 +238,28 @@ try {
   await sql`update implementation_projects set operational_status='implantacao' where code='C'`;
   console.log("OK · escopo integral, duplicidades e retenção por código e UUID independentes");
 
+  await checkConflicts({
+    sql,
+    base,
+    scope,
+    hash,
+    call,
+    deny,
+    allow,
+    waitForReader,
+    owner,
+    core,
+    a,
+    b,
+  });
+  if (process.argv[2]) {
+    globalThis.fetch = async () => {
+      throw new Error("Transporte externo bloqueado");
+    };
+    process.env.OWNER_PORTAL_ENABLED = "true";
+    const { checkHttp } = await import("./owner-calendar-http.mjs");
+    await checkHttp({ root: process.argv[2], sql, base, call, allow, owner, core, a, b });
+  }
   const exchanges = Array.from({ length: 3 }, hash);
   const open = (session_hash, previous_hash = null) =>
     call("exchange", { ...scope, token_hash: token, session_hash, previous_hash });
