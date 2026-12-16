@@ -126,7 +126,7 @@ function DashboardPage() {
             {implementation && (
               <Button asChild className="admin-action-button">
                 <Link to="/implantacao">
-                  <Building2 /> Ver apartamentos
+                  <Building2 /> Ver imóveis
                 </Link>
               </Button>
             )}
@@ -220,8 +220,8 @@ function DashboardPage() {
                     className="dashboard-implementations"
                     action={
                       <Button asChild variant="ghost" size="sm">
-                        <Link to="/implantacao">
-                          Ver todas <ArrowRight />
+                        <Link to="/implantacao" search={{ situacao: "implantacao" }}>
+                          Todas em implantação <ArrowRight />
                         </Link>
                       </Button>
                     }

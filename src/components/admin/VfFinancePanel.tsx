@@ -1,3 +1,4 @@
+import { localISODate } from "@/lib/local-date";
 import { MonthPicker } from "@/components/ui/month-picker";
 import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
@@ -10,7 +11,7 @@ import { formatBRL } from "@/lib/money";
 
 export function VfFinancePanel() {
   const queryStatements = useServerFn(getVfStatements);
-  const [month, setMonth] = useState("2026-10");
+  const [month, setMonth] = useState(() => localISODate().slice(0, 7));
   const [property, setProperty] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Awaited<ReturnType<typeof getVfStatements>> | null>(null);
@@ -34,7 +35,7 @@ export function VfFinancePanel() {
   const statement = result?.ok ? result.statement : null;
   return (
     <AdminSection
-      title="VF - Financeiro"
+      title="Consultar demonstrativos"
       action={<AdminStatusBadge tone="warning">Envio de despesas desativado</AdminStatusBadge>}
     >
       <form
@@ -48,7 +49,7 @@ export function VfFinancePanel() {
           Competência
           <MonthPicker aria-label="Competência" required value={month} onValueChange={setMonth} />
         </label>
-        <label className="grid min-w-0 flex-1 gap-1 text-sm">
+        <label className="grid min-w-0 flex-1 basis-52 gap-1 text-sm">
           Identificador do imóvel
           <Input
             aria-label="Identificador do imóvel"

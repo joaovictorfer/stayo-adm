@@ -32,9 +32,9 @@ import {
   opStatusLabel,
 } from "@/lib/api/op-tasks";
 
-const empty = (date: string): OpTaskInput => ({
+const empty = (date: string, kind: OpTaskInput["kind"]): OpTaskInput => ({
   title: "",
-  kind: "limpeza",
+  kind,
   implementationId: null,
   dueDate: date,
   scheduledTime: null,
@@ -50,15 +50,17 @@ export function OpTaskDialog({
   onOpenChange,
   task,
   defaultDate,
+  defaultKind = "limpeza",
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   task?: BoardTask | null;
   defaultDate: string;
+  defaultKind?: OpTaskInput["kind"];
 }) {
   const qc = useQueryClient();
   const props = useQuery({ ...opPropertiesQuery(), enabled: open });
-  const [form, setForm] = useState<OpTaskInput>(empty(defaultDate));
+  const [form, setForm] = useState<OpTaskInput>(empty(defaultDate, defaultKind));
   const [amountText, setAmountText] = useState("");
   const [savedFormKey, setSavedFormKey] = useState("");
   const [teamState, setTeamState] = useState({ dirty: false, saving: false });
@@ -81,7 +83,7 @@ export function OpTaskDialog({
     initialized.current = identity;
     setTeamState({ dirty: false, saving: false });
     setDiscardOpen(false);
-    let initial = empty(defaultDate);
+    let initial = empty(defaultDate, defaultKind);
     let amount = "";
     if (task) {
       initial = {
@@ -101,7 +103,7 @@ export function OpTaskDialog({
     setForm(initial);
     setAmountText(amount);
     setSavedFormKey(JSON.stringify({ form: initial, amountText: amount }));
-  }, [open, task, defaultDate]);
+  }, [open, task, defaultDate, defaultKind]);
   const taskStatus = task?.status;
   useEffect(() => {
     if (!open || taskStatus == null) return;
@@ -356,7 +358,11 @@ export function OpTaskDialog({
                       className={input}
                       value={form.title}
                       onChange={(e) => set("title", e.target.value)}
-                      placeholder="Ex.: Limpeza pré check-in"
+                      placeholder={
+                        form.kind === "manutencao"
+                          ? "Ex.: Consertar a torneira"
+                          : "Título da tarefa"
+                      }
                     />
                   </label>
                   <label className={label}>

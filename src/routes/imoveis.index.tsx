@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, createFileRoute } from "@tanstack/react-router";
+import { useAuthSession } from "@/lib/auth/session";
+import { canAccessModule } from "@/config/navigation";
+import { Link, Navigate, createFileRoute } from "@tanstack/react-router";
 import { Building2, CheckCircle2, CircleDashed, MapPin } from "lucide-react";
 import { useState } from "react";
 
@@ -35,6 +37,17 @@ export const Route = createFileRoute("/imoveis/")({
 });
 type Filter = "todos" | "operacao" | "implantacao" | "nao_classificado";
 function PropertiesPage() {
+  const auth = useAuthSession();
+  const role = auth.status === "not_required" ? "super_admin" : auth.profile?.role;
+  return canAccessModule("implementation", role) ? (
+    <Navigate to="/implantacao" replace />
+  ) : (
+    <LinkedPortfolio />
+  );
+}
+
+// Somente leitura. Nunca montar a consulta ampla da ficha para o perfil de consulta.
+function LinkedPortfolio() {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("todos");
   const query = useQuery(linkedPropertiesQuery());

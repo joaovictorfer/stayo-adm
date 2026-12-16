@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterOwners, ownerPropertyLinks } from "./owner-portfolio";
+import { filterOwners, ownerPropertyLinks, possibleDuplicateOwners } from "./owner-portfolio";
 import type { ImplementationProject } from "../types/core";
 
 describe("Carteira de proprietários", () => {
@@ -42,5 +42,38 @@ describe("Carteira de proprietários", () => {
       confirmed: [],
       pending: 1,
     });
+  });
+});
+
+describe("Revisão de cadastros de proprietário", () => {
+  const a = { id: "a", name: "  Contato   Três", phone: "(00) 90000-0000" };
+  const b = { id: "b", name: "contato tres", phone: "+55 00 90000 0000" };
+  it("agrupa IDs distintos só quando o telefone e o nome coincidem", () => {
+    const different = { ...b, id: "c", name: "Outro contato" };
+    const homonym = { ...a, id: "d", phone: "(00) 90000-0001" };
+    const rows = Object.freeze([a, different, homonym, b]);
+    expect(possibleDuplicateOwners(rows)).toEqual([[a, b]]);
+    expect(rows).toHaveLength(4);
+  });
+  it("ignora a própria linha, dados ausentes e telefones parciais", () => {
+    expect(possibleDuplicateOwners([a, a])).toEqual([]);
+    for (const phone of [null, "", "11", "55 99****0000"])
+      expect(
+        possibleDuplicateOwners([
+          { ...a, phone },
+          { ...b, phone },
+        ]),
+      ).toEqual([]);
+    expect(
+      possibleDuplicateOwners([
+        { ...a, name: "" },
+        { ...b, name: " " },
+      ]),
+    ).toEqual([]);
+  });
+  it("permite buscar sem acentos e sem pontuação do telefone", () => {
+    const record = { ...a, lifecycleStatus: "prospect" as const, document: null, email: null };
+    expect(filterOwners([record], "todos", "contato tres")).toHaveLength(1);
+    expect(filterOwners([record], "todos", "00900000000")).toHaveLength(1);
   });
 });

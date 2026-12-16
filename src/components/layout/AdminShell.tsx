@@ -24,23 +24,29 @@ import {
   Star,
   UserCheck,
   Users,
-  X,
+  Package,
+  Truck,
+  Wallet,
+  ReceiptText,
+  Brush,
+  CalendarDays,
+  Monitor,
+  SlidersHorizontal,
   ChevronDown,
   LogOut,
   UserRound,
 } from "lucide-react";
 
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { StayoLogo } from "@/components/brand/StayoLogo";
 import { cn } from "@/lib/utils";
 import {
-  navigation,
-  navigationGroups,
-  canSeeNav,
+  sidebarGroups,
+  sidebarSection,
   activeRoutePath,
   blockedSectionFor,
   moduleForPath,
-  type NavItem,
 } from "../../config/navigation";
 import { coreSource } from "../../lib/api/queries";
 import { ModuleSearch } from "./ModuleSearch";
@@ -71,11 +77,18 @@ const icons: Record<string, ComponentType<{ size?: number; className?: string }>
   "server-2": Server,
   plug: Plug,
   home: Home,
+  box: Package,
+  truck: Truck,
+  wallet: Wallet,
+  receipt: ReceiptText,
+  brush: Brush,
+  "calendar-days": CalendarDays,
 };
 
 /** `to` vem de dados de configuração, então usamos o Link com tipagem solta. */
 const NavLink = Link as unknown as ComponentType<{
   to: string;
+  activeOptions?: { exact: boolean };
   className?: string;
   "aria-current"?: "page" | undefined;
   onClick?: (() => void) | undefined;
@@ -110,104 +123,83 @@ function localNotice(path: string) {
 
 function SidebarNav({ pathname, onNavigate }: { pathname: string; onNavigate?: () => void }) {
   const role = useMenuRole();
-  const [open, setOpen] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(
-      navigation.filter((i) => i.children).map((i) => [i.id, isActive(pathname, i.path)] as const),
-    ),
+  const selected = sidebarSection(pathname, role);
+  const groups = sidebarGroups(role);
+  const currentGroup = groups.find((g) => g.items.some((item) => item.id === selected));
+  const [expanded, setExpanded] = useState<string | null>(
+    currentGroup?.collapsible ? currentGroup.id : null,
   );
+
+  useEffect(() => {
+    setExpanded(currentGroup?.collapsible ? currentGroup.id : null);
+  }, [currentGroup?.id, currentGroup?.collapsible, selected]);
 
   return (
     <nav
-      className="admin-sidebar-nav flex flex-col gap-5 px-3 py-4 text-sm"
+      className="admin-sidebar-nav flex flex-col gap-2 px-3 py-3 text-sm"
       aria-label="Navegação principal"
     >
-      {navigationGroups.map((group) => {
-        const groupItems = group.itemIds
-          .map((id) => navigation.find((item) => item.id === id))
-          .filter((item): item is NavItem => Boolean(item) && canSeeNav(item as NavItem, role))
-          .map((item) =>
-            item.children
-              ? { ...item, children: item.children.filter((c) => canSeeNav(c, role)) }
-              : item,
-          );
-        if (groupItems.length === 0) return null;
+      {groups.map((group) => {
+        const fold = group.collapsible && (group.items.length > 1 || group.id === "local");
+        const open = !fold || expanded === group.id;
+        const GroupIcon =
+          group.id === "local" ? Monitor : group.id === "finance" ? Wallet : SlidersHorizontal;
         return (
-          <div key={group.id} className="space-y-1">
-            <p className="px-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--admin-sidebar-muted)]/70">
-              {group.label}
-            </p>
-            {groupItems.map((item) => {
-              const active = isActive(pathname, item.path);
-              if (!item.children) {
+          <div
+            key={group.id}
+            className={cn(
+              group.id === "system" && "border-t border-[var(--admin-sidebar-hover)] pt-2",
+            )}
+          >
+            {fold ? (
+              <button
+                type="button"
+                className={cn(
+                  "flex w-full items-center gap-3 rounded-lg px-3 text-[13px] font-medium hover:bg-[var(--admin-sidebar-hover)]",
+                  currentGroup?.id === group.id && !open && "bg-[var(--admin-sidebar-active)]",
+                )}
+                onClick={() => setExpanded(open ? null : group.id)}
+                aria-expanded={open}
+                aria-controls={"menu-" + group.id}
+              >
+                <GroupIcon size={17} />
+                <span>{group.label}</span>
+                <ChevronDown
+                  className={cn("ml-auto size-4 transition-transform", open && "rotate-180")}
+                />
+              </button>
+            ) : (
+              group.label && (
+                <p className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--admin-sidebar-muted)]">
+                  {group.label}
+                </p>
+              )
+            )}
+            <div
+              id={"menu-" + group.id}
+              hidden={!open}
+              className={cn(fold && "ml-3 border-l border-[var(--admin-sidebar-active)] pl-1")}
+            >
+              {group.items.map((item) => {
+                const active = selected === item.id;
                 return (
                   <NavLink
+                    activeOptions={{ exact: true }}
                     key={item.id}
                     to={item.path}
                     onClick={onNavigate}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "flex items-center gap-2.5 rounded-[var(--admin-radius)] px-3 py-2 text-[13px] text-[var(--admin-sidebar-muted)] hover:bg-[var(--admin-sidebar-hover)] hover:text-[var(--admin-sidebar-text)]",
-                      active &&
-                        "bg-[var(--admin-sidebar-active)] text-[var(--admin-sidebar-text)] shadow-sm",
+                      "flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-[var(--admin-sidebar-text)] hover:bg-[var(--admin-sidebar-hover)]",
+                      active && "bg-[var(--admin-sidebar-active)] font-semibold shadow-sm",
                     )}
                   >
                     <Icon name={item.icon} />
                     <span>{item.label}</span>
                   </NavLink>
                 );
-              }
-              const expanded = open[item.id] ?? active;
-              return (
-                <div key={item.id}>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    aria-expanded={expanded}
-                    aria-controls={`admin-submenu-${item.id}`}
-                    onClick={() => setOpen((s) => ({ ...s, [item.id]: !expanded }))}
-                    className={cn(
-                      "h-auto w-full justify-start gap-2.5 rounded-[var(--admin-radius)] px-3 py-2 text-[13px] font-normal text-[var(--admin-sidebar-muted)] hover:bg-[var(--admin-sidebar-hover)] hover:text-[var(--admin-sidebar-text)]",
-                      active && "text-[var(--admin-sidebar-text)]",
-                    )}
-                  >
-                    <Icon name={item.icon} />
-                    <span className="flex-1 text-left">{item.label}</span>
-                    <ChevronDown
-                      size={16}
-                      className={cn("transition-transform", expanded && "rotate-180")}
-                    />
-                  </Button>
-                  <div
-                    id={`admin-submenu-${item.id}`}
-                    className="admin-submenu"
-                    data-expanded={expanded}
-                    inert={!expanded}
-                    aria-hidden={!expanded}
-                  >
-                    <div className="admin-submenu-inner">
-                      <div className="ml-5 mt-1 flex flex-col gap-0.5 border-l border-[var(--admin-sidebar-hover)] pl-2">
-                        {item.children.map((child) => (
-                          <NavLink
-                            key={child.id}
-                            to={child.path}
-                            onClick={onNavigate}
-                            aria-current={pathname === child.path ? "page" : undefined}
-                            className={cn(
-                              "flex items-center gap-2.5 rounded-[var(--admin-radius)] px-3 py-1.5 text-xs text-[var(--admin-sidebar-muted)] hover:bg-[var(--admin-sidebar-hover)] hover:text-[var(--admin-sidebar-text)]",
-                              pathname === child.path &&
-                                "bg-[var(--admin-sidebar-active)] text-[var(--admin-sidebar-text)]",
-                            )}
-                          >
-                            <Icon name={child.icon} />
-                            <span>{child.label}</span>
-                          </NavLink>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+              })}
+            </div>
           </div>
         );
       })}
@@ -225,6 +217,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const local = useAuthSession().status === "not_required";
   const blocked = blockedSectionFor(routePath, role);
   const section = blocked ? null : moduleForPath(routePath);
+  const parent = sidebarGroups(role)
+    .flatMap((g) => g.items)
+    .find((item) => item.id === sidebarSection(routePath, role));
   const notice = blocked ? null : localNotice(routePath.toLowerCase().replace(/\/+$/, ""));
 
   useEffect(() => {
@@ -233,7 +228,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="stayo-admin-theme min-h-screen bg-[var(--admin-bg)] text-[var(--admin-text)] lg:flex">
-      <aside className="hidden w-64 shrink-0 bg-[var(--admin-sidebar)] text-[var(--admin-sidebar-text)] lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col">
+      <aside className="hidden w-60 shrink-0 bg-[var(--admin-sidebar)] text-[var(--admin-sidebar-text)] lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col">
         <Brand />
         <div className="admin-sidebar-scroll flex-1 overflow-y-auto">
           <SidebarNav pathname={pathname} />
@@ -241,63 +236,62 @@ export function AdminShell({ children }: { children: ReactNode }) {
         <SidebarAccount />
       </aside>
 
-      {drawer && (
-        <div className="fixed inset-0 z-50 lg:hidden">
-          <div
-            className="admin-menu-backdrop absolute inset-0 bg-[color-mix(in_srgb,var(--admin-sidebar-strong)_60%,transparent)] backdrop-blur-sm"
-            onClick={() => setDrawer(false)}
-          />
-          <div className="admin-menu-panel absolute left-0 top-0 flex h-full w-[min(18rem,88vw)] flex-col bg-[var(--admin-sidebar)] text-[var(--admin-sidebar-text)] shadow-2xl">
-            <div className="flex items-center justify-between">
-              <Brand />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex min-h-14 items-center gap-2 border-b border-[var(--admin-border)] bg-[color-mix(in_srgb,var(--admin-surface)_94%,transparent)] px-4 backdrop-blur-xl lg:px-5">
+          <Sheet open={drawer} onOpenChange={setDrawer}>
+            <SheetTrigger asChild>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                onClick={() => setDrawer(false)}
-                className="mr-3 text-[var(--admin-sidebar-muted)] hover:bg-[var(--admin-sidebar-hover)] hover:text-[var(--admin-sidebar-text)]"
-                aria-label="Fechar menu"
+                className="text-[var(--admin-muted)] lg:hidden"
+                aria-label="Abrir menu"
               >
-                <X size={18} />
+                <Menu size={18} />
               </Button>
-            </div>
-            <div className="admin-sidebar-scroll flex-1 overflow-y-auto">
-              <SidebarNav pathname={pathname} onNavigate={() => setDrawer(false)} />
-            </div>
-            <SidebarAccount />
-          </div>
-        </div>
-      )}
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex min-h-14 items-center gap-2 border-b border-[var(--admin-border)] bg-[color-mix(in_srgb,var(--admin-surface)_94%,transparent)] px-4 backdrop-blur-xl lg:px-5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={() => setDrawer(true)}
-            className="text-[var(--admin-muted)] lg:hidden"
-            aria-label="Abrir menu"
-          >
-            <Menu size={18} />
-          </Button>
-          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center text-sm">
-            <Home size={14} className="mr-2 hidden shrink-0 text-[var(--admin-accent)] sm:block" />
-            <span className="hidden text-[var(--admin-muted)] sm:inline">Visão geral</span>
-            {section && (
+            </SheetTrigger>
+            <SheetContent
+              side="left"
+              aria-describedby={undefined}
+              className="stayo-admin-theme flex w-[min(18rem,88vw)] flex-col gap-0 border-0 bg-[var(--admin-sidebar)]! p-0 text-[var(--admin-sidebar-text)]!"
+            >
+              <SheetTitle className="sr-only">Menu do Admin</SheetTitle>
+              <Brand />
+              <div className="admin-sidebar-scroll flex-1 overflow-y-auto">
+                <SidebarNav pathname={pathname} onNavigate={() => setDrawer(false)} />
+              </div>
+              <SidebarAccount />
+            </SheetContent>
+          </Sheet>
+          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm">
+            <Link
+              to="/"
+              aria-label="Início"
+              className="hidden shrink-0 rounded p-1 text-[var(--admin-primary)] hover:bg-[var(--admin-info-soft)] sm:block"
+            >
+              <Home size={16} />
+            </Link>
+            {parent && section && parent.label !== section.label && (
               <>
-                <span className="mx-2 hidden text-[var(--admin-border)] sm:inline">/</span>
-                <span className="truncate font-medium text-[var(--admin-text)]">
-                  {section.label}
+                <NavLink
+                  to={parent.path}
+                  className="hidden text-[var(--admin-muted)] hover:underline sm:inline"
+                >
+                  {parent.label}
+                </NavLink>
+                <span aria-hidden className="hidden text-[var(--admin-muted)] sm:inline">
+                  /
                 </span>
               </>
+            )}
+            {section && (
+              <span className="truncate font-medium text-[var(--admin-text)]">{section.label}</span>
             )}
           </nav>
 
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {local && <span className="text-xs text-[var(--admin-muted)]">Teste local</span>}
             <ModuleSearch role={role} />
-            <AccountMenu />
           </div>
         </header>
         <main className="min-w-0 flex-1 overflow-x-hidden p-4 lg:p-5 xl:p-6">
@@ -339,56 +333,12 @@ const adminRoleLabels: Record<string, string> = {
   viewer: "Leitura",
 };
 
-/** Só aparece quando o Supabase (auth real) está configurado — sem isso, não há sessão para encerrar. */
-function AccountMenu() {
-  const auth = useAuthSession();
-
-  if (auth.status !== "authenticated") return null;
-
-  const name = auth.profile?.fullName ?? auth.session?.user.email ?? "Usuário";
-  const role = auth.profile
-    ? (adminRoleLabels[auth.profile.role] ?? auth.profile.role)
-    : "Conta Stayo";
-  const initials = name
-    .split(" ")
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase())
-    .join("");
-
-  return (
-    <div className="flex items-center gap-2">
-      <span className="hidden h-8 w-8 place-items-center sm:grid rounded-full bg-[var(--admin-info-soft)] text-[11px] font-semibold text-[var(--admin-primary)]">
-        {initials || <UserRound size={15} />}
-      </span>
-      <span className="hidden min-w-0 lg:block">
-        <strong className="block max-w-40 truncate text-xs font-semibold text-[var(--admin-text)]">
-          {name}
-        </strong>
-        <small className="block text-[10px] text-[var(--admin-muted)]">{role}</small>
-      </span>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        onClick={() =>
-          void signOut().catch(() => toast.error("Não foi possível sair. Tente novamente."))
-        }
-        aria-label="Sair"
-        className="text-[var(--admin-muted)]"
-      >
-        <LogOut size={16} />
-      </Button>
-    </div>
-  );
-}
-
 function Brand() {
   return (
-    <div className="flex min-h-24 flex-col items-start justify-center border-b border-[var(--admin-sidebar-hover)] px-4 py-3">
-      <StayoLogo variant="white" className="h-auto w-28" />
-      <span className="mt-2 block text-[9px] font-semibold uppercase tracking-[0.16em] text-[var(--admin-sidebar-muted)]">
-        Centro de Controle
+    <div className="flex items-center gap-4 border-b border-[var(--admin-sidebar-hover)] px-4 py-3">
+      <StayoLogo variant="white" className="h-auto w-20" />
+      <span className="max-w-20 text-[9px] font-semibold uppercase tracking-[0.16em] text-[var(--admin-sidebar-muted)]">
+        Painel interno
       </span>
     </div>
   );
@@ -420,12 +370,26 @@ function SidebarAccount() {
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--admin-sidebar-hover)] text-xs font-semibold text-[var(--admin-sidebar-text)]">
           {initials || <UserRound size={16} />}
         </span>
-        <span className="min-w-0">
+        <span className="min-w-0 flex-1">
           <strong className="block truncate text-xs font-semibold text-[var(--admin-sidebar-text)]">
             {name}
           </strong>
           <small className="block text-[10px] text-[var(--admin-sidebar-muted)]">{role}</small>
         </span>
+        {auth.status === "authenticated" && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Sair"
+            title="Sair"
+            onClick={() =>
+              void signOut().catch(() => toast.error("Não foi possível sair. Tente novamente."))
+            }
+          >
+            <LogOut size={16} />
+          </Button>
+        )}
       </div>
     </div>
   );

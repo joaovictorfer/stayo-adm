@@ -43,7 +43,7 @@ function PropertyDetailPage() {
             <div className="flex flex-col gap-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold">{property.name}</h2>
-                {canAccessModule("implementation-list", profile?.role) && (
+                {canAccessModule("implementation", profile?.role) && (
                   <Link
                     className="admin-inline-link"
                     to="/implantacao/$id"

@@ -16,6 +16,7 @@ type Project = Pick<
   | "nickname"
   | "code"
   | "city"
+  | "condominium_id"
   | "condominium_name"
   | "unit"
   | "capacity"
@@ -72,6 +73,7 @@ export function linkedProperties(projects: Project[]) {
       name: propertyLabel(p),
       code: p.code,
       city: p.city,
+      condominiumId: p.condominium_id,
       condominiumName: p.condominium_name,
       unit: p.unit,
       capacity: p.capacity,
@@ -92,7 +94,7 @@ export const linkedPropertiesQuery = () =>
         supabase
           .from("implementation_projects")
           .select(
-            "id, core_property_id, code, nickname, city, condominium_name, unit, capacity, operational_status, status, updated_at",
+            "id, core_property_id, code, nickname, city, condominium_id, condominium_name, unit, capacity, operational_status, status, updated_at",
             { count: "exact" },
           )
           .not("core_property_id", "is", null)

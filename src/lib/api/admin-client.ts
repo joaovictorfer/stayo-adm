@@ -14,6 +14,7 @@
  * até aqui.
  */
 
+import { readPortfolioPages } from "./portfolio-pages";
 import type { AuditEvent, AuditLogEntry, AuditLogInput } from "../../types/audit";
 import type {
   CommercialTerm,
@@ -1162,10 +1163,18 @@ export function createSupabaseAdminApiClient(): AdminApiClient {
   const owners: AdminApiClient["owners"] = {
     list: async (params) => {
       const supabase = client();
-      let query = supabase.from("owner_records").select().order("name");
-      if (params?.q) query = query.or(`name.ilike.%${params.q}%,phone.ilike.%${params.q}%`);
-      const { data, error } = await query.returns<OwnerRecordRow[]>();
-      if (error) throw error;
+      const data = await readPortfolioPages<OwnerRecordRow>((from, to) => {
+        let query = supabase
+          .from("owner_records")
+          .select(
+            "id,name,phone,email,document,lifecycle_status,core_owner_id,created_at,updated_at",
+            { count: "exact" },
+          )
+          .order("name")
+          .order("id");
+        if (params?.q) query = query.or(`name.ilike.%${params.q}%,phone.ilike.%${params.q}%`);
+        return query.range(from, to).returns<OwnerRecordRow[]>();
+      });
       return data.map(ownerFromRow);
     },
     get: async (id) => {
@@ -1257,11 +1266,16 @@ export function createSupabaseAdminApiClient(): AdminApiClient {
 
   const condominiums: AdminApiClient["condominiums"] = {
     list: async (query) => {
-      let request = client().from("admin_condominiums").select("*").order("name").limit(500);
-      if (query?.trim()) request = request.ilike("name", `%${query.trim()}%`);
-      const { data, error } = await request;
-      if (error) throw error;
-      return (data ?? []).map(condominiumFromRow);
+      const rows = await readPortfolioPages((from, to) => {
+        let request = client()
+          .from("admin_condominiums")
+          .select("*", { count: "exact" })
+          .order("name")
+          .order("id");
+        if (query?.trim()) request = request.ilike("name", `%${query.trim()}%`);
+        return request.range(from, to);
+      });
+      return rows.map(condominiumFromRow);
     },
     get: async (id) => {
       const { data, error } = await client()
