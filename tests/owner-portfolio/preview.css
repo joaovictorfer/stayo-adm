@@ -1,0 +1,21 @@
+@import "tailwindcss" source(none);
+@import "../../src/config/theme.css";
+@source "../../src/components/portal/PortalExperience.tsx";
+@source "../../src/components/brand/StayoLogo.tsx";
+@source "../../src/components/ui/month-picker.tsx";
+@source "../../src/components/ui/popover.tsx";
+@source "../../src/components/ui/button.tsx";
+@source "../../src/components/ui/input.tsx";
+
+body {
+  background: #f8f7f3;
+  font-family: var(--stayo-font-ui);
+}
+[data-radix-popper-content-wrapper] [role="dialog"] {
+  background: white;
+  color: var(--stayo-forest);
+}
+[data-radix-popper-content-wrapper] button[aria-pressed="true"] {
+  background: var(--stayo-forest);
+  color: white;
+}
