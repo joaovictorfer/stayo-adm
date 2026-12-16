@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import postgres from "postgres";
+import { partiesFixture, checkParticipants } from "./owner-calendar-participants.mjs";
 
 const dir = mkdtempSync("/tmp/stayo-owner-");
 const db = join(dir, "cluster");
@@ -144,6 +145,8 @@ try {
     await sql`insert into implementation_projects(code,status,operational_status,owner_id,core_owner_id,core_property_id)
       values (${code},'ativo','operacao',${owner},${core},${id})`;
   }
+  await sql.unsafe(partiesFixture);
+  await checkParticipants(sql);
   const clean = await check();
   assert.equal(clean.visibilidade, "2/2 SELECT sem RLS efetiva");
   assert.match(clean.infra, /unique imóvel=t titular=t RPC=f schema=f/);
