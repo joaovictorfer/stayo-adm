@@ -6,7 +6,8 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", ".output", ".vinxi"] },
+  // O Vite grava o pacote minificado aqui antes de o Nitro copiar os arquivos estáticos.
+  { ignores: ["dist", ".output", ".vinxi", "public/owner-assets/portal.js"] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],
