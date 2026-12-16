@@ -46,6 +46,18 @@ function isH3SwallowedErrorBody(body: string): boolean {
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    const url = new URL(request.url);
+    const ownerHost =
+      url.origin === process.env["OWNER_CALENDAR_ORIGIN"] &&
+      url.origin !== process.env["OWNER_CALENDAR_ADMIN_ORIGIN"];
+    if (
+      url.pathname === "/portal/proprietario" ||
+      url.pathname.startsWith("/api/owner/v1/") ||
+      ownerHost
+    ) {
+      const { ownerHttp } = await import("./lib/owner-calendar/http.server");
+      return ownerHttp(request);
+    }
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);

@@ -24,6 +24,8 @@ import {
   uploadOwnerAttachment,
 } from "../lib/api/attachments";
 import { OwnerNotesPanel } from "../components/implantacao/ficha/OwnerNotesPanel";
+import { OwnerCalendarAccess } from "../components/admin/OwnerCalendarAccess";
+import { isOperationallyActivated } from "../lib/owner-portal-lifecycle";
 import { ownerPropertyLinks } from "../lib/owner-portfolio";
 import {
   adminApi,
@@ -423,7 +425,17 @@ function OwnerDetailPage() {
             <TabsContent value="documentos">
               <OwnerAttachmentsPanel ownerId={id} />
             </TabsContent>
-            <TabsContent value="portal">
+            <TabsContent value="portal" className="space-y-4">
+              {import.meta.env["VITE_OWNER_CALENDAR_MANAGEMENT"] === "true" && owner.id === id && (
+                <OwnerCalendarAccess
+                  owner={owner}
+                  eligible={
+                    implementationsQuery.isSuccess &&
+                    unverifiedLinks === 0 &&
+                    properties.some(isOperationallyActivated)
+                  }
+                />
+              )}
               <AdminSection title="Portal do proprietário">
                 {loadingLinks ? (
                   "Consultando fichas…"
