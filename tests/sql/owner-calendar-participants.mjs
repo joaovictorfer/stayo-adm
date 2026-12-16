@@ -50,7 +50,33 @@ export async function checkParticipants(sql) {
         relatorios_em_prazo: 0,
       });
       assert.ok(!JSON.stringify(info).includes("secundário"));
+      const conflicts = readFileSync(
+        "docs/proposals/owner-calendar/preflight-conflicts.sql",
+        "utf8",
+      );
+      await tx.unsafe(`
+        update implementation_projects set code='IMP-00023' where code='B';
+        insert into implementation_projects(code,owner_id)
+          select 'IMP-00024',owner_id from implementation_owners;
+      `);
+      const [row] = await tx.unsafe(conflicts);
+      assert.equal(row.primario_integral, true);
+      assert.deepEqual(row.conflitos, [
+        {
+          codigo: "IMP-00015",
+          com_principal: true,
+          participantes: 1,
+          principais: 1,
+          outros_cadastros: 1,
+          mesmo_principal: ["IMP-00023"],
+          principal_em_outra: ["IMP-00024"],
+          contas: 1,
+          convites_em_prazo: 0,
+          relatorios_em_prazo: 0,
+        },
+      ]);
       await tx.unsafe("set local role authenticated");
+      assert.equal((await tx.unsafe(conflicts))[0].conflitos, null);
       const [restricted] = await read(tx);
       assert.equal(restricted.primario_integral, false);
       for (const k of ["catalogo", "impacto", "piloto"]) assert.equal(restricted[k], null);
@@ -58,5 +84,5 @@ export async function checkParticipants(sql) {
     }),
     /^Error: fim do cenário sintético$/,
   );
-  console.log("OK · OC-Admin-02, divergência, cadastro secundário, anexos e RLS parcial");
+  console.log("OK · OC-Admin-02 e 03, divergência, cadastro secundário, anexos e RLS parcial");
 }
