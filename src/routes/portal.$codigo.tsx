@@ -1,11 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowRight, LockKeyhole, RotateCw } from "lucide-react";
-import { PortalShell } from "@/components/portal/PortalExperience";
-import { Button } from "@/components/ui/button";
-import { useAuthSession } from "@/lib/auth/session";
+import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { z } from "zod";
+import {
+  PortalShell,
+  PortalEmptyState,
+  PortalSkeleton,
+} from "@/components/portal/PortalExperience";
+import { Portfolio } from "@/components/portal/portfolio/Portfolio";
 import { isOwnerPortalCode } from "@/lib/owner-portal-code";
-import { checkOwnerPortalEntry } from "@/lib/owner-portal-entry.functions";
+import { localISODate } from "@/lib/local-date";
 
 export const Route = createFileRoute("/portal/$codigo")({
   head: () => ({
@@ -15,107 +18,232 @@ export const Route = createFileRoute("/portal/$codigo")({
       { name: "referrer", content: "no-referrer" },
     ],
   }),
+  headers: () => ({
+    "Cache-Control": "private, no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+  }),
   component: OwnerEntry,
+  errorComponent: () => <Notice kind="error" />,
 });
-
-function OwnerEntry() {
-  const { codigo } = Route.useParams();
-  const code = /^[0-9a-z]{16}$/i.test(codigo) ? codigo.toUpperCase() : "";
+const ref = z.string().regex(/^[a-f0-9]{64}$/);
+const label = z.string().min(1).max(120);
+const scope = z
+  .object({
+    properties: z.array(z.object({ ref, label }).strict()),
+    reports: z.array(
+      z
+        .object({
+          ref,
+          propertyRef: ref,
+          label,
+          competence: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+        })
+        .strict(),
+    ),
+    reviewing: z.boolean(),
+    code: z.string(),
+    ttl: z.number().positive().max(1800),
+  })
+  .strict();
+type Screen = "loading" | "error" | "invalid" | "expired" | "closed" | "limit" | "incomplete";
+const notices = {
+  error: ["Não conseguimos abrir o portal", "Confira a conexão e tente novamente."],
+  invalid: ["Endereço inválido", "Confira se copiou o link completo que a Stayo enviou."],
+  expired: [
+    "Acesso encerrado",
+    "Abra novamente o link completo que recebeu da Stayo. Se o prazo terminou, peça um novo link à equipe.",
+  ],
+  closed: ["Portal fechado", "Use seu link completo para abrir o portal novamente."],
+  limit: ["Aguarde um pouco", "Houve muitas tentativas. Tente novamente em alguns minutos."],
+  incomplete: [
+    "É preciso o link completo",
+    "Peça à equipe Stayo o link atualizado da sua ficha. O código de cadastro sozinho não abre o portal.",
+  ],
+};
+function Notice({ kind, retry }: { kind: Screen; retry?: () => void }) {
   return (
     <PortalShell width="compact" footer="Stayo · Sinta-se em casa.">
-      <div className="space-y-5 p-6 sm:p-8">
-        <div className="grid size-11 place-items-center rounded-xl bg-[var(--portal-gold-soft)] text-[var(--portal-gold)]">
-          <LockKeyhole size={21} aria-hidden />
-        </div>
-        {isOwnerPortalCode(code) ? (
-          <AccountEntry code={code} key={code} />
+      <div className="p-6">
+        {kind === "loading" ? (
+          <div role="status">
+            <p className="mb-4 text-sm">Abrindo seu portal…</p>
+            <PortalSkeleton rows={2} />
+          </div>
         ) : (
-          <>
-            <h1 className="text-2xl font-semibold text-[var(--portal-navy)]">Endereço inválido</h1>
-            <p>Confira se copiou o link completo ou peça o endereço à equipe Stayo.</p>
-          </>
+          <PortalEmptyState
+            title={notices[kind][0]!}
+            description={notices[kind][1]!}
+            {...(retry && { action: { label: "Tentar novamente", onClick: retry } })}
+          />
         )}
       </div>
     </PortalShell>
   );
 }
+function OwnerEntry() {
+  const { codigo } = Route.useParams();
+  const code = codigo.toUpperCase();
+  return isOwnerPortalCode(code) ? <Wallet key={code} code={code} /> : <Notice kind="invalid" />;
+}
 
-function AccountEntry({ code }: { code: string }) {
-  const auth = useAuthSession();
-  const userId = auth.session?.user.id;
-  // O endereço não busca a ficha. Somente uma sessão já autenticada pode
-  // conferir se o código corresponde ao seu próprio cadastro.
-  const check = useQuery({
-    queryKey: ["owner-portal-entry", userId, code],
-    enabled: !!userId,
-    queryFn: () => checkOwnerPortalEntry({ data: { code } }),
-    retry: false,
-    gcTime: 0,
-    refetchOnMount: "always",
+function send(body: Record<string, string>, signal?: AbortSignal) {
+  return fetch("/api/public/portal-direct", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Stayo-Portal": "1" },
+    body: JSON.stringify(body),
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+    credentials: "same-origin",
+    mode: "same-origin",
+    redirect: "error",
+    ...(signal && { signal }),
   });
-  const loading = auth.status === "loading" || (userId && check.isFetching);
-  const unavailable =
-    auth.status === "not_configured" ||
-    (!userId && auth.status === "error") ||
-    check.isError ||
-    check.data?.status === "unavailable";
-  const allowed = userId && check.data?.status === "ok";
+}
+
+function takeHash() {
+  const raw = window.location.hash.slice(1);
+  if (raw) history.replaceState(history.state, "", location.pathname);
+  const event = new CustomEvent("stayo-direct-once", {
+    detail: (value: string) => {
+      captured = value;
+    },
+  });
+  let captured = "";
+  window.dispatchEvent(event);
+  return raw || captured;
+}
+const noRange = () => {};
+function Wallet({ code }: { code: string }) {
+  const [page, setPage] = useState<Screen | z.infer<typeof scope>>("loading");
+  const [attempt, retry] = useState(0);
+  const secret = useRef("");
+  const fresh = useRef(true);
+  const closed = useRef(false);
+  const refresh = () => retry((n) => n + 1);
+
+  useEffect(() => {
+    let live = true;
+    let timeout: number | undefined;
+    const controller = new AbortController();
+    const hide = () => {
+      controller.abort();
+      window.clearTimeout(timeout);
+      setPage("loading");
+    };
+    const show = () => {
+      if (!closed.current) refresh();
+      else setPage("closed");
+    };
+    const visibility = () => {
+      if (document.hidden) hide();
+      else show();
+    };
+    const change = () => {
+      hide();
+      secret.current = takeHash();
+      closed.current = false;
+      fresh.current = true;
+      refresh();
+    };
+    async function load() {
+      if (closed.current) return;
+      if (fresh.current) {
+        secret.current = takeHash() || secret.current;
+        fresh.current = false;
+      }
+      if (secret.current && !/^[a-f0-9]{64}$/.test(secret.current)) {
+        secret.current = "";
+        setPage("invalid");
+        return;
+      }
+      setPage("loading");
+      const opening = !!secret.current;
+      try {
+        const res = await send(
+          opening ? { action: "open", code, secret: secret.current } : { action: "resume", code },
+          controller.signal,
+        );
+        if (!live || controller.signal.aborted) return;
+        if (!res.ok) {
+          if (res.status === 429) {
+            setPage("limit");
+            return;
+          }
+          if (res.status >= 500) {
+            setPage("error");
+            return;
+          }
+          secret.current = "";
+          setPage(opening ? "expired" : "incomplete");
+          return;
+        }
+        const state = scope.parse(await res.json());
+        if (state.code !== code) throw Error();
+        if (!live || controller.signal.aborted) return;
+        secret.current = "";
+        timeout = window.setTimeout(() => setPage("expired"), state.ttl * 1000);
+        setPage(state);
+      } catch {
+        if (live && !controller.signal.aborted) setPage("error");
+      }
+    }
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", reopen);
+    window.addEventListener("hashchange", change);
+    document.addEventListener("visibilitychange", visibility);
+    function reopen(event: PageTransitionEvent) {
+      if (event.persisted) show();
+    }
+    queueMicrotask(() => {
+      if (live && !document.hidden) void load();
+    });
+    return () => {
+      live = false;
+      controller.abort();
+      window.clearTimeout(timeout);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", reopen);
+      window.removeEventListener("hashchange", change);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }, [attempt, code]);
+  if (typeof page === "string")
+    return (
+      <Notice kind={page} {...((page === "error" || page === "limit") && { retry: refresh })} />
+    );
   return (
-    <>
-      <h1 className="text-3xl font-semibold tracking-tight text-[var(--portal-navy)]">
-        Seu portal Stayo
-      </h1>
-      <div className="rounded-2xl border border-[var(--portal-border)] bg-[var(--portal-surface-soft)] px-4 py-3">
-        <p className="text-sm text-[var(--portal-muted)]">Código de cadastro</p>
-        <p className="select-all font-mono text-lg font-semibold tracking-wide text-[var(--portal-navy)]">
-          {code}
-        </p>
-      </div>
-      {loading ? (
-        <p role="status">Conferindo seu acesso…</p>
-      ) : unavailable ? (
-        <>
-          <p role="alert">
-            Não foi possível conferir o acesso agora. Tente novamente em instantes.
-          </p>
-          <Button
-            variant="outline"
-            onClick={() => (userId ? void check.refetch() : window.location.reload())}
-          >
-            <RotateCw aria-hidden /> Tentar novamente
-          </Button>
-        </>
-      ) : allowed ? (
-        <>
-          <p>Seu cadastro foi confirmado. Consulte os imóveis liberados para a sua conta.</p>
-          <Button asChild className="w-full rounded-full">
-            <Link to="/portal/inicio">
-              Acessar meu portal <ArrowRight aria-hidden />
-            </Link>
-          </Button>
-        </>
-      ) : (
-        <>
-          <p className="text-sm leading-6 text-[var(--portal-ink)]">
-            {userId
-              ? "A conta conectada não tem acesso a este endereço. Confira o link ou entre com a conta do proprietário."
-              : "Guarde este endereço. Você poderá acompanhar todos os seus imóveis por aqui."}
-          </p>
-          <Button asChild className="h-11 w-full rounded-full">
-            <Link to="/portal/login" search={{ returnTo: "/portal/" + code }}>
-              {userId ? "Entrar com outra conta" : "Entrar com minha conta"}{" "}
-              <ArrowRight aria-hidden />
-            </Link>
-          </Button>
-          <div className="border-t border-[var(--portal-border)] pt-4 text-sm leading-6">
-            <h2 className="font-semibold text-[var(--portal-navy)]">Primeiro acesso?</h2>
-            <p>
-              Use o convite da Stayo para criar sua senha. Se ainda não recebeu o convite, informe
-              seu código de cadastro à equipe.
-            </p>
-          </div>
-        </>
-      )}
-    </>
+    <Portfolio
+      status="ready"
+      properties={page.properties.map((p) => ({
+        ...p,
+        nights: {},
+        validThrough: null,
+        lastReliableAt: null,
+      }))}
+      now={Date.now()}
+      today={localISODate()}
+      onRange={noRange}
+      retry={refresh}
+      rangeError={false}
+      refreshing={false}
+      exit={() => {
+        closed.current = true;
+        secret.current = "";
+        setPage("closed");
+        void send({ action: "exit", code }).catch(() => undefined);
+      }}
+      direct={{
+        code,
+        reviewing: page.reviewing,
+        reports: page.reports,
+        download: async (ref, cpf, signal) => {
+          const res = await send({ action: "download", code, ref, cpf }, signal);
+          if (res.status === 401 && !signal.aborted) setPage("expired");
+          if (!res.ok) throw Error(res.status === 429 ? "limit" : "denied");
+          return res.blob();
+        },
+      }}
+    />
   );
 }

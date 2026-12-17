@@ -35,11 +35,9 @@ export function ownerPortalUrl(code: string, origin: string): string {
   return new URL("/portal/" + code, base).href;
 }
 
-/** Só estes destinos internos podem sobreviver ao login. */
+/** O login anterior só aceita o retorno para o recurso de imóvel legado. */
 export function portalReturnPath(value: unknown): string | undefined {
-  if (typeof value !== "string") return;
-  if (/^\/portal\/imovel\/[a-f0-9]{64}$/.test(value)) return value;
-  if (!value.startsWith("/portal/")) return;
-  const code = value.slice("/portal/".length);
-  return isOwnerPortalCode(code) ? value : undefined;
+  return typeof value === "string" && /^\/portal\/imovel\/[a-f0-9]{64}$/.test(value)
+    ? value
+    : undefined;
 }
