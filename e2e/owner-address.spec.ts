@@ -1,5 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
+import { addDaysISO, localISODate } from "../src/lib/local-date";
+
 const recordsKey = "stayo-admin:owner-records";
 const codePattern = /^[0-9A-HJKMNP-TV-Z]{16}$/;
 
@@ -70,12 +72,39 @@ test("cadastro gera link estável com entrada direta e CPF apenas no download", 
     const visitor = await guest.newPage();
     const callsToPortal: string[] = [];
     const ref = "b".repeat(64);
+    const day = localISODate();
+    const months: string[] = [];
     await visitor.route(origin + "/api/public/portal-direct", async (route) => {
       const request = route.request();
       expect(request.method()).toBe("POST");
       expect(request.headers()["x-stayo-portal"]).toBe("1");
       const body = request.postDataJSON();
       expect(body.code).toBe(code);
+      if (body.action === "calendar") {
+        expect(Object.keys(body).sort()).toEqual(["action", "code", "from", "until"]);
+        months.push(body.from);
+        const nights =
+          body.from <= day && day < body.until
+            ? {
+                [day]: {
+                  state: "occupied",
+                  quality: "partial",
+                  arrival: null,
+                  departure: null,
+                  origin: "Booking.com",
+                  checkIn: day,
+                  checkOut: addDaysISO(day, 2),
+                },
+              }
+            : {};
+        return route.fulfill({
+          json: {
+            from: body.from,
+            until: body.until,
+            properties: [{ ref, guideStatus: "ready", nights }],
+          },
+        });
+      }
       callsToPortal.push(body.action);
       if (body.action === "open" && body.secret === "a".repeat(64)) {
         expect(body.cpf).toBeUndefined();
@@ -109,7 +138,15 @@ test("cadastro gera link estável com entrada direta e CPF apenas no download", 
     await expect(body).not.toContainText(/entrar com|senha|e-mail|login/i);
     await expect(visitor.locator("input")).toHaveCount(0);
     await visitor.getByRole("button", { name: "Calendário", exact: true }).click();
-    await expect(body).toContainText("Calendário ainda não conectado");
+    await expect(body).toContainText("Calendário do Guia Stayo");
+    await expect(visitor.locator(".op-agenda")).toContainText("Booking.com");
+    await expect(visitor.locator(".op-agenda")).toContainText("2 noites");
+    await expect(body).not.toContainText(/Livre|CPF|senha/i);
+    await visitor.getByRole("button", { name: "Próximo período" }).click();
+    await expect(body).toContainText("Calendário do Guia Stayo");
+    await expect(body).not.toContainText("Booking.com");
+    await expect(body).toContainText("Em confirmação");
+    expect(months.length).toBeGreaterThanOrEqual(2);
     await visitor.getByRole("button", { name: "Relatórios", exact: true }).click();
     await expect(visitor.locator("input")).toHaveCount(0);
     await visitor.getByRole("button", { name: "Baixar PDF" }).click();
@@ -179,5 +216,52 @@ test("dois cadastros homônimos têm endereços distintos", async ({ page, baseU
     links.add((await address(page, origin)).link);
   }
   expect(links.size).toBe(2);
+  expect(calls).toEqual([]);
+});
+
+test("o calendário separa revisão, falha de leitura e revogação sem expor o último resultado", async ({
+  page,
+  baseURL,
+}) => {
+  const origin = new URL(baseURL!).origin;
+  const calls: string[] = [];
+  await isolate(page.context(), origin, calls);
+  const ref = "d".repeat(64);
+  const code = "KPTDJE6EPAYRQ8SA";
+  let count = 0;
+  await page.route(origin + "/api/public/portal-direct", async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.action === "open")
+      return route.fulfill({
+        json: {
+          code,
+          ttl: 1200,
+          reviewing: true,
+          properties: [{ ref, label: "Imóvel 02" }],
+          reports: [],
+        },
+      });
+    expect(body.action).toBe("calendar");
+    expect(body.cpf).toBeUndefined();
+    count++;
+    if (count === 1)
+      return route.fulfill({
+        json: {
+          from: body.from,
+          until: body.until,
+          properties: [{ ref, guideStatus: "review", nights: {} }],
+        },
+      });
+    return route.fulfill({ status: count === 2 ? 503 : 401 });
+  });
+  await page.goto(origin + "/portal/" + code + "#" + "a".repeat(64), { waitUntil: "networkidle" });
+  const body = page.locator("body");
+  await expect(body).toContainText("Calendário em revisão");
+  await expect(body).not.toContainText(/Livre|Reservado|Airbnb|Booking/);
+  await page.getByRole("button", { name: "Calendário", exact: true }).click();
+  await expect(body).toContainText("Calendário indisponível");
+  await page.getByRole("button", { name: "Tentar novamente" }).click();
+  await expect(body).toContainText("Acesso encerrado");
+  await expect(body).not.toContainText(/Imóvel 02|senha|CPF/);
   expect(calls).toEqual([]);
 });

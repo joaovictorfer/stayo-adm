@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { expect, it } from "vitest";
 import type { Database } from "../../integrations/supabase/types";
-import { directPortfolio, directReport } from "./portfolio.server";
+import { calendarScope, directPortfolio, directReport } from "./portfolio.server";
 
 const owner = crypto.randomUUID();
 const subject = crypto.randomUUID();
@@ -279,4 +279,44 @@ it("confere novamente vigência, valores e CPF ao concluir o PDF", async () => {
     expect(await directReport(db, owner, generation, ref, cpf)).toBeNull();
     expect(reads).toBe(2);
   }
+});
+
+it("reconhece o escopo operacional sem consulta de CPF, reservas, publicações ou financeiro", async () => {
+  const { db, project, trace, tables } = setup();
+  tables["owner_workspace_links"] = [];
+  const result = await calendarScope(db, owner, generation);
+  expect(result.targets).toEqual([
+    {
+      ref: result.refs[0],
+      propertyId: project.core_property_id,
+      subject,
+      revision: expect.any(String),
+    },
+  ]);
+  expect(trace.join(" ")).not.toMatch(/document|workspace_links|payout|reservation/);
+});
+it.each([
+  { status: "prospect" },
+  { operational_status: "implantacao" },
+  { core_owner_id: null },
+  { core_property_id: null },
+  { code: "IMP-00007" },
+  { code: "IMP-00024" },
+  { code: "IMP-00023" },
+  { code: "IMP-00015" },
+  { core_property_id: "179ea1e1-2512-497b-9d3e-05c4c4c15cd8" },
+  { core_property_id: "828b38a7-9250-48f5-9633-6f11b4183015" },
+  { core_property_id: "8a63f56b-9d47-4c25-809f-6bf54f0b1d9a" },
+])("retém o calendário quando o escopo não foi comprovado %#", async (change) => {
+  const { db, project } = setup();
+  Object.assign(project, change);
+  expect((await calendarScope(db, owner, generation)).targets).toEqual([]);
+});
+it("retém titulares duplicados e participantes ausentes", async () => {
+  const { db, titular, tables } = setup();
+  tables["owner_records"]!.push({ ...titular, id: crypto.randomUUID() });
+  expect((await calendarScope(db, owner, generation)).targets).toEqual([]);
+  tables["owner_records"]!.pop();
+  tables["implementation_owners"] = [];
+  expect((await calendarScope(db, owner, generation)).targets).toEqual([]);
 });

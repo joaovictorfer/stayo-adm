@@ -27,6 +27,7 @@ import {
   sequence,
   shiftMonth,
   shortDay,
+  stayPeriod,
   type Property,
   type Night,
 } from "./calendar";
@@ -40,7 +41,10 @@ const lastRead = new Intl.DateTimeFormat("pt-BR", {
   timeZone: OPERATION_TIME_ZONE,
 });
 const weekdays = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
-function Mark({ night }: { night: Night }) {
+function caption(state: Night["state"], guide: boolean) {
+  return guide && state === "occupied" ? (["R", "Reservado"] as const) : labels[state];
+}
+function Mark({ night, guide }: { night: Night; guide: boolean }) {
   return (
     <span
       className="op-mark"
@@ -48,11 +52,22 @@ function Mark({ night }: { night: Night }) {
       data-pending={(night.state !== "unknown" && night.quality !== "verified") || undefined}
       aria-hidden="true"
     >
-      {labels[night.state][0]}
+      {caption(night.state, guide)[0]}
     </span>
   );
 }
-function detail(n: Night) {
+function detail(n: Night, guide: boolean) {
+  if (guide)
+    return [
+      caption(n.state, true)[1],
+      n.quality === "stale"
+        ? "Dados desatualizados"
+        : n.quality === "conflict"
+          ? "Registros sobrepostos"
+          : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
   return [labels[n.state][1], movement(n), notice(n), n.continues ? "Continuação da estadia" : ""]
     .filter(Boolean)
     .join(" · ");
@@ -71,17 +86,19 @@ const meanings = {
   renovation: "Noite reservada para reforma.",
   unknown: "Ainda não foi possível confirmar esta noite.",
 };
-function Legend() {
+function Legend({ guide }: { guide: boolean }) {
   const sheet = useRef<HTMLDialogElement>(null);
-  const states = Object.keys(labels) as Night["state"][];
+  const states: Night["state"][] = guide
+    ? ["occupied", "blocked", "unknown"]
+    : (Object.keys(labels) as Night["state"][]);
   return (
-    <div className="op-legend" aria-label="Legenda">
+    <div className="op-legend" data-guide={guide || undefined} aria-label="Legenda">
       {states.map((state) => (
         <span key={state}>
           <span className="op-mark" data-state={state} aria-hidden="true">
-            {labels[state][0]}
+            {caption(state, guide)[0]}
           </span>
-          {labels[state][1]}
+          {caption(state, guide)[1]}
         </span>
       ))}
       <button
@@ -107,19 +124,58 @@ function Legend() {
         {states.map((state) => (
           <div key={state} className="op-event">
             <span className="op-mark" data-state={state} aria-hidden="true">
-              {labels[state][0]}
+              {caption(state, guide)[0]}
             </span>
             <div>
-              <strong>{labels[state][1]}</strong>
+              <strong>{caption(state, guide)[1]}</strong>
               <p>{meanings[state]}</p>
             </div>
           </div>
         ))}
         <p className="op-key">
-          O contorno tracejado indica atualização pendente. Cada data representa a noite que começa
-          naquele dia.
+          {guide
+            ? "O Guia Stayo informa reservas e bloqueios. Uma noite em confirmação pode estar ocupada. A saída encerra a estadia antes da noite daquela data."
+            : "O contorno tracejado indica atualização pendente. Cada data representa a noite que começa naquele dia."}
         </p>
       </dialog>
+    </div>
+  );
+}
+const guideMessages = {
+  ready: "Calendário do Guia Stayo",
+  review: "Calendário em revisão",
+  loading: "Consultando o Guia Stayo…",
+  unavailable: "Calendário indisponível",
+};
+function GuideNotice({ properties, retry }: Pick<DayProps, "properties" | "retry">) {
+  const available = properties.some((p) => p.guideStatus === "ready");
+  const failed = properties.some((p) => p.guideStatus === "unavailable");
+  const busy = properties.some((p) => p.guideStatus === "loading");
+  const status = busy ? "loading" : failed ? "unavailable" : available ? "ready" : "review";
+  return (
+    <div className="op-direct-notice" role="status">
+      <CalendarDays size={18} aria-hidden />
+      <div>
+        <strong>
+          {status === "unavailable" && available
+            ? "Alguns calendários indisponíveis"
+            : guideMessages[status]}
+        </strong>
+        {status === "ready" && <p>Datas em confirmação podem estar ocupadas.</p>}
+        {status === "review" && <p>A Stayo está conferindo o vínculo com o imóvel.</p>}
+        {status === "unavailable" && (
+          <p>
+            {available
+              ? "Alguns imóveis ficaram sem leitura."
+              : "Não foi possível consultar o Guia Stayo neste período."}
+          </p>
+        )}
+      </div>
+      {failed && !busy && (
+        <button type="button" className="op-icon" aria-label="Tentar novamente" onClick={retry}>
+          <RotateCw size={17} />
+        </button>
+      )}
     </div>
   );
 }
@@ -156,38 +212,54 @@ export function Overview({
   rangeError,
   onRange,
 }: DayProps) {
+  const guide = properties.some((p) => !!p.guideStatus);
+  const hasCalendar = !guide || properties.some((p) => p.guideStatus === "ready");
   const strip = useMemo(
     () => sequence(day, 7).map((date) => ({ date, title: longDayLabel(date) })),
     [day],
   );
   useEffect(() => {
-    onRange(addDaysISO(day, -7), addDaysISO(day, 42));
-  }, [day, onRange]);
+    if (guide) onRange(day, addDaysISO(day, 7));
+    else onRange(addDaysISO(day, -7), addDaysISO(day, 42));
+  }, [day, onRange, guide]);
   return (
     <>
+      {guide && <GuideNotice properties={properties} retry={retry} />}
       <div className="op-cards">
         {properties.map((p) => {
+          if (p.guideStatus && p.guideStatus !== "ready")
+            return (
+              <article key={p.ref} className="op-card op-body">
+                <h2>{p.label}</h2>
+                {hasCalendar && <p className="op-checked">{guideMessages[p.guideStatus]}</p>}
+              </article>
+            );
           const n = nightAt(p, day, now);
           const next = nextMovement(p, day, now);
 
           return (
-            <article key={p.ref} className="op-card">
+            <article key={p.ref} className="op-card" data-guide={guide || undefined}>
               <div className="op-body">
                 <div className="op-row">
                   <h2>{p.label}</h2>
                   <span className="op-badge" data-state={n.state}>
-                    {labels[n.state][1]}
+                    {caption(n.state, guide)[1]}
                   </span>
                 </div>
                 <p className="op-today">
-                  {notice(n) ||
-                    (n.state === "unknown"
-                      ? "Ainda não conseguimos confirmar esta noite."
-                      : movement(n)
-                        ? [movement(n) + " hoje", next].filter(Boolean).join(" · ")
-                        : (next ?? "Sem movimentação confirmada para hoje."))}
+                  {guide
+                    ? (stayPeriod(n) ??
+                      (n.state === "unknown"
+                        ? "A disponibilidade de hoje ainda não foi confirmada."
+                        : detail(n, true) + " hoje"))
+                    : notice(n) ||
+                      (n.state === "unknown"
+                        ? "Ainda não conseguimos confirmar esta noite."
+                        : movement(n)
+                          ? [movement(n) + " hoje", next].filter(Boolean).join(" · ")
+                          : (next ?? "Sem movimentação confirmada para hoje."))}
                 </p>
-                <Checked now={now} property={p} />
+                {!guide && <Checked now={now} property={p} />}
                 <div className="op-strip" aria-label="Próximas sete noites">
                   {strip.map(({ date, title }) => {
                     const row = nightAt(p, date, now);
@@ -196,11 +268,11 @@ export function Overview({
                         type="button"
                         key={date}
                         onClick={() => open(p, date)}
-                        title={detail(row)}
-                        aria-label={p.label + " · " + title + " · " + detail(row)}
+                        title={detail(row, guide)}
+                        aria-label={p.label + " · " + title + " · " + detail(row, guide)}
                       >
                         <small>{date === day ? "Hoje" : Number(date.slice(-2))}</small>
-                        <Mark night={row} />
+                        <Mark night={row} guide={guide} />
                       </button>
                     );
                   })}
@@ -230,7 +302,7 @@ export function Overview({
           );
         })}
       </div>
-      <Legend />
+      {hasCalendar && <Legend guide={guide} />}
     </>
   );
 }
@@ -263,6 +335,8 @@ export function Calendars({
   const [list, setList] = useState(false);
   const agenda = useRef<HTMLElement>(null);
   const grid = useRef<HTMLDivElement>(null);
+  const guide = properties.some((p) => !!p.guideStatus);
+  const hasCalendar = !guide || properties.some((p) => p.guideStatus === "ready");
   useEffect(() => {
     const element = grid.current;
     if (!element) return;
@@ -272,7 +346,7 @@ export function Calendars({
       if (delta < (!single && width === 31 ? 160 : 0) || delta + 44 > element.clientWidth)
         element.scrollLeft += delta - element.clientWidth / 2;
     }
-  }, [day, width, single, list]);
+  }, [day, width, single, list, hasCalendar]);
   const [anchor, setAnchor] = useState(day);
   useEffect(() => {
     const resize = () => setWidth(widthGroup());
@@ -287,10 +361,26 @@ export function Calendars({
       dayLabels: Object.fromEntries(period.days.map((d) => [d, longDayLabel(d)])),
     };
   }, [day, anchor, single, width]);
-  const readUntil = calendarReadUntil(until, single && !list ? day : undefined);
+  const readUntil = calendarReadUntil(until, single && !list && !guide ? day : undefined);
   useEffect(() => {
     onRange(start, readUntil);
   }, [start, readUntil, onRange]);
+  if (guide && properties.every((p) => p.guideStatus === "review"))
+    return (
+      <>
+        <GuideNotice properties={properties} retry={retry} />
+        <div className="op-row op-tools">
+          {back && (
+            <button className="op-link op-back" type="button" onClick={back}>
+              <ArrowLeft size={16} /> Todos os imóveis
+            </button>
+          )}
+          <button type="button" className="op-action" onClick={retry}>
+            <RotateCw size={16} /> Atualizar
+          </button>
+        </div>
+      </>
+    );
   const offset = (parseCalendarDate(start)!.getUTCDay() + 6) % 7;
   const title = monthly
     ? monthTitle(day)
@@ -318,7 +408,7 @@ export function Calendars({
         className="op-cell"
         aria-pressed={date === day}
         aria-current={date === today ? "date" : undefined}
-        aria-label={[p.label, dayLabels[date], detail(n)].join(" · ")}
+        aria-label={[p.label, dayLabels[date], detail(n, guide)].join(" · ")}
         onClick={() => {
           if (!monthly && width === 5) setAnchor(start);
           setDay(date);
@@ -327,8 +417,8 @@ export function Calendars({
         }}
       >
         {single && <span>{Number(date.slice(-2))}</span>}
-        <Mark night={n} />
-        {single && (
+        <Mark night={n} guide={guide} />
+        {single && !guide && (
           <small aria-hidden="true">
             {n.departure && n.arrival ? (
               <ArrowDownUp size={14} />
@@ -350,15 +440,28 @@ export function Calendars({
       {properties.map((p) => {
         const n = nightAt(p, date, now);
         const next = single && !list ? nextMovement(p, date, now) : null;
+        const period = guide && stayPeriod(n);
+        const pending =
+          p.guideStatus && p.guideStatus !== "ready" ? guideMessages[p.guideStatus] : null;
         return (
           <div className="op-event" key={p.ref}>
-            <Mark night={n} />
+            <Mark night={n} guide={guide} />
             <div>
               {!single && <strong>{p.label}</strong>}
-              <p>{detail(n)}</p>
-              {n.state === "unknown" && <p>Ainda não conseguimos confirmar esta data.</p>}
+              <p>{pending ?? detail(n, guide)}</p>
+              {period && (
+                <div className="op-stay">
+                  {n.origin && <strong>{n.origin}</strong>}
+                  <p>{period}</p>
+                </div>
+              )}
+              {!pending && n.state === "unknown" && (
+                <p>Ainda não conseguimos confirmar esta data.</p>
+              )}
               {next && <p>{next}</p>}
-              {!single && (!list || n.quality === "stale") && <Checked now={now} property={p} />}
+              {!guide && !single && (!list || n.quality === "stale") && (
+                <Checked now={now} property={p} />
+              )}
             </div>
             {!single && (
               <button
@@ -380,6 +483,7 @@ export function Calendars({
   );
   return (
     <>
+      {guide && <GuideNotice properties={properties} retry={retry} />}
       <div className="op-row op-tools">
         {back && (
           <button className="op-link op-back" type="button" onClick={back}>
@@ -389,12 +493,17 @@ export function Calendars({
         <button type="button" className="op-action" onClick={() => jump(today)}>
           Hoje
         </button>
-        <button type="button" className="op-action" onClick={() => setList(!list)}>
-          {list ? <CalendarDays size={16} /> : <List size={16} />}
-          {list ? "Grade" : "Lista"}
-        </button>
+        {hasCalendar && (
+          <button type="button" className="op-action" onClick={() => setList(!list)}>
+            {list ? <CalendarDays size={16} /> : <List size={16} />}
+            {list ? "Grade" : "Lista"}
+          </button>
+        )}
       </div>
-      <div className={single && !list ? "op-individual" : "op-compare"}>
+      <div
+        className={single && !list ? "op-individual" : "op-compare"}
+        data-guide={guide || undefined}
+      >
         <article className="op-card op-board">
           <div className="op-row op-period">
             <button
@@ -415,8 +524,8 @@ export function Calendars({
               <ChevronRight />
             </button>
           </div>
-          {single && <Checked now={now} property={properties[0]!} />}
-          {!refreshing && !rangeError && complete < properties.length && (
+          {single && !guide && <Checked now={now} property={properties[0]!} />}
+          {!guide && !refreshing && !rangeError && complete < properties.length && (
             <div className="op-alert" role="status">
               <span>
                 {single
@@ -433,7 +542,7 @@ export function Calendars({
               </button>
             </div>
           )}
-          {!list && (
+          {hasCalendar && !list && (
             <div
               ref={grid}
               className="op-scroll"
@@ -471,15 +580,19 @@ export function Calendars({
                         {p.label}
                         <ChevronRight size={16} />
                       </button>
-                      {days.map((d) => cell(p, d))}
+                      {p.guideStatus && p.guideStatus !== "ready" ? (
+                        <span className="op-line-status">{guideMessages[p.guideStatus]}</span>
+                      ) : (
+                        days.map((d) => cell(p, d))
+                      )}
                     </div>
                   ))}
                 </div>
               )}
             </div>
           )}
-          <Legend />
-          {single && !list && (
+          {hasCalendar && <Legend guide={guide} />}
+          {single && !list && !guide && (
             <div className="op-key op-movements">
               <span>
                 <ArrowDown size={14} /> Entrada
@@ -496,9 +609,11 @@ export function Calendars({
             </div>
           )}
         </article>
-        <section ref={agenda} aria-label="Agenda" aria-live="polite" className="op-card op-body">
-          {list ? days.map(rows) : rows(day)}
-        </section>
+        {hasCalendar && (
+          <section ref={agenda} aria-label="Agenda" aria-live="polite" className="op-card op-body">
+            {list ? days.map(rows) : rows(day)}
+          </section>
+        )}
       </div>
     </>
   );

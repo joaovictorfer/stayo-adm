@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { Field, NotFoundPanel, PageHeader, Panel } from "@/components/data/ListStates";
 import { PortfolioRead } from "@/components/admin/PortfolioRead";
+import { GuideCalendar } from "@/components/admin/GuideCalendar";
 import { canAccessModule } from "@/config/navigation";
 import { useAuthSession } from "@/lib/auth/session";
 import { linkedPropertiesQuery, operationalStaysQuery } from "@/lib/api/portfolio";
@@ -76,6 +77,13 @@ function PropertyDetailPage() {
                   }
                 />
               </div>
+              {profile?.active && (profile.role === "admin" || profile.role === "super_admin") && (
+                <GuideCalendar
+                  key={`${profile.id}:${property.implementationId}:${property.id}:${property.updatedAt}`}
+                  implementationId={property.implementationId}
+                  expectedPropertyId={property.id}
+                />
+              )}
               {canAccessModule("reservations", profile?.role) && (
                 <PropertyStays
                   implementationId={property.implementationId}

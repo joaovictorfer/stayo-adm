@@ -245,7 +245,7 @@ export async function resume(db: Db, code: string, value: string): Promise<Link 
 export async function audit(
   db: Db,
   link: Link,
-  event: "opened" | "download_attempt" | "download" | "closed",
+  event: "opened" | "calendar" | "download_attempt" | "download" | "closed",
 ) {
   const r = await db.from("audit_logs").insert({
     actor_id: null,
@@ -260,9 +260,15 @@ export async function audit(
 
 // A tentativa é confirmada antes de conferir o CPF. Mesmo em workers distintos
 // no máximo as cinco primeiras transações da janela podem prosseguir.
-export async function permit(db: Db, link: Link, event: "opened" | "download_attempt") {
-  const max = event === "opened" ? 30 : 5;
-  const cutoff = new Date(Date.now() - (event === "opened" ? 60 : 900) * 1000).toISOString();
+export async function permit(
+  db: Db,
+  link: Link,
+  event: "opened" | "calendar" | "download_attempt",
+) {
+  const max = event === "download_attempt" ? 5 : 30;
+  const cutoff = new Date(
+    Date.now() - (event === "download_attempt" ? 900 : 60) * 1000,
+  ).toISOString();
   const count = async () => {
     const r = await db
       .from("audit_logs")

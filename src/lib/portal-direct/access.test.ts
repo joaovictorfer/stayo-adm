@@ -12,6 +12,8 @@ const links = vi.hoisted(() => ({
 const data = vi.hoisted(() => ({ directPortfolio: vi.fn(), directReport: vi.fn() }));
 vi.mock("./link.server", () => links);
 vi.mock("./portfolio.server", () => data);
+const guide = vi.hoisted(() => ({ readDirectGuide: vi.fn() }));
+vi.mock("./guide.server", () => guide);
 const db = {} as Parameters<typeof serveDirect>[1];
 const origin = "https://adm.stayogramado.com.br";
 const code = "KPTDJE6EPAYRQ8SA";
@@ -146,4 +148,81 @@ it("interrompe uma leitura revogada em andamento e não vaza erro da auditoria",
   expect(no.status).toBe(503);
   expect(await no.text()).toBe("");
   expect(data.directReport).not.toHaveBeenCalled();
+});
+const query = { action: "calendar", code, from: "2026-12-01", until: "2027-01-01" };
+const calendarItem = {
+  ref,
+  guideStatus: "ready",
+  nights: {
+    "2026-12-28": {
+      state: "occupied",
+      quality: "partial",
+      arrival: null,
+      departure: null,
+      origin: "Direta",
+      checkIn: "2026-12-28",
+      checkOut: "2027-01-03",
+    },
+  },
+};
+it("só lê o período na sessão válida, sem CPF, resposta privada e limite separado", async () => {
+  guide.readDirectGuide.mockResolvedValue([calendarItem]);
+  expect((await request(query)).status).toBe(401);
+  expect(guide.readDirectGuide).not.toHaveBeenCalled();
+  const res = await request(query, { cookie: true });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("cache-control")).toContain("no-store");
+  expect(res.headers.has("set-cookie")).toBe(false);
+  expect(await res.json()).toEqual({
+    from: query.from,
+    until: query.until,
+    properties: [calendarItem],
+  });
+  expect(guide.readDirectGuide).toHaveBeenCalledWith(db, link, query.from, query.until);
+  expect(links.permit).toHaveBeenCalledWith(db, link, "calendar");
+  expect(data.directReport).not.toHaveBeenCalled();
+  links.permit.mockResolvedValue(false);
+  expect((await request(query, { cookie: true })).status).toBe(429);
+  expect(guide.readDirectGuide).toHaveBeenCalledTimes(1);
+});
+it("revalida a revogação antes de entregar as noites", async () => {
+  guide.readDirectGuide.mockResolvedValue([calendarItem]);
+  links.stillCurrent.mockResolvedValue(false);
+  const res = await request(query, { cookie: true });
+  expect(res.status).toBe(401);
+  expect(await res.text()).toBe("");
+});
+it.each([
+  { ownerId: "x" },
+  { property_id: "x" },
+  { ref },
+  { cpf: download.cpf },
+  { secret: input.secret },
+  { until: query.from },
+  { from: "2026-09-29" },
+  { until: "2027-02-29" },
+  { until: "2027-05-01" },
+])("recusa seleção ou período inválido %#", async (extra) => {
+  expect((await request({ ...query, ...extra }, { cookie: true })).status).toBe(400);
+  expect(guide.readDirectGuide).not.toHaveBeenCalled();
+});
+it("rejeita dados privados, datas fora do período, origem livre e disponibilidade sem prova", async () => {
+  for (const extra of [
+    { guest_name: "privado" },
+    { state: "free" },
+    { origin: "privado" },
+    { checkOut: "2026-12-27" },
+  ]) {
+    guide.readDirectGuide.mockResolvedValue([
+      {
+        ...calendarItem,
+        nights: { "2026-12-28": { ...calendarItem.nights["2026-12-28"], ...extra } },
+      },
+    ]);
+    const res = await request(query, { cookie: true });
+    expect(res.status).toBe(503);
+    expect(await res.text()).toBe("");
+  }
+  guide.readDirectGuide.mockResolvedValue([calendarItem]);
+  expect((await request({ ...query, until: "2026-12-20" }, { cookie: true })).status).toBe(503);
 });
