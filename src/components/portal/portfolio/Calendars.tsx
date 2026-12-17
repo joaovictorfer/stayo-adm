@@ -18,6 +18,7 @@ import {
 import { addDaysISO, longDayLabel, OPERATION_TIME_ZONE, parseCalendarDate } from "@/lib/local-date";
 import {
   labels,
+  calendarReadUntil,
   calendarWindow,
   monthTitle,
   movement,
@@ -286,9 +287,10 @@ export function Calendars({
       dayLabels: Object.fromEntries(period.days.map((d) => [d, longDayLabel(d)])),
     };
   }, [day, anchor, single, width]);
+  const readUntil = calendarReadUntil(until, single && !list ? day : undefined);
   useEffect(() => {
-    onRange(start, until);
-  }, [start, until, onRange]);
+    onRange(start, readUntil);
+  }, [start, readUntil, onRange]);
   const offset = (parseCalendarDate(start)!.getUTCDay() + 6) % 7;
   const title = monthly
     ? monthTitle(day)

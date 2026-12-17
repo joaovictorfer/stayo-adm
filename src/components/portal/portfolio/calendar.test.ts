@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   monthDays,
+  calendarReadUntil,
   calendarWindow,
   monday,
   shiftMonth,
@@ -101,6 +102,53 @@ it("não confunde saída com a ocupação da próxima noite", () => {
   const night = nightAt({ ...sample, nights: { [day]: checkout } }, day, before);
   expect(night.state).toBe("free");
   expect(movement(night)).toBe("Saída");
+});
+it("mantém dezembro na grade e encontra a saída de janeiro na mesma leitura", () => {
+  const arrival = "2026-12-30";
+  const grid = calendarWindow(arrival, arrival, 31);
+  const until = calendarReadUntil(grid.until, arrival);
+  expect(grid.days).toHaveLength(31);
+  expect(grid.end).toBe(day);
+  expect(grid.until).toBe("2027-01-01");
+  expect(until).toBe("2027-01-31");
+  const stay = { ...free, state: "occupied" as const };
+  const p = {
+    ...sample,
+    nights: {
+      [arrival]: { ...stay, arrival: true },
+      [day]: stay,
+      "2027-01-01": stay,
+      "2027-01-02": { ...free, departure: true },
+    },
+  };
+  expect(nextMovement(p, arrival, before)).toBe("Saída em 2 de jan");
+  expect(nightAt(p, "2027-01-02", before).state).toBe("free");
+  expect(nextMovement(p, arrival, cut)).toBeNull();
+  for (const gap of [
+    undefined,
+    { ...stay, quality: "partial" as const },
+    { ...stay, departure: null },
+  ]) {
+    const changed = { ...p, nights: { ...p.nights, "2027-01-01": gap } };
+    expect(nextMovement(changed, arrival, before)).toBeNull();
+  }
+});
+it("limita o detalhe individual ao 31º dia seguinte e não amplia a lista ou comparação", () => {
+  const grid = calendarWindow(day, day, 31);
+  expect(calendarReadUntil(grid.until, day)).toBe("2027-02-01");
+  expect(calendarReadUntil("2028-03-01", "2028-02-29")).toBe("2028-04-01");
+  for (const width of [5, 7, 31] as const) {
+    const { until } = calendarWindow(day, day, width);
+    expect(calendarReadUntil(until)).toBe(until);
+  }
+  const nights = Object.fromEntries(
+    sequence(day, 33).map((d) => [d, { ...free, departure: false }]),
+  );
+  const p = { ...sample, nights };
+  nights["2027-02-01"]!.departure = true;
+  expect(nextMovement(p, day, before)).toBeNull();
+  nights["2027-01-31"]!.departure = true;
+  expect(nextMovement(p, day, before)).toBe("Saída em 31 de jan");
 });
 it.each(["maintenance", "blocked", "owner_use", "renovation", "occupied"] as const)(
   "preserva %s sem anunciar movimento quando falta comprovação",

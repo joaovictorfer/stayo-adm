@@ -2,6 +2,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarDays, LoaderCircle, LockKeyhole } from "lucide-react";
+import { accessDayEnd } from "../../lib/owner-calendar/access-day";
 import { PortalShell } from "./PortalExperience";
 import { Portfolio } from "./portfolio/Portfolio";
 import type { Property } from "./portfolio/calendar";
@@ -81,6 +82,7 @@ export function OwnerCalendar({ entry }: { entry: Entry }) {
     readAt: 0,
     serverAt: 0,
     expires: 0,
+    dayEnd: 0,
     controller: null as AbortController | null,
     period: null as Period | null,
     private: false,
@@ -101,7 +103,7 @@ export function OwnerCalendar({ entry }: { entry: Entry }) {
     refresh(false);
   }, []);
   const load = useCallback(
-    async (period: Period | null, activity: boolean) => {
+    async (period: Period | null, activity: boolean, retryTomorrow = true): Promise<void> => {
       const s = state.current;
       if (s.logout || entry.signal.aborted) return;
       if (!s.csrf) return clear("invalid");
@@ -138,6 +140,16 @@ export function OwnerCalendar({ entry }: { entry: Entry }) {
           !(Date.parse(result.expiresAt) > current)
         )
           throw 401;
+        const dayEnd = accessDayEnd(result.today, result.now);
+        if (!Number.isFinite(dayEnd)) throw 409;
+        // A resposta pode ter cruzado a meia-noite em trânsito. Nunca montar a
+        // carteira anterior, nem entrar em repetição se o servidor estiver atrasado.
+        if (current >= dayEnd) {
+          if (!retryTomorrow) throw 409;
+          clear("loading");
+          return load(null, false, false);
+        }
+        s.dayEnd = dayEnd;
         s.period = { from: result.from, until: result.until };
         s.readAt = readAt;
         s.wallTime = wallTime;
@@ -157,6 +169,15 @@ export function OwnerCalendar({ entry }: { entry: Entry }) {
     },
     [clear, entry],
   );
+  const rollover = useCallback(() => {
+    const s = state.current;
+    if (!s.private || s.logout || entry.signal.aborted) return;
+    // A nova vigência pode ter outra carteira ou nenhuma. Retirar toda a
+    // projeção antes de consultar o servidor sem atividade do usuário.
+    flushSync(() => clear("loading"));
+    s.dirty = false;
+    void load(null, false, false);
+  }, [clear, entry, load]);
   const onRange = useCallback(
     (from: string, until: string) => {
       const s = state.current;
@@ -237,6 +258,7 @@ export function OwnerCalendar({ entry }: { entry: Entry }) {
         clear("invalid");
         return;
       }
+      if (current >= s.dayEnd) return rollover();
       setNow((previous) => Math.max(previous, current));
       if (elapsed >= 60_000 && !s.controller) void load(s.period, s.dirty);
     }, 1000);
@@ -257,28 +279,33 @@ export function OwnerCalendar({ entry }: { entry: Entry }) {
       document.removeEventListener("keydown", touch);
       document.removeEventListener("pointerdown", touch);
     };
-  }, [clear, entry, load]);
+  }, [clear, entry, load, rollover]);
   useEffect(() => {
     if (!data) return;
+    const s = state.current;
+    const dayEnd = s.dayEnd;
     const deadlines = [
+      dayEnd,
       Date.parse(data.expiresAt),
       ...data.properties.map((p) => Date.parse(p.validThrough ?? "")),
     ].filter((t) => Number.isFinite(t) && t > now);
     const next = Math.min(...deadlines);
     if (!Number.isFinite(next)) return;
-    const s = state.current;
     const wait =
       next - s.serverAt - Math.max(performance.now() - s.readAt, Date.now() - s.wallTime);
     const timer = setTimeout(
       () => {
-        if (!s.private) return;
-        if (next >= s.expires) clear("invalid");
+        if (!s.private || dayEnd !== s.dayEnd) return;
+        const current =
+          s.serverAt + Math.max(performance.now() - s.readAt, Date.now() - s.wallTime);
+        if (Math.max(next, current) >= s.expires) clear("invalid");
+        else if (Math.max(next, current) >= dayEnd) rollover();
         else setNow(next);
       },
-      Math.max(0, wait),
+      Math.max(0, Math.ceil(wait)),
     );
     return () => clearTimeout(timer);
-  }, [data, now, clear]);
+  }, [data, now, clear, rollover]);
   if (view === "active" && data) {
     return (
       <Portfolio

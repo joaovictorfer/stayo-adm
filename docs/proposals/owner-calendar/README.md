@@ -86,3 +86,11 @@ A proposta confere cadastro, composição e vínculo antes de consultar o Core, 
 - Dez grupos aprovados no modo integrado. Duas fichas e 14 noites sem cobertura permaneceram em confirmação. Alteração de papel após a resposta do Core impediu a entrega de conteúdo. As consultas seguintes e a troca do segredo foram recusadas sem nova chamada ao Core. A revogação continuou funcionando. Também passaram inserção concorrente nas duas direções, rollback, papel incompatível, duplicata, troca de composição, isolamento de outra carteira, perda da FK imediata e recusa de snapshot antigo.
 
 **BLOQUEADO para publicação.** Os pré-requisitos de titularidade, os apontamentos da [#55](https://github.com/joaovictorfer/stayo-adm/pull/55), a retenção do piloto e a cobertura do calendário permanecem. A proposta SQL está fora de migrations. Só é válida como instalação inicial em schema ausente. Não substituir uma instalação existente com esse arquivo.
+
+### Virada do mês e vigência da carteira
+
+**CONFIRMADO em isolamento.** A grade de um imóvel permanece mensal. Ao selecionar um dia, a leitura inclui os 31 dias seguintes para localizar a próxima entrada ou saída, mesmo na virada do ano. O limite é exclusivo e o intervalo fica dentro dos 93 dias aceitos pelo servidor. Com uma lacuna na verificação das noites ou dos movimentos, o detalhe não antecipa o evento posterior. Lista e comparação mantêm suas janelas.
+
+Na mudança do dia em São Paulo o cliente retira os dados da carteira, cancela a consulta em curso e volta ao início após nova autorização. A consulta automática não registra atividade do proprietário. Se o dia muda enquanto a resposta está a caminho, o cliente descarta o retorno e tenta uma única vez. Uma sessão vencida tem precedência. O servidor continua responsável pela autorização. Um navegador suspenso pode atrasar temporizadores, por isso a retomada também exige revalidação.
+
+Foram aprovados 109 testes dirigidos com TZ=Pacific/Honolulu, compilação TypeScript, lint dos arquivos alterados, build do portal e 21 cenários em Chromium com dados sintéticos. A validação inclui 320, 375, 390, 430, 768 e 1440 px, consulta pendente à meia-noite, expiração, recusa e relógio atrasado. **NÃO VERIFICADO** com dados produtivos. Não houve instalação ou ativação.

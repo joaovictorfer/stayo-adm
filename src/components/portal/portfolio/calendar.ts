@@ -114,9 +114,19 @@ export function monthTitle(day: string) {
   return title.charAt(0).toUpperCase() + title.slice(1);
 }
 
+const movementHorizon = 31;
+
+// A grade é limitada ao mês. O detalhe também precisa enxergar os 31 dias
+// seguintes ao dia selecionado, inclusive quando a saída cai no próximo mês.
+export function calendarReadUntil(visibleUntil: string, detailDay?: string) {
+  if (!detailDay) return visibleUntil;
+  const exclusive = addDaysISO(detailDay, movementHorizon + 1);
+  return exclusive > visibleUntil ? exclusive : visibleUntil;
+}
+
 export function nextMovement(p: Property, day: string, now: number) {
   if (nightAt(p, day, now).quality !== "verified") return null;
-  for (const date of sequence(addDaysISO(day, 1), 31)) {
+  for (const date of sequence(addDaysISO(day, 1), movementHorizon)) {
     const night = nightAt(p, date, now);
     if (night.quality !== "verified" || night.arrival === null || night.departure === null)
       return null;

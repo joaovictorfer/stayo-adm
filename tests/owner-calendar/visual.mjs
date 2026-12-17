@@ -97,7 +97,10 @@ async function journey(browser, width, scenario = "visual") {
     locale: "en-US",
   });
   const page = await context.newPage();
-  if (scenario === "refresh" || scenario === "transit") await page.clock.install();
+  const midnight = scenario.startsWith("midnight");
+  if (midnight || scenario === "refresh" || scenario === "transit") await page.clock.install();
+  const baseTime = Date.parse(midnight ? "2026-12-17T02:59:55Z" : today + "T15:00:00Z");
+  const dates = [];
   const stale = Promise.withResolvers();
   let cancelled = false;
   page.on("requestfailed", (r) => {
@@ -147,8 +150,10 @@ async function journey(browser, width, scenario = "visual") {
       return abort("requisição sem identificador do portal " + req.resourceType());
     if (headers["referer"]) return abort("origem compartilhada por referer");
     if (method !== "GET" && headers["origin"] !== origin) return abort("origem ausente");
-    const now = Date.now() + offset;
-    const expiresAt = new Date(now + 1800000).toISOString();
+    const now = baseTime + offset;
+    const expiresAt = new Date(
+      scenario === "midnightExpired" ? baseTime + 5000 : now + 1800000,
+    ).toISOString();
     const ok = (data, status = 200, headers = {}) =>
       route.fulfill({ status, headers, json: { data, meta: { request_id: randomUUID() } } });
     const invalid = () =>
@@ -188,15 +193,48 @@ async function journey(browser, width, scenario = "visual") {
       if (!pin || !session) return abort("consulta sem vínculo com a sessão");
       if (denied || pin !== (session === "B" ? second.csrf : csrf)) return invalid();
       if (scenario === "switch" && !overview && session === "A") await stale.promise;
+      if (midnight && !overview && scenario === "midnightPending") await stale.promise;
+      if (midnight && overview && offset > 0 && scenario !== "midnightTransit") await stale.promise;
+      if (midnight && denied) return invalid();
       const useSecond = session === "B" || (scenario === "responseMismatch" && !overview);
-      const from = overview ? "2026-12-09" : url.searchParams.get("from");
-      const until = overview ? "2027-01-27" : url.searchParams.get("until");
+      const newDay = midnight && now >= baseTime + 5000;
+      const from = overview ? (newDay ? "2026-12-10" : "2026-12-09") : url.searchParams.get("from");
+      const until = overview
+        ? newDay
+          ? "2027-01-28"
+          : "2027-01-27"
+        : url.searchParams.get("until");
+      dates.push({ from, until });
       if (
         !(Date.parse(from) < Date.parse(until)) ||
         Date.parse(until) - Date.parse(from) > 93 * 86400000
       )
         return abort("período fora do contrato");
       const results = properties(from, until, now);
+      if (scenario === "crossYear") {
+        const nights = results[0].nights;
+        for (const date of ["2026-12-30", "2026-12-31", "2027-01-01"]) {
+          if (nights[date])
+            nights[date] = {
+              state: "occupied",
+              quality: "verified",
+              arrival: date === "2026-12-30",
+              departure: false,
+            };
+        }
+        if (nights["2027-01-02"])
+          nights["2027-01-02"] = {
+            state: "free",
+            quality: "verified",
+            arrival: false,
+            departure: true,
+          };
+      }
+      if (scenario === "midnightTransit" && !offset) {
+        offset = 6000;
+        await page.clock.fastForward(offset);
+      }
+      if (scenario === "midnightStuck") await page.clock.fastForward(6000);
       if ((scenario === "refresh" || scenario === "transit") && !offset)
         for (const result of results) result.validThrough = new Date(now + 5000).toISOString();
       if (scenario === "transit") await page.clock.fastForward(6000);
@@ -204,7 +242,7 @@ async function journey(browser, width, scenario = "visual") {
         properties: useSecond
           ? [{ ...results[0], label: second.label, ref: "c".repeat(64) }]
           : results,
-        today,
+        today: newDay ? "2026-12-17" : today,
         from,
         until,
         now,
@@ -247,6 +285,18 @@ async function journey(browser, width, scenario = "visual") {
       expect(calls).toHaveLength(1);
       return;
     }
+    if (scenario === "midnightStuck") {
+      await expect(page.getByText("Não foi possível confirmar seu acesso agora")).toBeVisible();
+      await expect(page.locator(".op-portfolio")).toHaveCount(0);
+      expect(readActivity).toEqual(["1", "0"]);
+      return;
+    }
+    if (scenario === "midnightTransit") {
+      await expect(page.getByText("Saída hoje").first()).toBeVisible();
+      await expect(page.getByText(/Saída e entrada hoje/)).toHaveCount(0);
+      expect(readActivity).toEqual(["1", "0"]);
+      return;
+    }
     if (scenario === "transit") {
       await expect(page.getByText("Dados desatualizados").first()).toBeVisible();
       await expect(page.locator(".op-strip [data-state=free]")).toHaveCount(0);
@@ -260,6 +310,46 @@ async function journey(browser, width, scenario = "visual") {
     ).toEqual([0, 0, ""]);
     expect((await page.content()).includes(token)).toBe(false);
     await expect(button("Relatórios")).toHaveCount(0);
+    if (midnight) {
+      if (scenario === "midnightPending") {
+        await button("Ver calendário de " + labels[0]).click();
+        await expect.poll(() => calls.at(-1)).toBe("GET /api/owner/v1/calendar");
+      }
+      offset = 6000;
+      await page.clock.fastForward(offset);
+      await expect(page.locator(".op-portfolio")).toHaveCount(0);
+      await expect(page.locator("body")).not.toContainText(labels[0]);
+      if (scenario === "midnightExpired") {
+        await expect(page.getByText("Acesso indisponível")).toBeVisible();
+        expect(readActivity).toEqual(["1"]);
+        return;
+      }
+      await expect.poll(() => readActivity.at(-1)).toBe("0");
+      await expect(page.getByText("Conferindo seu acesso…")).toBeVisible();
+      denied = scenario === "midnightRevoked";
+      stale.resolve();
+      if (denied) {
+        await expect(page.getByText("Acesso indisponível")).toBeVisible();
+        await expect(page.locator("body")).not.toContainText(labels[0]);
+      } else {
+        await expect(page.getByText("Saída hoje").first()).toBeVisible();
+        await expect(page.getByText(/Saída e entrada hoje/)).toHaveCount(0);
+      }
+      if (scenario === "midnightPending") await expect.poll(() => cancelled).toBe(true);
+      expect(calls.filter((c) => c.startsWith("POST"))).toHaveLength(1);
+      return;
+    }
+    if (scenario === "crossYear") {
+      await button("Ver calendário de " + labels[0]).click();
+      await expect(page.locator(".op-month .op-cell")).toHaveCount(31);
+      await page.locator(".op-month .op-cell").nth(29).click();
+      await expect(page.locator(".op-agenda")).toContainText("Saída em 2 de jan");
+      await expect.poll(() => dates.at(-1)?.until).toBe("2027-01-31");
+      await expect(page.locator(".op-month .op-cell")).toHaveCount(31);
+      await button("Próximo período").click();
+      await expect(page.locator(".op-month .op-cell").nth(1)).toHaveAccessibleName(/Livre.*Saída/);
+      return;
+    }
     if (["switch", "linkDenied"].includes(scenario)) {
       if (scenario === "switch") {
         await button("Ver calendário de " + labels[0]).click();
@@ -405,6 +495,13 @@ const browser = await chromium.launch({
 });
 try {
   for (const scenario of [
+    "crossYear",
+    "midnight",
+    "midnightTransit",
+    "midnightStuck",
+    "midnightExpired",
+    "midnightPending",
+    "midnightRevoked",
     "switch",
     "tabs",
     "linkDenied",
