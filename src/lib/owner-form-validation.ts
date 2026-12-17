@@ -206,8 +206,23 @@ export const ownerOnboardingFormSchema = z.object({
   propertyInstallerAc: z.string().max(160).default(""),
 });
 
+// A ficha comercial pode começar com apenas o primeiro nome. O cadastro
+// formal, a proposta e o contrato mantêm seus próprios requisitos.
+export const ownerRecordName = z
+  .string()
+  .transform((value) => value.trim().replace(/\s+/g, " ").normalize("NFC"))
+  .pipe(
+    z
+      .string()
+      .max(120, "Use até 120 caracteres.")
+      .refine(
+        (value) => (value.match(/\p{L}/gu)?.length ?? 0) >= 2,
+        "Informe ao menos duas letras.",
+      ),
+  );
+
 export const ownerAdminEditSchema = z.object({
-  name: requiredName,
+  name: ownerRecordName,
   phone: phoneSchema.nullable().or(z.literal("")),
   email: emailSchema.nullable().or(z.literal("")),
   document: documentSchema.nullable().or(z.literal("")),

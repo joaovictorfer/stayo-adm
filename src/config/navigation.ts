@@ -179,7 +179,7 @@ export const navigation: NavItem[] = [
     children: [
       {
         id: "owners-portal",
-        label: "Portal do proprietário",
+        label: "Prévia do portal",
         path: "/proprietarios/portal",
         icon: "calendar",
         roles: ["super_admin", "admin", "commercial"],

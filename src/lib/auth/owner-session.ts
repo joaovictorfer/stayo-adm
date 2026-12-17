@@ -16,6 +16,7 @@ import type { Session } from "@supabase/supabase-js";
 import { useEffect, useState } from "react";
 
 import { getSupabaseBrowserClient, isSupabaseConfigured } from "../api/supabase-client";
+import { eligibleOwnerAccount, ownerSessionId } from "../owner-portal-eligibility";
 import type { OwnerPortalRole } from "../owner-permissions";
 
 export interface OwnerPortalAccount {
@@ -113,7 +114,8 @@ export async function ownerSignOut(): Promise<void> {
 export async function getCurrentOwnerSession(): Promise<Session | null> {
   const client = getSupabaseBrowserClient();
   if (!client) return null;
-  const { data } = await client.auth.getSession();
+  const { data, error } = await client.auth.getSession();
+  if (error) throw error;
   return data.session;
 }
 
@@ -122,14 +124,20 @@ export async function getOwnerPortalAccount(userId?: string): Promise<OwnerPorta
   const client = getSupabaseBrowserClient();
   if (!client) return null;
   const verifiedUserId = userId ?? (await client.auth.getUser()).data.user?.id;
-  if (!verifiedUserId) return null;
+  if (!ownerSessionId.safeParse(verifiedUserId).success) return null;
   const { data, error } = await client
     .from("owner_portal_accounts")
-    .select()
+    .select("id,owner_id,role,share_percent,created_at,owner_records!inner(id,lifecycle_status)")
     .eq("id", verifiedUserId)
-    .maybeSingle<OwnerPortalAccountRow>();
+    .maybeSingle();
   if (error) throw error;
-  return data ? accountFromRow(data) : null;
+  const row = eligibleOwnerAccount.safeParse(data);
+  if (!row.success || row.data.id !== verifiedUserId || !row.data.created_at) return null;
+  return accountFromRow({
+    ...row.data,
+    created_at: row.data.created_at,
+    share_percent: row.data.share_percent ?? null,
+  });
 }
 
 export interface OwnerAuthState {
@@ -152,51 +160,66 @@ export function useOwnerSession(): OwnerAuthState {
   useEffect(() => {
     if (!isSupabaseConfigured()) return;
     let cancelled = false;
+    let revision = 0;
+    let userId: string | null = null;
     const client = getSupabaseBrowserClient();
     if (!client) return;
 
     const retry = () => setAttempt((value) => value + 1);
-    const apply = async (session: Session | null) => {
-      if (!session) {
-        if (!cancelled)
-          setState({ status: "unauthenticated", session: null, account: null, retry });
-        return;
-      }
+    const fail = (session: Session | null) =>
+      setState({
+        status: "error",
+        session,
+        account: null,
+        message: "Não foi possível confirmar seu acesso agora.",
+        retry,
+      });
+    const load = async (session: Session, current: number) => {
+      if (cancelled || current !== revision) return;
       try {
         const account = await getOwnerPortalAccount(session.user.id);
-        if (cancelled) return;
+        if (cancelled || current !== revision) return;
         if (!account) {
           setState({
             status: "unlinked",
             session,
             account: null,
-            message: "Esta conta ainda não está vinculada a um proprietário.",
+            message: "Esta conta não possui um vínculo disponível para o portal.",
             retry,
           });
           return;
         }
         setState({ status: "authenticated", session, account, retry });
       } catch {
-        if (!cancelled) {
-          setState({
-            status: "error",
-            session,
-            account: null,
-            message: "Não foi possível confirmar seu acesso agora.",
-            retry,
-          });
-        }
+        if (!cancelled && current === revision) fail(session);
       }
     };
-
-    void getCurrentOwnerSession().then(apply);
+    const apply = (session: Session | null) => {
+      if (cancelled) return;
+      // Invalidar a leitura anterior já no evento, antes de liberar o lock do Auth.
+      const current = ++revision;
+      if (!session) {
+        userId = null;
+        setState({ status: "unauthenticated", session: null, account: null, retry });
+        return;
+      }
+      if (userId !== session.user.id) {
+        userId = session.user.id;
+        setState({ status: "loading", session: null, account: null, retry });
+      }
+      setTimeout(() => void load(session, current), 0);
+    };
+    void getCurrentOwnerSession().then(
+      (session) => {
+        if (revision === 0) apply(session);
+      },
+      () => {
+        if (!cancelled && revision === 0) fail(null);
+      },
+    );
     const {
       data: { subscription },
-    } = client.auth.onAuthStateChange((_event, session) => {
-      // A leitura do vínculo usa o mesmo client e precisa rodar depois que o
-      // callback interno do Auth liberar seu lock.
-      window.setTimeout(() => void apply(session), 0);
-    });
+    } = client.auth.onAuthStateChange((_event, session) => apply(session));
     return () => {
       cancelled = true;
       subscription.unsubscribe();

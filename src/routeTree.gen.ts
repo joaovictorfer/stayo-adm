@@ -74,6 +74,7 @@ import { Route as OperacaoTarefasPrototipoRouteImport } from './routes/operacao.
 import { Route as OperacaoVistoriasLinksPrototipoRouteImport } from './routes/operacao.vistorias-links-prototipo'
 import { Route as OperacaoVistoriasPrototipoRouteImport } from './routes/operacao.vistorias-prototipo'
 import { Route as OperacaoVistoriasRevisaoRouteImport } from './routes/operacao.vistorias-revisao'
+import { Route as PortalCodigoRouteImport } from './routes/portal.$codigo'
 import { Route as PortalCobrancaPrototipoRouteImport } from './routes/portal.cobranca-prototipo'
 import { Route as PortalInicioRouteImport } from './routes/portal.inicio'
 import { Route as PortalLoginRouteImport } from './routes/portal.login'
@@ -448,6 +449,11 @@ const OperacaoVistoriasRevisaoRoute =
     path: '/operacao/vistorias-revisao',
     getParentRoute: () => rootRouteImport,
   } as any)
+const PortalCodigoRoute = PortalCodigoRouteImport.update({
+  id: '/portal/$codigo',
+  path: '/portal/$codigo',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PortalCobrancaPrototipoRoute = PortalCobrancaPrototipoRouteImport.update({
   id: '/portal/cobranca-prototipo',
   path: '/portal/cobranca-prototipo',
@@ -675,6 +681,7 @@ export interface FileRoutesByFullPath {
   '/operacao/vistorias-links-prototipo': typeof OperacaoVistoriasLinksPrototipoRoute
   '/operacao/vistorias-prototipo': typeof OperacaoVistoriasPrototipoRoute
   '/operacao/vistorias-revisao': typeof OperacaoVistoriasRevisaoRoute
+  '/portal/$codigo': typeof PortalCodigoRoute
   '/portal/cobranca-prototipo': typeof PortalCobrancaPrototipoRoute
   '/portal/inicio': typeof PortalInicioRoute
   '/portal/login': typeof PortalLoginRoute
@@ -774,6 +781,7 @@ export interface FileRoutesByTo {
   '/operacao/vistorias-links-prototipo': typeof OperacaoVistoriasLinksPrototipoRoute
   '/operacao/vistorias-prototipo': typeof OperacaoVistoriasPrototipoRoute
   '/operacao/vistorias-revisao': typeof OperacaoVistoriasRevisaoRoute
+  '/portal/$codigo': typeof PortalCodigoRoute
   '/portal/cobranca-prototipo': typeof PortalCobrancaPrototipoRoute
   '/portal/inicio': typeof PortalInicioRoute
   '/portal/login': typeof PortalLoginRoute
@@ -875,6 +883,7 @@ export interface FileRoutesById {
   '/operacao/vistorias-links-prototipo': typeof OperacaoVistoriasLinksPrototipoRoute
   '/operacao/vistorias-prototipo': typeof OperacaoVistoriasPrototipoRoute
   '/operacao/vistorias-revisao': typeof OperacaoVistoriasRevisaoRoute
+  '/portal/$codigo': typeof PortalCodigoRoute
   '/portal/cobranca-prototipo': typeof PortalCobrancaPrototipoRoute
   '/portal/inicio': typeof PortalInicioRoute
   '/portal/login': typeof PortalLoginRoute
@@ -977,6 +986,7 @@ export interface FileRouteTypes {
     | '/operacao/vistorias-links-prototipo'
     | '/operacao/vistorias-prototipo'
     | '/operacao/vistorias-revisao'
+    | '/portal/$codigo'
     | '/portal/cobranca-prototipo'
     | '/portal/inicio'
     | '/portal/login'
@@ -1076,6 +1086,7 @@ export interface FileRouteTypes {
     | '/operacao/vistorias-links-prototipo'
     | '/operacao/vistorias-prototipo'
     | '/operacao/vistorias-revisao'
+    | '/portal/$codigo'
     | '/portal/cobranca-prototipo'
     | '/portal/inicio'
     | '/portal/login'
@@ -1176,6 +1187,7 @@ export interface FileRouteTypes {
     | '/operacao/vistorias-links-prototipo'
     | '/operacao/vistorias-prototipo'
     | '/operacao/vistorias-revisao'
+    | '/portal/$codigo'
     | '/portal/cobranca-prototipo'
     | '/portal/inicio'
     | '/portal/login'
@@ -1277,6 +1289,7 @@ export interface RootRouteChildren {
   OperacaoVistoriasLinksPrototipoRoute: typeof OperacaoVistoriasLinksPrototipoRoute
   OperacaoVistoriasPrototipoRoute: typeof OperacaoVistoriasPrototipoRoute
   OperacaoVistoriasRevisaoRoute: typeof OperacaoVistoriasRevisaoRoute
+  PortalCodigoRoute: typeof PortalCodigoRoute
   PortalCobrancaPrototipoRoute: typeof PortalCobrancaPrototipoRoute
   PortalInicioRoute: typeof PortalInicioRoute
   PortalLoginRoute: typeof PortalLoginRoute
@@ -1776,6 +1789,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OperacaoVistoriasRevisaoRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/portal/$codigo': {
+      id: '/portal/$codigo'
+      path: '/portal/$codigo'
+      fullPath: '/portal/$codigo'
+      preLoaderRoute: typeof PortalCodigoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/portal/cobranca-prototipo': {
       id: '/portal/cobranca-prototipo'
       path: '/portal/cobranca-prototipo'
@@ -2081,6 +2101,7 @@ const rootRouteChildren: RootRouteChildren = {
   OperacaoVistoriasLinksPrototipoRoute: OperacaoVistoriasLinksPrototipoRoute,
   OperacaoVistoriasPrototipoRoute: OperacaoVistoriasPrototipoRoute,
   OperacaoVistoriasRevisaoRoute: OperacaoVistoriasRevisaoRoute,
+  PortalCodigoRoute: PortalCodigoRoute,
   PortalCobrancaPrototipoRoute: PortalCobrancaPrototipoRoute,
   PortalInicioRoute: PortalInicioRoute,
   PortalLoginRoute: PortalLoginRoute,
