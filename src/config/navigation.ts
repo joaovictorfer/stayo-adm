@@ -178,6 +178,13 @@ export const navigation: NavItem[] = [
     roles: ["super_admin", "admin", "commercial"],
     children: [
       {
+        id: "owners-portal",
+        label: "Portal do proprietário",
+        path: "/proprietarios/portal",
+        icon: "calendar",
+        roles: ["super_admin", "admin", "commercial"],
+      },
+      {
         id: "owners-submissions",
         label: "Cadastros enviados",
         path: "/proprietarios/cadastros",
@@ -354,7 +361,7 @@ export function blockedSectionFor(pathname: string, role: Role): NavItem | null 
 
 const byId = new Map(modules.map((item) => [item.id, item]));
 const contextual: Record<string, string[]> = {
-  owners: ["owners-submissions"],
+  owners: ["owners-portal", "owners-submissions"],
   "operations-tasks": ["operations-maintenance"],
   settings: [
     "settings-integrations",
@@ -388,6 +395,7 @@ export function sidebarSection(path: string, role: Role) {
 }
 
 const keywords: Record<string, string> = {
+  "owners-portal": "prévia calendário do proprietário demonstração",
   dashboard: "dashboard visão geral",
   implementation: "apartamentos implantação cadastro oportunidade contrato contratos minuta imóvel",
   properties: "apartamentos imóvel",

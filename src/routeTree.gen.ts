@@ -86,6 +86,7 @@ import { Route as ProdutosIdRouteImport } from './routes/produtos.$id'
 import { Route as ProprietariosIndexRouteImport } from './routes/proprietarios.index'
 import { Route as ProprietariosIdRouteImport } from './routes/proprietarios.$id'
 import { Route as ProprietariosCadastrosRouteImport } from './routes/proprietarios.cadastros'
+import { Route as ProprietariosPortalRouteImport } from './routes/proprietarios.portal'
 import { Route as ReservasIndexRouteImport } from './routes/reservas.index'
 import { Route as ReservasIdRouteImport } from './routes/reservas.$id'
 import { Route as VistoriaImplantacaoTokenRouteImport } from './routes/vistoria-implantacao.$token'
@@ -507,6 +508,11 @@ const ProprietariosCadastrosRoute = ProprietariosCadastrosRouteImport.update({
   path: '/proprietarios/cadastros',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ProprietariosPortalRoute = ProprietariosPortalRouteImport.update({
+  id: '/proprietarios/portal',
+  path: '/proprietarios/portal',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ReservasIndexRoute = ReservasIndexRouteImport.update({
   id: '/reservas/',
   path: '/reservas/',
@@ -678,6 +684,7 @@ export interface FileRoutesByFullPath {
   '/produtos/$id': typeof ProdutosIdRoute
   '/proprietarios/$id': typeof ProprietariosIdRoute
   '/proprietarios/cadastros': typeof ProprietariosCadastrosRoute
+  '/proprietarios/portal': typeof ProprietariosPortalRoute
   '/reservas/$id': typeof ReservasIdRoute
   '/vistoria-implantacao/$token': typeof VistoriaImplantacaoTokenRoute
   '/vistorias/$id': typeof VistoriasIdRoute
@@ -776,6 +783,7 @@ export interface FileRoutesByTo {
   '/produtos/$id': typeof ProdutosIdRoute
   '/proprietarios/$id': typeof ProprietariosIdRoute
   '/proprietarios/cadastros': typeof ProprietariosCadastrosRoute
+  '/proprietarios/portal': typeof ProprietariosPortalRoute
   '/reservas/$id': typeof ReservasIdRoute
   '/vistoria-implantacao/$token': typeof VistoriaImplantacaoTokenRoute
   '/vistorias/$id': typeof VistoriasIdRoute
@@ -876,6 +884,7 @@ export interface FileRoutesById {
   '/produtos/$id': typeof ProdutosIdRoute
   '/proprietarios/$id': typeof ProprietariosIdRoute
   '/proprietarios/cadastros': typeof ProprietariosCadastrosRoute
+  '/proprietarios/portal': typeof ProprietariosPortalRoute
   '/reservas/$id': typeof ReservasIdRoute
   '/vistoria-implantacao/$token': typeof VistoriaImplantacaoTokenRoute
   '/vistorias/$id': typeof VistoriasIdRoute
@@ -977,6 +986,7 @@ export interface FileRouteTypes {
     | '/produtos/$id'
     | '/proprietarios/$id'
     | '/proprietarios/cadastros'
+    | '/proprietarios/portal'
     | '/reservas/$id'
     | '/vistoria-implantacao/$token'
     | '/vistorias/$id'
@@ -1075,6 +1085,7 @@ export interface FileRouteTypes {
     | '/produtos/$id'
     | '/proprietarios/$id'
     | '/proprietarios/cadastros'
+    | '/proprietarios/portal'
     | '/reservas/$id'
     | '/vistoria-implantacao/$token'
     | '/vistorias/$id'
@@ -1174,6 +1185,7 @@ export interface FileRouteTypes {
     | '/produtos/$id'
     | '/proprietarios/$id'
     | '/proprietarios/cadastros'
+    | '/proprietarios/portal'
     | '/reservas/$id'
     | '/vistoria-implantacao/$token'
     | '/vistorias/$id'
@@ -1274,6 +1286,7 @@ export interface RootRouteChildren {
   ProdutosIdRoute: typeof ProdutosIdRoute
   ProprietariosIdRoute: typeof ProprietariosIdRoute
   ProprietariosCadastrosRoute: typeof ProprietariosCadastrosRoute
+  ProprietariosPortalRoute: typeof ProprietariosPortalRoute
   ReservasIdRoute: typeof ReservasIdRoute
   VistoriaImplantacaoTokenRoute: typeof VistoriaImplantacaoTokenRoute
   VistoriasIdRoute: typeof VistoriasIdRoute
@@ -1847,6 +1860,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProprietariosCadastrosRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/proprietarios/portal': {
+      id: '/proprietarios/portal'
+      path: '/proprietarios/portal'
+      fullPath: '/proprietarios/portal'
+      preLoaderRoute: typeof ProprietariosPortalRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/reservas/': {
       id: '/reservas/'
       path: '/reservas'
@@ -2070,6 +2090,7 @@ const rootRouteChildren: RootRouteChildren = {
   ProdutosIdRoute: ProdutosIdRoute,
   ProprietariosIdRoute: ProprietariosIdRoute,
   ProprietariosCadastrosRoute: ProprietariosCadastrosRoute,
+  ProprietariosPortalRoute: ProprietariosPortalRoute,
   ReservasIdRoute: ReservasIdRoute,
   VistoriaImplantacaoTokenRoute: VistoriaImplantacaoTokenRoute,
   VistoriasIdRoute: VistoriasIdRoute,
