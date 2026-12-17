@@ -217,6 +217,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const local = useAuthSession().status === "not_required";
   const blocked = blockedSectionFor(routePath, role);
   const section = blocked ? null : moduleForPath(routePath);
+  const portalPreview = section?.id === "owners-portal";
+  // O portal já traz o próprio <main> e a navegação fixa para celular.
+  const Content = portalPreview ? "div" : "main";
   const parent = sidebarGroups(role)
     .flatMap((g) => g.items)
     .find((item) => item.id === sidebarSection(routePath, role));
@@ -285,7 +288,22 @@ export function AdminShell({ children }: { children: ReactNode }) {
               </>
             )}
             {section && (
-              <span className="truncate font-medium text-[var(--admin-text)]">{section.label}</span>
+              <span
+                className={cn(
+                  "truncate font-medium text-[var(--admin-text)]",
+                  portalPreview && "hidden sm:inline",
+                )}
+              >
+                {section.label}
+              </span>
+            )}
+            {portalPreview && (
+              <span
+                role="note"
+                className="shrink-0 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-950"
+              >
+                Prévia · Dados fictícios
+              </span>
             )}
           </nav>
 
@@ -294,8 +312,12 @@ export function AdminShell({ children }: { children: ReactNode }) {
             <ModuleSearch role={role} />
           </div>
         </header>
-        <main className="min-w-0 flex-1 overflow-x-hidden p-4 lg:p-5 xl:p-6">
-          <div key={pathname} className="admin-page-enter min-w-0">
+        <Content
+          className={
+            portalPreview ? "min-w-0 flex-1" : "min-w-0 flex-1 overflow-x-hidden p-4 lg:p-5 xl:p-6"
+          }
+        >
+          <div key={pathname} className={portalPreview ? "min-w-0" : "admin-page-enter min-w-0"}>
             {notice && (
               <p
                 role="note"
@@ -318,7 +340,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
               children
             )}
           </div>
-        </main>
+        </Content>
       </div>
     </div>
   );

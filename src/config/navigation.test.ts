@@ -40,6 +40,27 @@ describe("acesso por perfil", () => {
 });
 
 describe("menu, tecla de busca e acesso direto", () => {
+  it("mantém a prévia e a busca sob a mesma permissão de Proprietários", () => {
+    const path = "/proprietarios/portal";
+    expect(routeArea(path)).toBe("admin");
+    for (const role of [
+      "super_admin",
+      "admin",
+      "commercial",
+      "operations",
+      "finance",
+      "viewer",
+      "proprietario",
+      undefined,
+    ]) {
+      const allowed = canAccessModule("owners", role);
+      expect(canAccessModule("owners-portal", role)).toBe(allowed);
+      expect(!blockedSectionFor(path, role)).toBe(allowed);
+      expect(sidebarSection(path, role)).toBe(allowed ? "owners" : null);
+      expect(searchableModules(role).some((item) => item.path === path)).toBe(allowed);
+    }
+  });
+
   it.each([undefined, null, "", "proprietario"])(
     "recusa perfis ausentes ou desconhecidos (%s)",
     (role) => {

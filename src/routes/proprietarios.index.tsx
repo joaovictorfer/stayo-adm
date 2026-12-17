@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { ChevronRight, Inbox, UsersRound, ArrowLeft, CopyCheck } from "lucide-react";
+import { CalendarDays, ChevronRight, Inbox, UsersRound, ArrowLeft, CopyCheck } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -57,11 +57,18 @@ function OwnersPage() {
       <AdminPageHeader
         title="Proprietários"
         actions={
-          <Button variant="outline" asChild>
-            <Link to="/proprietarios/cadastros">
-              <Inbox aria-hidden /> Cadastros enviados
-            </Link>
-          </Button>
+          <>
+            <Button variant="outline" asChild>
+              <Link to="/proprietarios/cadastros">
+                <Inbox aria-hidden /> Cadastros enviados
+              </Link>
+            </Button>
+            <Button asChild>
+              <Link to="/proprietarios/portal">
+                <CalendarDays aria-hidden /> Portal do proprietário
+              </Link>
+            </Button>
+          </>
         }
       />
       <PortfolioRead query={query} label="Proprietários">
