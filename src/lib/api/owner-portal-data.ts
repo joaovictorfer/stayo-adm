@@ -57,12 +57,18 @@ function client() {
   return value;
 }
 
-export async function listOwnerImplementations(): Promise<ImplementationProject[]> {
+export async function listOwnerImplementations(ownerId: string): Promise<ImplementationProject[]> {
+  if (!ownerId) throw new Error("Proprietário não identificado.");
   const { data, error } = await client()
     .from("implementation_projects")
-    .select("*")
+    .select(
+      "id,code,status,owner_id,nickname,condominium_name,unit,address,postal_code,city,property_type,bedrooms,capacity,start_date_estimate,completion_date_estimate,core_property_id,core_owner_id,cover_image,created_at,updated_at",
+    )
+    .eq("owner_id", ownerId)
     .order("updated_at", { ascending: false });
   if (error) throw error;
+  if (!data || data.some((row) => row.owner_id !== ownerId))
+    throw new Error("Não foi possível confirmar os imóveis desta conta.");
   return (data ?? []).map((row) => ({
     id: row.id,
     code: row.code,
@@ -79,11 +85,11 @@ export async function listOwnerImplementations(): Promise<ImplementationProject[
     propertyType: row.property_type,
     bedrooms: row.bedrooms,
     capacity: row.capacity,
-    responsibleUserId: row.responsible_user_id,
+    responsibleUserId: null,
     startDateEstimate: row.start_date_estimate,
     completionDateEstimate: row.completion_date_estimate,
-    notes: row.notes,
-    origin: row.origin,
+    notes: null,
+    origin: null,
     corePropertyId: row.core_property_id,
     coreOwnerId: row.core_owner_id,
     coverImage: row.cover_image,

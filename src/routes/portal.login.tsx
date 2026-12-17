@@ -6,13 +6,11 @@ import { useState } from "react";
 import { PortalShell } from "../components/portal/PortalExperience";
 import { Button } from "../components/ui/button";
 import { isSupabaseConfigured, ownerSignInWithPassword } from "../lib/auth/owner-session";
+import { portalReturnPath } from "../lib/owner-portal-code";
 
 export const Route = createFileRoute("/portal/login")({
   validateSearch: (s: Record<string, unknown>): { returnTo?: string | undefined } => ({
-    returnTo:
-      typeof s["returnTo"] === "string" && /^\/portal\/imovel\/[a-f0-9]{64}$/.test(s["returnTo"])
-        ? s["returnTo"]
-        : undefined,
+    returnTo: portalReturnPath(s["returnTo"]),
   }),
   head: () => ({
     meta: [
@@ -48,9 +46,18 @@ function OwnerLoginPage() {
   const login = useMutation({
     mutationFn: () => ownerSignInWithPassword(email, password),
     onSuccess: () => {
-      const token = returnTo?.split("/").pop();
-      if (token) void navigate({ to: "/portal/imovel/$token", params: { token } });
-      else void navigate({ to: "/portal/inicio" });
+      if (returnTo?.startsWith("/portal/imovel/")) {
+        void navigate({
+          to: "/portal/imovel/$token",
+          params: { token: returnTo.slice("/portal/imovel/".length) },
+        });
+      } else if (returnTo) {
+        void navigate({
+          to: "/portal/$codigo",
+          params: { codigo: returnTo.slice("/portal/".length) },
+          replace: true,
+        });
+      } else void navigate({ to: "/portal/inicio" });
     },
   });
 

@@ -54,10 +54,10 @@ export interface OwnerDashboardProps {
   consolidated: boolean;
   propertyCount: number;
   reservations: Reservation[] | undefined;
-  reservationsPending: boolean;
-  reservationsError: boolean;
-  onRetryReservations: () => void;
-  adminFeePercent: number | null;
+  reservationsPending?: boolean;
+  reservationsError?: boolean;
+  onRetryReservations?: () => void;
+  adminFeePercent?: number | null;
   pendingTasks: DashboardTask[];
   timeline: PortalTimelineEvent[];
   goTo: (tab: string) => void;
@@ -253,7 +253,7 @@ function UpcomingMovements({
     ...nextStays.map((r) => ({
       key: `res-${r.id}`,
       icon: CalendarRange,
-      title: `Reserva de ${r.guestName ?? "hóspede"}`,
+      title: "Reserva",
       detail: `${dayFmt.format(new Date(`${r.checkin}T12:00:00`))} → ${dayFmt.format(
         new Date(`${r.checkout}T12:00:00`),
       )}`,
@@ -279,8 +279,8 @@ function UpcomingMovements({
         <PortalEmptyState
           positive
           icon={<CircleCheckBig />}
-          title="Tudo em dia"
-          description="Nenhuma movimentação prevista para o seu imóvel no momento."
+          title="Nenhuma pendência aqui"
+          description="Novas tarefas e atualizações aparecerão aqui."
         />
       ) : (
         <ul className="owner-dash-next">
@@ -307,23 +307,17 @@ function UpcomingMovements({
 export function OwnerDashboard(props: OwnerDashboardProps) {
   return (
     <div className="owner-dash">
-      {props.phase === "operation" && (
-        <section aria-label="Receita e repasses">
-          <p className="portal-milestones-eyebrow">
-            {props.consolidated && props.propertyCount > 1
-              ? `Receita consolidada · ${props.propertyCount} imóveis`
-              : "Receita e repasses"}
-          </p>
-          <RevenueBlock
-            permissions={props.permissions}
-            reservations={props.reservations}
-            reservationsPending={props.reservationsPending}
-            reservationsError={props.reservationsError}
-            onRetryReservations={props.onRetryReservations}
-            adminFeePercent={props.adminFeePercent}
-          />
-        </section>
-      )}
+      {props.phase === "operation" &&
+        (props.reservations || props.reservationsError || props.reservationsPending) && (
+          <section aria-label="Receita e repasses">
+            <p className="portal-milestones-eyebrow">
+              {props.consolidated && props.propertyCount > 1
+                ? `Receita consolidada · ${props.propertyCount} imóveis`
+                : "Receita e repasses"}
+            </p>
+            <RevenueBlock {...props} />
+          </section>
+        )}
       <PriorityActions
         propertyName={props.propertyName}
         permissions={props.permissions}

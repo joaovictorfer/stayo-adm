@@ -9,6 +9,7 @@ import {
   AdminStatusBadge,
 } from "@/components/admin/AdminPrimitives";
 import { OwnerPortfolioFilters } from "@/components/admin/OwnerPortfolioFilters";
+import { NewOwnerDialog } from "@/components/admin/NewOwnerDialog";
 import { PortfolioRead } from "@/components/admin/PortfolioRead";
 import type { OwnerRecord } from "@/types/admin";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ import { CompactSearch } from "@/components/admin/PhaseOnePatterns";
 import { formatBrasiliaDateTime } from "@/lib/local-date";
 import { filterOwners, ownerFilters, possibleDuplicateOwners } from "@/lib/owner-portfolio";
 import { ownersListQuery } from "@/lib/api/queries";
+import { ownerPortalCode } from "@/lib/owner-portal-code";
 
 export const Route = createFileRoute("/proprietarios/")({
   validateSearch: (input: Record<string, unknown>): { revisar?: "duplicados" } =>
@@ -52,6 +54,25 @@ function OwnersPage() {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("todos");
   const query = useQuery(ownersListQuery());
+  const ids = query.data?.map((owner) => owner.id) ?? [];
+  const codes = useQuery({
+    queryKey: ["owner-portal-codes", ids],
+    enabled: ids.length > 0,
+    staleTime: Infinity,
+    queryFn: async () => {
+      const result = new Map<string, string>();
+      await Promise.all(
+        ids.map(async (id) => {
+          try {
+            result.set(id, await ownerPortalCode(id));
+          } catch {
+            // Uma ficha sem UUID não impede o acesso às demais.
+          }
+        }),
+      );
+      return result;
+    },
+  }).data;
   return (
     <div className="space-y-4">
       <AdminPageHeader
@@ -63,17 +84,26 @@ function OwnersPage() {
                 <Inbox aria-hidden /> Cadastros enviados
               </Link>
             </Button>
-            <Button asChild>
+            <Button variant="outline" asChild>
               <Link to="/proprietarios/portal">
-                <CalendarDays aria-hidden /> Portal do proprietário
+                <CalendarDays aria-hidden /> Portal do proprietário · Prévia
               </Link>
             </Button>
+            <NewOwnerDialog owners={query.data ?? []} disabled={!query.isSuccess} />
           </>
         }
       />
       <PortfolioRead query={query} label="Proprietários">
         {(owners) => {
-          const matches = filterOwners(owners, "todos", q);
+          const term = q
+            .trim()
+            .toUpperCase()
+            .replace(/^.*\/PORTAL\//, "")
+            .replace(/[ -]/g, "");
+          const byContact = new Set(filterOwners(owners, "todos", q));
+          const matches = owners.filter(
+            (o) => byContact.has(o) || (term.length >= 4 && codes?.get(o.id)?.includes(term)),
+          );
           const rows = matches.filter(filters[filter]);
           const groups = possibleDuplicateOwners(owners);
           const count = groups.reduce((sum, group) => sum + group.length, 0);
@@ -103,7 +133,7 @@ function OwnersPage() {
                       Grupo {i + 1} · {group.length} cadastros
                     </h2>
                     {group.map((owner) => (
-                      <OwnerRow key={owner.id} o={owner} reviewing />
+                      <OwnerRow key={owner.id} o={owner} code={codes?.get(owner.id)} reviewing />
                     ))}
                   </section>
                 ))}
@@ -129,7 +159,7 @@ function OwnersPage() {
                 }))}
                 search={q}
                 onSearch={setQ}
-                placeholder="Nome, telefone ou e-mail"
+                placeholder="Nome, telefone, e-mail ou código"
               />
               {count > 0 && !q.trim() && filter === "todos" && (
                 <div className="flex flex-wrap items-center justify-between gap-x-3 rounded-xl bg-[var(--admin-info-soft)] px-3 py-1.5 text-sm text-[var(--admin-primary)]">
@@ -167,7 +197,7 @@ function OwnersPage() {
               ) : (
                 <div className="admin-panel divide-y divide-[var(--admin-border)]">
                   {rows.map((o) => (
-                    <OwnerRow key={o.id} o={o} />
+                    <OwnerRow key={o.id} o={o} code={codes?.get(o.id)} />
                   ))}
                 </div>
               )}
@@ -179,7 +209,15 @@ function OwnersPage() {
   );
 }
 
-function OwnerRow({ o, reviewing = false }: { o: OwnerRecord; reviewing?: boolean }) {
+function OwnerRow({
+  o,
+  code,
+  reviewing = false,
+}: {
+  o: OwnerRecord;
+  code: string | undefined;
+  reviewing?: boolean;
+}) {
   return (
     <Link
       to="/proprietarios/$id"
@@ -203,6 +241,14 @@ function OwnerRow({ o, reviewing = false }: { o: OwnerRecord; reviewing?: boolea
         <small className="block truncate text-[var(--admin-muted)]">
           {o.phone ?? o.email ?? "Contato não informado"}
         </small>
+        {code && (
+          <small
+            className="block font-mono text-xs tracking-wide text-[var(--admin-muted)]"
+            aria-label={"Código do portal " + code}
+          >
+            {code}
+          </small>
+        )}
         {reviewing && (
           <small className="mt-1 block text-xs text-[var(--admin-muted)]">
             Cadastro · {formatBrasiliaDateTime(o.createdAt)}

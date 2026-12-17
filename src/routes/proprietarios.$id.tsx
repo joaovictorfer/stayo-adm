@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { Building2, ClipboardList, FileText, Globe2, Wallet } from "lucide-react";
+import { Building2, ClipboardList, FileText, Wallet } from "lucide-react";
+import { OwnerPortalAddress } from "../components/admin/OwnerPortalAddress";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -171,7 +172,8 @@ function OwnerDetailPage() {
         <NotFoundPanel message="Proprietário não encontrado" />
       ) : (
         <div className="flex flex-col gap-5">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <OwnerPortalAddress key={owner.id} owner={owner} />
+          <div className="grid gap-3 sm:grid-cols-3">
             <AdminStatCard icon={Building2} label="Imóveis no Admin" value={propertyCount} />
             <AdminStatCard
               icon={ClipboardList}
@@ -195,19 +197,6 @@ function OwnerDetailPage() {
                 (!onboardingDraft && owner.document && owner.email && owner.phone)
                   ? "success"
                   : "warning"
-              }
-            />
-            <AdminStatCard
-              icon={Globe2}
-              label="Portal"
-              value={
-                loadingLinks
-                  ? "…"
-                  : linksUnavailable
-                    ? "—"
-                    : implementations.length
-                      ? "Consultar na ficha"
-                      : "Sem implantação"
               }
             />
           </div>
@@ -454,8 +443,8 @@ function OwnerDetailPage() {
                   </div>
                 ) : (
                   <AdminEmptyState
-                    title="Portal ainda não disponível"
-                    description="Verifique o vínculo e a liberação de acesso na implantação."
+                    title="Nenhum imóvel vinculado"
+                    description="O endereço do portal é o mesmo para todos os imóveis deste cadastro. A liberação de cada imóvel é feita na implantação."
                   />
                 )}
               </AdminSection>
