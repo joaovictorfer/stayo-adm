@@ -16,6 +16,7 @@ export type PortfolioProps = {
   retry: () => void;
   exit: () => void;
   onRange: (from: string, until: string) => void;
+  pauseCalendar?: () => void;
   refreshing: boolean;
   rangeError: boolean;
   direct?: DirectAccess;
@@ -26,7 +27,6 @@ const tabs = [
 ] as const;
 const directTabs = [...tabs, ["Relatórios", FileText]] as const;
 type Page = (typeof directTabs)[number][0];
-const disconnected = () => {};
 
 export function Portfolio(props: PortfolioProps) {
   return <PortfolioBody key={props.direct?.code} {...props} />;
@@ -39,6 +39,7 @@ function PortfolioBody({
   retry,
   exit,
   onRange,
+  pauseCalendar,
   refreshing,
   rangeError,
   direct,
@@ -64,6 +65,7 @@ function PortfolioBody({
     return properties.length === 1 ? "Seu imóvel" : "Seus imóveis";
   }
   const navigate = (target: Page) => {
+    if (target === "Relatórios") pauseCalendar?.();
     setPage(target);
     window.scrollTo({ top: 0 });
   };
@@ -73,17 +75,24 @@ function PortfolioBody({
     navigate("Calendário");
   }
   const shared = {
-    // O endereço pessoal não habilita o leitor de reservas do Admin.
-    properties:
-      direct || rangeError
-        ? shown.map((p) => ({ ...p, nights: {}, validThrough: null, lastReliableAt: null }))
-        : shown,
+    properties: shown.map((p): Property => {
+      if (direct)
+        return {
+          ...p,
+          guideStatus: rangeError
+            ? "unavailable"
+            : refreshing
+              ? "loading"
+              : (p.guideStatus ?? "loading"),
+        };
+      return rangeError ? { ...p, nights: {}, validThrough: null, lastReliableAt: null } : p;
+    }),
     now,
     retry,
     open,
-    onRange: direct ? disconnected : onRange,
+    onRange,
     refreshing,
-    rangeError: !!direct || rangeError,
+    rangeError,
   };
   return (
     <PortalShell
@@ -154,21 +163,12 @@ function PortfolioBody({
           )}
         </div>
         <div role="status" aria-live="polite">
-          {direct?.reviewing && (
+          {direct?.reviewing && (reportsPage || !shown.some((p) => p.guideStatus === "review")) && (
             <div className="op-alert op-direct-review">
               <Clock3 size={17} aria-hidden />
               <span>
-                <strong>Vínculo em revisão</strong> · Os imóveis em análise ficam ocultos até a
-                conferência da Stayo.
-              </span>
-            </div>
-          )}
-          {direct && !reportsPage && shown.length > 0 && (
-            <div className="op-direct-notice">
-              <CalendarDays size={20} aria-hidden />
-              <span>
-                <strong>Calendário ainda não conectado.</strong> Para confirmar uma data, fale com a
-                equipe Stayo.
+                <strong>Vínculo em revisão</strong> · Alguns dados ficam ocultos até a conferência
+                da Stayo.
               </span>
             </div>
           )}

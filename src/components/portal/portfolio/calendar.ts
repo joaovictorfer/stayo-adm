@@ -1,4 +1,4 @@
-import { addDaysISO, parseCalendarDate } from "../../../lib/local-date";
+import { addDaysISO, formatCalendarDate, parseCalendarDate } from "../../../lib/local-date";
 
 export const labels = {
   occupied: ["O", "Ocupado"],
@@ -16,6 +16,9 @@ export type Night = {
   arrival: boolean | null;
   departure: boolean | null;
   continues?: boolean;
+  origin?: "Airbnb" | "Booking.com" | "Direta" | "Decolar" | undefined;
+  checkIn?: string | undefined;
+  checkOut?: string | undefined;
 };
 
 // Somente campos da projeção autorizada. O servidor deverá negar lotes mistos
@@ -26,6 +29,7 @@ export type Property = {
   lastReliableAt: string | null;
   validThrough: string | null;
   nights: Partial<Record<string, Night>>;
+  guideStatus?: "ready" | "review" | "unavailable" | "loading";
 };
 
 export const uncertain: Night = {
@@ -53,6 +57,33 @@ export function nightAt(property: Property, day: string, now: number): Night {
     zoned(property.validThrough) &&
     seen <= now &&
     now < deadline;
+  // A projeção administrativa do Guia comprova impedimentos, mas omite parte
+  // das reservas. Não inferir noites livres nem exibir movimentos nessa fonte.
+  if (property.guideStatus) {
+    if (property.guideStatus !== "ready") return uncertain;
+    if (row.quality === "conflict") return { ...uncertain, quality: "conflict" };
+    if (row.state !== "occupied" && row.state !== "blocked") return uncertain;
+    if (row.quality === "stale" || (property.validThrough !== null && !fresh))
+      return { ...uncertain, state: row.state, quality: "stale" };
+    if (row.quality !== "partial") return uncertain;
+    const result: Night = { ...uncertain, state: row.state, quality: "partial" };
+    const { checkIn, checkOut, origin } = row;
+    if (
+      row.state === "occupied" &&
+      checkIn &&
+      checkOut &&
+      parseCalendarDate(checkIn) &&
+      parseCalendarDate(checkOut) &&
+      checkIn <= day &&
+      day < checkOut
+    ) {
+      result.checkIn = checkIn;
+      result.checkOut = checkOut;
+      if (origin && ["Airbnb", "Booking.com", "Direta", "Decolar"].includes(origin))
+        result.origin = origin;
+    }
+    return result;
+  }
   if (row.state === "unknown")
     return row.quality === "stale" ? { ...uncertain, quality: "stale" } : uncertain;
   if (row.state === "free" && (row.arrival !== false || row.continues)) return uncertain;
@@ -67,6 +98,16 @@ export function nightAt(property: Property, day: string, now: number): Night {
         ? row.quality
         : "stale",
   };
+}
+
+export function stayPeriod(night: Night) {
+  if (night.state !== "occupied" || night.quality !== "partial") return null;
+  const { checkIn, checkOut } = night;
+  const start = checkIn && parseCalendarDate(checkIn);
+  const end = checkOut && parseCalendarDate(checkOut);
+  if (!start || !end || end <= start) return null;
+  const nights = (end.getTime() - start.getTime()) / 86_400_000;
+  return `${formatCalendarDate(checkIn)} a ${formatCalendarDate(checkOut)} · ${nights} ${nights === 1 ? "noite" : "noites"}`;
 }
 
 export function movement(night: Night) {

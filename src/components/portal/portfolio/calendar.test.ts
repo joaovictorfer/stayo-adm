@@ -9,6 +9,9 @@ import {
   nextMovement,
   nightAt,
   sequence,
+  stayPeriod,
+  uncertain,
+  type Night,
   type Property,
 } from "./calendar";
 
@@ -180,3 +183,76 @@ it("respeita a saída ocultada na primeira noite autorizada", () => {
   expect(n).toMatchObject({ state: "free", quality: "verified", departure: null });
   expect(movement(n)).toBe("");
 });
+
+const booking: Night = {
+  state: "occupied",
+  quality: "partial",
+  arrival: null,
+  departure: null,
+  checkIn: "2026-12-27",
+  checkOut: "2027-01-02",
+  origin: "Airbnb",
+};
+
+function guide(row: Night, props: Partial<Property> = {}) {
+  return nightAt(
+    {
+      ...sample,
+      lastReliableAt: null,
+      validThrough: null,
+      guideStatus: "ready",
+      nights: { [day]: row },
+      ...props,
+    },
+    day,
+    before,
+  );
+}
+
+it("mostra no Guia a origem e o período completo sem inventar movimentos", () => {
+  const night = guide({ ...booking, arrival: true, continues: true });
+  expect(night).toEqual(booking);
+  expect(movement(night)).toBe("");
+  expect(stayPeriod(night)).toBe("27/12/2026 a 02/01/2027 · 6 noites");
+  expect(stayPeriod(guide({ ...booking, checkIn: day, checkOut: "2027-01-01" }))).toBe(
+    "31/12/2026 a 01/01/2027 · 1 noite",
+  );
+});
+
+it("o Guia ignora origem desconhecida, livre e detalhes de bloqueio ou conflito", () => {
+  expect(
+    guide({ ...booking, origin: "texto interno" as NonNullable<Night["origin"]> }).origin,
+  ).toBeUndefined();
+  expect(guide(free, { validThrough: deadline, lastReliableAt: sample.lastReliableAt })).toEqual(
+    uncertain,
+  );
+  expect(guide({ ...booking, state: "blocked" })).toEqual({
+    ...uncertain,
+    state: "blocked",
+    quality: "partial",
+  });
+  expect(guide({ ...booking, quality: "conflict" })).toEqual({ ...uncertain, quality: "conflict" });
+});
+
+it("não repete o período e o canal após expirar, fora da estadia ou com datas inválidas", () => {
+  for (const night of [
+    guide({ ...booking, quality: "stale" }),
+    guide(booking, {
+      validThrough: new Date(before).toISOString(),
+      lastReliableAt: sample.lastReliableAt,
+    }),
+    guide({ ...booking, checkOut: day }),
+    guide({ ...booking, checkIn: "2027-01-01" }),
+    guide({ ...booking, checkOut: "2027-02-30" }),
+  ]) {
+    expect(stayPeriod(night)).toBeNull();
+    expect(night.origin).toBeUndefined();
+  }
+});
+
+it.each(["review", "loading", "unavailable"] as const)(
+  "oculta dados anteriores na carteira do Guia em %s",
+  (guideStatus) => {
+    expect(guide(booking, { guideStatus })).toEqual(uncertain);
+  },
+);

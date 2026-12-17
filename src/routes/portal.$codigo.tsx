@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import {
   PortalShell,
@@ -8,6 +8,7 @@ import {
 } from "@/components/portal/PortalExperience";
 import { Portfolio } from "@/components/portal/portfolio/Portfolio";
 import { isOwnerPortalCode } from "@/lib/owner-portal-code";
+import { calendarResult } from "@/lib/portal-direct/calendar-contract";
 import { localISODate } from "@/lib/local-date";
 
 export const Route = createFileRoute("/portal/$codigo")({
@@ -113,14 +114,15 @@ function takeHash() {
   window.dispatchEvent(event);
   return raw || captured;
 }
-const noRange = () => {};
+
 function Wallet({ code }: { code: string }) {
   const [page, setPage] = useState<Screen | z.infer<typeof scope>>("loading");
   const [attempt, retry] = useState(0);
   const secret = useRef("");
   const fresh = useRef(true);
   const closed = useRef(false);
-  const refresh = () => retry((n) => n + 1);
+  const refresh = useCallback(() => retry((n) => n + 1), []);
+  const expire = useCallback(() => setPage("expired"), []);
 
   useEffect(() => {
     let live = true;
@@ -207,39 +209,134 @@ function Wallet({ code }: { code: string }) {
       window.removeEventListener("hashchange", change);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [attempt, code]);
+  }, [attempt, code, refresh]);
   if (typeof page === "string")
     return (
       <Notice kind={page} {...((page === "error" || page === "limit") && { retry: refresh })} />
     );
   return (
-    <Portfolio
-      status="ready"
-      properties={page.properties.map((p) => ({
-        ...p,
-        nights: {},
-        validThrough: null,
-        lastReliableAt: null,
-      }))}
-      now={Date.now()}
-      today={localISODate()}
-      onRange={noRange}
-      retry={refresh}
-      rangeError={false}
-      refreshing={false}
+    <ConnectedPortfolio
+      page={page}
+      refresh={refresh}
+      expire={expire}
       exit={() => {
         closed.current = true;
         secret.current = "";
         setPage("closed");
         void send({ action: "exit", code }).catch(() => undefined);
       }}
+    />
+  );
+}
+
+type Period = { from: string; until: string };
+type Loaded = { period: Period; rows: z.infer<typeof calendarResult>["properties"] | null };
+
+function ConnectedPortfolio({
+  page,
+  refresh,
+  expire,
+  exit,
+}: {
+  page: z.infer<typeof scope>;
+  refresh: () => void;
+  expire: () => void;
+  exit: () => void;
+}) {
+  const { code } = page;
+  const [period, changePeriod] = useState<Period | null>(null);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [today, setToday] = useState(localISODate);
+  const onRange = useCallback((from: string, until: string) => {
+    changePeriod((p) => (p?.from === from && p.until === until ? p : { from, until }));
+  }, []);
+  const pauseCalendar = useCallback(() => {
+    changePeriod(null);
+    setLoaded(null);
+  }, []);
+  const retry = () => {
+    if (period) changePeriod({ ...period });
+    else refresh();
+  };
+  useEffect(() => {
+    if (!period || !page.properties.length) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let again: number | undefined;
+    const timeout = window.setTimeout(() => {
+      controller.abort();
+      setLoaded({ period, rows: null });
+    }, 25000);
+    async function read(range: Period) {
+      try {
+        const response = await send({ action: "calendar", code, ...range }, signal);
+        if (signal.aborted) return;
+        if (response.status === 401) {
+          expire();
+          return;
+        }
+        if (!response.ok) throw Error();
+        const result = calendarResult.parse(await response.json());
+        if (signal.aborted) return;
+        if (
+          result.from !== range.from ||
+          result.until !== range.until ||
+          result.properties.length !== page.properties.length ||
+          !page.properties.every((p) => result.properties.some((row) => row.ref === p.ref))
+        )
+          throw Error();
+        setLoaded({ period: range, rows: result.properties });
+        // Não renovar a sessão. Ao trocar a aba, o pai desmonta a carteira.
+        if (result.properties.some((r) => r.guideStatus === "ready")) {
+          again = window.setTimeout(() => {
+            setToday(localISODate());
+            changePeriod({ ...range });
+          }, 120000);
+        }
+      } catch {
+        if (!signal.aborted) setLoaded({ period: range, rows: null });
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    }
+    // Descartar cliques intermediários durante a navegação rápida por mês.
+    const delay = window.setTimeout(() => void read(period), 120);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timeout);
+      window.clearTimeout(delay);
+      window.clearTimeout(again);
+    };
+  }, [period, code, page, expire]);
+  const result = loaded?.period === period ? loaded : null;
+  return (
+    <Portfolio
+      status="ready"
+      properties={page.properties.map((p) => {
+        const row = result?.rows?.find((r) => r.ref === p.ref);
+        return {
+          ...p,
+          nights: row?.nights ?? {},
+          guideStatus: row?.guideStatus ?? "loading",
+          validThrough: null,
+          lastReliableAt: null,
+        };
+      })}
+      now={Date.now()}
+      today={today}
+      onRange={onRange}
+      retry={retry}
+      pauseCalendar={pauseCalendar}
+      rangeError={!!result && !result.rows}
+      refreshing={!!period && !result}
+      exit={exit}
       direct={{
         code,
         reviewing: page.reviewing,
         reports: page.reports,
         download: async (ref, cpf, signal) => {
           const res = await send({ action: "download", code, ref, cpf }, signal);
-          if (res.status === 401 && !signal.aborted) setPage("expired");
+          if (res.status === 401 && !signal.aborted) expire();
           if (!res.ok) throw Error(res.status === 429 ? "limit" : "denied");
           return res.blob();
         },

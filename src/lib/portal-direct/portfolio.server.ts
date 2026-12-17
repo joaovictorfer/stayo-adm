@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "../../integrations/supabase/types";
+import { isInverted, isWithheld } from "./guide-scope";
 import { hashToken } from "../api/token-hash";
 import { isValidCpf, normalizeDocument } from "../owner-form-validation";
 import { ownerSessionId } from "../owner-portal-eligibility";
@@ -9,15 +10,12 @@ type Db = SupabaseClient<Database>;
 type Property = { ref: string; label: string };
 type Report = Property & { propertyRef: string; competence: string };
 type Portfolio = { properties: Property[]; reviewing: boolean; reports: Report[] };
-const withheldIds = new Set([
-  "aa6bcfe3-daff-48a8-b5da-7968fcb68e50",
-  "e5c7fbb5-fc64-447a-b2af-01817517c57b",
-]);
-const withheldProperties = new Set([
-  "8a63f56b-9d47-4c25-809f-6bf54f0b1d9a",
-  "828b38a7-9250-48f5-9633-6f11b4183015",
-]);
-const a106 = "179ea1e1-2512-497b-9d3e-05c4c4c15cd8";
+export type CalendarTarget = {
+  ref: string;
+  propertyId: string;
+  subject: string;
+  revision: string;
+};
 const validId = (id: unknown) => ownerSessionId.safeParse(id).success;
 const hash = (...parts: unknown[]) => hashToken(JSON.stringify(["owner-direct:v1", ...parts]));
 
@@ -143,7 +141,14 @@ async function publication(db: Db, ownerId: string, id: string, code: string, ch
   }
 }
 
-async function load(db: Db, ownerId: string, generation: string, wanted?: string) {
+async function load(
+  db: Db,
+  ownerId: string,
+  generation: string,
+  wanted?: string,
+  calendarOnly = false,
+) {
+  const targets: CalendarTarget[] = [];
   const portfolio: Portfolio = { properties: [], reviewing: false, reports: [] };
   let download: { expires: number; render: () => Promise<Uint8Array> } | null = null;
   if (!validId(ownerId) || !generation) throw new Error("Acesso indisponível.");
@@ -204,9 +209,7 @@ async function load(db: Db, ownerId: string, generation: string, wanted?: string
     const matches = linked.filter((x) => x.core_property_id === p.core_property_id);
     if (
       !/^IMP-\d{5}$/.test(p.code) ||
-      withheldIds.has(p.id) ||
-      ["IMP-00015", "IMP-00023"].includes(p.code) ||
-      withheldProperties.has(p.core_property_id ?? "") ||
+      isInverted(p) ||
       participants.length > 1 ||
       participants.some((o) => o.owner_id !== ownerId || o.role !== "proprietario") ||
       (subject && !uniqueOwner) ||
@@ -231,8 +234,7 @@ async function load(db: Db, ownerId: string, generation: string, wanted?: string
     portfolio.properties.push({ ref: propertyRef, label });
     // Uma ficha comercial sem participante explícito não confere acesso financeiro.
     if (
-      ["IMP-00007", "IMP-00024"].includes(p.code) ||
-      p.core_property_id === a106 ||
+      isWithheld(p) ||
       owner.lifecycle_status !== "ativo" ||
       !uniqueOwner ||
       p.core_owner_id !== subject ||
@@ -243,6 +245,24 @@ async function load(db: Db, ownerId: string, generation: string, wanted?: string
       !validId(participants[0]?.id)
     ) {
       if (p.status === "ativo" || p.operational_status === "operacao") portfolio.reviewing = true;
+      continue;
+    }
+    if (calendarOnly) {
+      if (subject && p.core_property_id) {
+        targets.push({
+          ref: propertyRef,
+          propertyId: p.core_property_id,
+          subject,
+          revision: await hash(
+            "calendar",
+            propertyRef,
+            subject,
+            owner.updated_at,
+            p.updated_at,
+            participants[0]!.id,
+          ),
+        });
+      }
       continue;
     }
     // O snapshot não versiona os UUIDs do Core. Reter após qualquer alteração
@@ -268,7 +288,14 @@ async function load(db: Db, ownerId: string, generation: string, wanted?: string
         };
     }
   }
-  return { portfolio, download };
+  return { portfolio, download, targets };
+}
+
+// Capacidade do servidor. Sem consulta ao CPF, a relatórios ou ao financeiro.
+// Reutiliza os mesmos critérios de identificação da carteira para cada leitura.
+export async function calendarScope(db: Db, ownerId: string, generation: string) {
+  const { portfolio, targets } = await load(db, ownerId, generation, undefined, true);
+  return { refs: portfolio.properties.map((p) => p.ref), targets };
 }
 
 export async function directPortfolio(

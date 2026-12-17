@@ -5,6 +5,9 @@ import { isOwnerPortalCode } from "../owner-portal-code";
 import { audit, permit, resolve, resume, seal, stillCurrent } from "./link.server";
 import { directPortfolio, directReport } from "./portfolio.server";
 
+import { readDirectGuide } from "./guide.server";
+import { calendarResult, isGuideWindow } from "./calendar-contract";
+
 const code = z.string().refine(isOwnerPortalCode);
 const data = z.discriminatedUnion("action", [
   z
@@ -12,6 +15,14 @@ const data = z.discriminatedUnion("action", [
     .strict(),
   z.object({ action: z.literal("resume"), code }).strict(),
   z.object({ action: z.literal("exit"), code }).strict(),
+  z
+    .object({
+      action: z.literal("calendar"),
+      code,
+      from: z.string().date(),
+      until: z.string().date(),
+    })
+    .strict(),
   z
     .object({
       action: z.literal("download"),
@@ -81,7 +92,7 @@ export async function serveDirect(
     )
       return refuse();
     const input = await read(request);
-    if (!input) return refuse(400);
+    if (!input || (input.action === "calendar" && !isGuideWindow(input))) return refuse(400);
     const name = "__Host-stayo-direct-" + input.code;
     const setCookie = (value: string, age: number) =>
       name + "=" + value + "; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=" + age;
@@ -102,6 +113,14 @@ export async function serveDirect(
       return refuse(204, clear);
     }
     if (!link) return refuse(401, clear);
+    if (input.action === "calendar") {
+      if (!(await permit(db, link, "calendar"))) return refuse(429);
+      const { from, until } = input;
+      const properties = await readDirectGuide(db, link, from, until);
+      const result = calendarResult.parse({ from, until, properties });
+      if (!(await stillCurrent(db, link))) return refuse(401, clear);
+      return Response.json(result, { headers });
+    }
     if (input.action === "download") {
       if (!(await permit(db, link, "download_attempt"))) return refuse(429);
       const pdf = await directReport(db, link.ownerId, link.generation, input.ref, input.cpf);

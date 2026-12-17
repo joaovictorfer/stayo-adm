@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { Building2, ClipboardList, FileText, Wallet } from "lucide-react";
+import { useAuthSession } from "@/lib/auth/session";
 import { OwnerPortalAddress } from "../components/admin/OwnerPortalAddress";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -71,6 +72,9 @@ export const Route = createFileRoute("/proprietarios/$id")({
 });
 
 function OwnerDetailPage() {
+  const { profile } = useAuthSession();
+  const canCheckGuide =
+    profile?.active && (profile.role === "admin" || profile.role === "super_admin");
   const { id } = Route.useParams();
   const query = useQuery(ownerQuery(id));
   const contractsConnected = coreSource("contracts") === "cloud";
@@ -316,12 +320,24 @@ function OwnerDetailPage() {
                 ) : implementations.length ? (
                   <ul className="space-y-2">
                     {implementations.map((item) => (
-                      <li key={item.id}>
+                      <li
+                        key={item.id}
+                        className="flex flex-wrap items-center justify-between gap-2"
+                      >
                         <LinkedField
                           to="/implantacao/$id"
                           id={item.id}
                           label={`${item.code} · ${item.nickname ?? item.condominiumName ?? "Imóvel em cadastro"}`}
                         />
+                        {canCheckGuide && item.corePropertyId && (
+                          <Link
+                            className="admin-inline-link text-sm"
+                            to="/imoveis/$id"
+                            params={{ id: item.corePropertyId }}
+                          >
+                            Conferir calendário do Guia
+                          </Link>
+                        )}
                       </li>
                     ))}
                   </ul>
