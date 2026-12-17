@@ -51,7 +51,8 @@ const status = { ativo: "Ativo", prospect: "Em andamento", inativo: "Arquivado" 
 function OwnersPage() {
   const reviewing = Route.useSearch().revisar === "duplicados";
   const navigate = Route.useNavigate();
-  const [q, setQ] = useState("");
+  const [q, setQuery] = useState("");
+  const setQ = (raw: string) => setQuery(raw.split("#", 1)[0] ?? "");
   const [filter, setFilter] = useState<Filter>("todos");
   const query = useQuery(ownersListQuery());
   const ids = query.data?.map((owner) => owner.id) ?? [];

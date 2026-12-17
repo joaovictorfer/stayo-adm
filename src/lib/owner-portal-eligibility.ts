@@ -5,7 +5,7 @@ export const ownerSessionId = z
   .uuid()
   .refine((value) => value !== "00000000-0000-0000-0000-000000000000");
 
-// A entrada pelo link e o login direto exigem o mesmo vínculo, situação e perfil.
+// Requisitos da área anterior de contas, independente do link de consulta.
 export const eligibleOwnerAccount = z
   .object({
     id: ownerSessionId,

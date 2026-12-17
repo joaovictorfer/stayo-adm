@@ -133,6 +133,12 @@ function RootShell({ children }: { children: ReactNode }) {
   return (
     <html lang="pt-BR">
       <head>
+        {/* O fragmento nunca entra na URL HTTP, no roteador ou na telemetria da aplicação. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){if(!/^\\/portal\\/[a-z0-9]{16}\\/?$/i.test(location.pathname)||!location.hash)return;var v=location.hash.slice(1);history.replaceState(history.state,"",location.pathname);window.addEventListener("stayo-direct-once",function(e){if(typeof e.detail==="function")e.detail(v);v=""},{once:true})})();`,
+          }}
+        />
         <HeadContent />
       </head>
       <body>
@@ -146,6 +152,10 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const direct = useRouterState({
+    select: (s) => s.matches.some((m) => m.routeId === "/portal/$codigo"),
+  });
+  if (direct) return <Outlet />;
   return (
     <QueryClientProvider client={queryClient}>
       <AuthSessionProvider>

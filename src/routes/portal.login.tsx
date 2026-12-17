@@ -51,12 +51,6 @@ function OwnerLoginPage() {
           to: "/portal/imovel/$token",
           params: { token: returnTo.slice("/portal/imovel/".length) },
         });
-      } else if (returnTo) {
-        void navigate({
-          to: "/portal/$codigo",
-          params: { codigo: returnTo.slice("/portal/".length) },
-          replace: true,
-        });
       } else void navigate({ to: "/portal/inicio" });
     },
   });

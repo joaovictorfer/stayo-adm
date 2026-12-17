@@ -28,9 +28,10 @@ it("distingue cadastros e mantém o alfabeto de leitura", async () => {
   expect(new Set(codes).size).toBe(codes.length);
   expect(codes.every(isOwnerPortalCode)).toBe(true);
 });
-it("preserva o destino de links de imóvel já existentes e aceita o endereço pessoal", () => {
-  for (const path of ["/portal/" + code, "/portal/imovel/" + "b".repeat(64)])
-    expect(portalReturnPath(path)).toBe(path);
+it("só permite retorno do login para os links de imóvel anteriores", () => {
+  const path = "/portal/imovel/" + "b".repeat(64);
+  expect(portalReturnPath(path)).toBe(path);
+  expect(portalReturnPath("/portal/" + code)).toBeUndefined();
 });
 it.each([
   "/portal/inicio",

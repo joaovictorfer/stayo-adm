@@ -93,6 +93,7 @@ import { Route as ReservasIdRouteImport } from './routes/reservas.$id'
 import { Route as VistoriaImplantacaoTokenRouteImport } from './routes/vistoria-implantacao.$token'
 import { Route as VistoriasIndexRouteImport } from './routes/vistorias.index'
 import { Route as VistoriasIdRouteImport } from './routes/vistorias.$id'
+import { Route as ApiPublicPortalDirectRouteImport } from './routes/api/public/portal-direct'
 import { Route as FinanceiroCobrancasIndexRouteImport } from './routes/financeiro.cobrancas.index'
 import { Route as FinanceiroCobrancasIdRouteImport } from './routes/financeiro.cobrancas.$id'
 import { Route as FinanceiroCobrancasNovaRouteImport } from './routes/financeiro.cobrancas.nova'
@@ -545,6 +546,11 @@ const VistoriasIdRoute = VistoriasIdRouteImport.update({
   path: '/vistorias/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicPortalDirectRoute = ApiPublicPortalDirectRouteImport.update({
+  id: '/api/public/portal-direct',
+  path: '/api/public/portal-direct',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const FinanceiroCobrancasIndexRoute =
   FinanceiroCobrancasIndexRouteImport.update({
     id: '/',
@@ -710,6 +716,7 @@ export interface FileRoutesByFullPath {
   '/proprietarios/': typeof ProprietariosIndexRoute
   '/reservas/': typeof ReservasIndexRoute
   '/vistorias/': typeof VistoriasIndexRoute
+  '/api/public/portal-direct': typeof ApiPublicPortalDirectRoute
   '/financeiro/cobrancas/$id': typeof FinanceiroCobrancasIdRoute
   '/financeiro/cobrancas/nova': typeof FinanceiroCobrancasNovaRoute
   '/implantacao/$id/completa': typeof ImplantacaoIdCompletaRoute
@@ -810,6 +817,7 @@ export interface FileRoutesByTo {
   '/proprietarios': typeof ProprietariosIndexRoute
   '/reservas': typeof ReservasIndexRoute
   '/vistorias': typeof VistoriasIndexRoute
+  '/api/public/portal-direct': typeof ApiPublicPortalDirectRoute
   '/financeiro/cobrancas/$id': typeof FinanceiroCobrancasIdRoute
   '/financeiro/cobrancas/nova': typeof FinanceiroCobrancasNovaRoute
   '/implantacao/$id/completa': typeof ImplantacaoIdCompletaRoute
@@ -912,6 +920,7 @@ export interface FileRoutesById {
   '/proprietarios/': typeof ProprietariosIndexRoute
   '/reservas/': typeof ReservasIndexRoute
   '/vistorias/': typeof VistoriasIndexRoute
+  '/api/public/portal-direct': typeof ApiPublicPortalDirectRoute
   '/financeiro/cobrancas/$id': typeof FinanceiroCobrancasIdRoute
   '/financeiro/cobrancas/nova': typeof FinanceiroCobrancasNovaRoute
   '/implantacao/$id_/completa': typeof ImplantacaoIdCompletaRoute
@@ -1015,6 +1024,7 @@ export interface FileRouteTypes {
     | '/proprietarios/'
     | '/reservas/'
     | '/vistorias/'
+    | '/api/public/portal-direct'
     | '/financeiro/cobrancas/$id'
     | '/financeiro/cobrancas/nova'
     | '/implantacao/$id/completa'
@@ -1115,6 +1125,7 @@ export interface FileRouteTypes {
     | '/proprietarios'
     | '/reservas'
     | '/vistorias'
+    | '/api/public/portal-direct'
     | '/financeiro/cobrancas/$id'
     | '/financeiro/cobrancas/nova'
     | '/implantacao/$id/completa'
@@ -1216,6 +1227,7 @@ export interface FileRouteTypes {
     | '/proprietarios/'
     | '/reservas/'
     | '/vistorias/'
+    | '/api/public/portal-direct'
     | '/financeiro/cobrancas/$id'
     | '/financeiro/cobrancas/nova'
     | '/implantacao/$id_/completa'
@@ -1318,6 +1330,7 @@ export interface RootRouteChildren {
   ProprietariosIndexRoute: typeof ProprietariosIndexRoute
   ReservasIndexRoute: typeof ReservasIndexRoute
   VistoriasIndexRoute: typeof VistoriasIndexRoute
+  ApiPublicPortalDirectRoute: typeof ApiPublicPortalDirectRoute
   ImplantacaoIdCompletaRoute: typeof ImplantacaoIdCompletaRoute
   PortalApresentacaoTokenRoute: typeof PortalApresentacaoTokenRoute
   PortalCadastroVistoriaTokenRoute: typeof PortalCadastroVistoriaTokenRoute
@@ -1922,6 +1935,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VistoriasIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/portal-direct': {
+      id: '/api/public/portal-direct'
+      path: '/api/public/portal-direct'
+      fullPath: '/api/public/portal-direct'
+      preLoaderRoute: typeof ApiPublicPortalDirectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/financeiro/cobrancas/': {
       id: '/financeiro/cobrancas/'
       path: '/'
@@ -2130,6 +2150,7 @@ const rootRouteChildren: RootRouteChildren = {
   ProprietariosIndexRoute: ProprietariosIndexRoute,
   ReservasIndexRoute: ReservasIndexRoute,
   VistoriasIndexRoute: VistoriasIndexRoute,
+  ApiPublicPortalDirectRoute: ApiPublicPortalDirectRoute,
   ImplantacaoIdCompletaRoute: ImplantacaoIdCompletaRoute,
   PortalApresentacaoTokenRoute: PortalApresentacaoTokenRoute,
   PortalCadastroVistoriaTokenRoute: PortalCadastroVistoriaTokenRoute,

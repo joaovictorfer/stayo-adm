@@ -1,0 +1,22 @@
+# Portal direto por proprietário
+
+## Uso no Admin
+
+No cadastro de proprietário, inclusive prospect sem contato, **Copiar link** ou **Abrir** emite a chave na primeira ação. Consultar a ficha não grava. Durante os 90 dias de validade, repetir a ação recupera o mesmo acesso. **Revogar link** invalida a geração e suas sessões na próxima verificação. Gerar outro link exige uma nova ação da equipe. Revogue antes de reaproveitar ou transferir um cadastro. Arquivar suspende a leitura enquanto a ficha está inativa, sem revogação permanente. Um destinatário pode encaminhar o link completo. Trate-o como confidencial.
+
+O endereço de cadastro da #57 continua sendo o localizador. Ele era público e não adquiriu poderes de leitura. É preciso copiar o link completo atualizado, inclusive a parte depois de #. Acesso sem senha ou e-mail. Os logins antigos de outros fluxos de implantação continuam separados.
+
+## Escopo e garantias
+
+- O servidor exige sessão administrativa ativa de super_admin, admin ou commercial, mais leitura da ficha pela RLS para gerenciar o link. Na consulta externa, a posse da chave é a autorização limitada à carteira daquele cadastro. Não há conta nova nem convite.
+- Emissão e revogação usam eventos append-only de serviço em audit_logs, com actor_id nulo e autor administrativo nos metadados. A política de escrita da equipe exige actor_id igual a auth.uid(). A aplicação consulta a última geração do serviço. O índice de 128 bits localiza o evento e a conferência exige o hash completo e o segredo de 256 bits. A recópia deriva a chave por HMAC, com salt aleatório por emissão, sem persistir o segredo. A leitura de auditoria por si só não fornece uma chave válida.
+- HKDF com contextos distintos para link e sessão, exclusivamente no servidor. Usar STAYO_OWNER_PORTAL_KEY de alta entropia quando provisionado. Na ausência, o material de origem é a credencial privada do servidor Supabase do próprio projeto. A rotação dessa origem invalida vínculos de acesso e sessões, exigindo recópia pela equipe. Não há segredo no pacote do navegador.
+- O fragmento é descartado do endereço na abertura. POST de mesma origem, respostas sem cache, sessão HttpOnly Secure SameSite=Strict de até 30 minutos por navegador e código. Sair encerra a sessão atual. Sem registro de CPF, cookies ou tokens de acesso em eventos. O registro de auditoria deve ser preservado, inclusive revogações. Remover apenas parte do histórico pode reativar acessos antigos. Antes de qualquer limpeza, fechar o canal e rotacionar as chaves.
+- A carteira mostra código da ficha local e unidade em formato restrito. Vínculos inconclusivos são retidos. Sem expor endereço, dados pessoais de terceiros, financeiro ou reservas do leitor geral. Não há sincronização. Calendário desconectado não indica disponibilidade.
+- Relatórios listam a referência da ficha e o mês. No download há até cinco tentativas por cadastro a cada 15 minutos, entre aparelhos e gerações. O CPF informado via POST deve coincidir com um CPF válido do titular. O servidor exige vínculo operacional unívoco, participante compatível, publicação única vigente e fechamento íntegro e revalida antes de entregar o PDF. O resumo usa totais publicados. Não regenera valores a partir de reservas, não armazena o arquivo e não entrega o snapshot ao navegador. Como os snapshots anteriores não guardam os dois UUIDs históricos do Core, alterações de ficha ou titular posteriores à publicação impedem o download até nova revisão. Os links anteriores por imóvel são um canal distinto e não são distribuídos por esta página.
+
+## Verificação e retorno
+
+OD-01 em preflight.sql é somente leitura. Em 17/12/2026 às 01h30 de Brasília, leitura integral no Stayo Adm, RLS nas seis tabelas, chave primária de auditoria, leitura e inserção do serviço disponíveis, nenhum gatilho de usuário ativo em audit_logs. Dos 46 cadastros disponíveis, 11 tinham formato de CPF, sem validação de dígitos nesse levantamento. Duas publicações históricas, nenhuma vigente. Zero fichas com identificação operacional completa pelo critério do relatório. Não criar uma publicação para testar.
+
+A validação independente usa Vitest em src/lib/portal-direct e Playwright em e2e/owner-address.spec.ts. Dados sintéticos, sem operação ou comunicação externa. A implantação não aplica SQL, não gera acessos em lote e não muda o Core. Em caso de falha, reverter a integração no GitHub e republicar a versão anterior do Admin, preservando os eventos. Revogar separadamente acessos que não devam voltar a funcionar antes de reativar a versão.
