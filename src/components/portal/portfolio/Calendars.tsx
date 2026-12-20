@@ -12,10 +12,17 @@ import {
   ChevronLeft,
   ChevronRight,
   List,
+  Moon,
   RotateCw,
   Clock3,
 } from "lucide-react";
-import { addDaysISO, longDayLabel, OPERATION_TIME_ZONE, parseCalendarDate } from "@/lib/local-date";
+import {
+  addDaysISO,
+  formatCalendarDate,
+  longDayLabel,
+  OPERATION_TIME_ZONE,
+  parseCalendarDate,
+} from "@/lib/local-date";
 import {
   labels,
   calendarReadUntil,
@@ -28,6 +35,7 @@ import {
   shiftMonth,
   shortDay,
   stayPeriod,
+  visibleGuideStays,
   type Property,
   type Night,
 } from "./calendar";
@@ -317,6 +325,56 @@ function widthGroup(): 5 | 7 | 31 {
   if (typeof window === "undefined") return 7;
   return window.innerWidth < 375 ? 5 : window.innerWidth >= 1040 ? 31 : 7;
 }
+function GuideStays({
+  properties,
+  days,
+  now,
+}: Pick<DayProps, "properties" | "now"> & { days: string[] }) {
+  return (
+    <section className="op-bookings" aria-label="Estadias do período">
+      <h2>Estadias do período</h2>
+      <p>A lista inclui apenas estadias com entrada e saída confirmadas pelo Guia.</p>
+      {properties.map((property) => {
+        const stays = visibleGuideStays(property, days, now);
+        const status = property.guideStatus;
+        return (
+          <section key={property.ref} aria-label={property.label}>
+            <h3>{property.label}</h3>
+            {stays.length ? (
+              <ul>
+                {stays.map(({ checkIn, checkOut, duration, origin }) => (
+                  <li key={checkIn}>
+                    <div className="op-stay">
+                      {origin ? <strong>{origin}</strong> : <span>Origem em confirmação</span>}
+                    </div>
+                    <span>
+                      Entrada
+                      <time dateTime={checkIn}>{formatCalendarDate(checkIn)}</time>
+                    </span>
+                    <span>
+                      Saída
+                      <time dateTime={checkOut}>{formatCalendarDate(checkOut)}</time>
+                    </span>
+                    <span className="op-duration">
+                      <Moon size={14} aria-hidden /> {duration}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>
+                {status && status !== "ready"
+                  ? guideMessages[status]
+                  : "Nenhuma estadia com datas confirmadas neste período."}
+              </p>
+            )}
+          </section>
+        );
+      })}
+    </section>
+  );
+}
+
 export function Calendars({
   properties,
   day,
@@ -496,7 +554,7 @@ export function Calendars({
         {hasCalendar && (
           <button type="button" className="op-action" onClick={() => setList(!list)}>
             {list ? <CalendarDays size={16} /> : <List size={16} />}
-            {list ? "Grade" : "Lista"}
+            {list ? "Grade" : guide ? "Estadias" : "Lista"}
           </button>
         )}
       </div>
@@ -591,7 +649,7 @@ export function Calendars({
               )}
             </div>
           )}
-          {hasCalendar && <Legend guide={guide} />}
+          {hasCalendar && !(guide && list) && <Legend guide={guide} />}
           {single && !list && !guide && (
             <div className="op-key op-movements">
               <span>
@@ -611,7 +669,20 @@ export function Calendars({
         </article>
         {hasCalendar && (
           <section ref={agenda} aria-label="Agenda" aria-live="polite" className="op-card op-body">
-            {list ? days.map(rows) : rows(day)}
+            {list && guide ? (
+              <>
+                <GuideStays properties={properties} days={days} now={now} />
+                <details className="op-daily" key={start}>
+                  <summary>Ver agenda diária e bloqueios</summary>
+                  <Legend guide />
+                  {days.map(rows)}
+                </details>
+              </>
+            ) : list ? (
+              days.map(rows)
+            ) : (
+              rows(day)
+            )}
           </section>
         )}
       </div>

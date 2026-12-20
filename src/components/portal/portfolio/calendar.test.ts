@@ -10,6 +10,7 @@ import {
   nightAt,
   sequence,
   stayPeriod,
+  visibleGuideStays,
   uncertain,
   type Night,
   type Property,
@@ -256,3 +257,61 @@ it.each(["review", "loading", "unavailable"] as const)(
     expect(guide(booking, { guideStatus })).toEqual(uncertain);
   },
 );
+
+const guideMonth: Property = {
+  ...sample,
+  guideStatus: "ready",
+  nights: {
+    ...Object.fromEntries(sequence("2026-12-27", 6).map((d) => [d, booking])),
+    "2027-01-02": { ...booking, checkIn: "2027-01-02", checkOut: "2027-01-03" },
+    "2027-01-03": { ...booking, state: "blocked" },
+  },
+};
+
+it("lista uma vez por estadia e imóvel, mesmo na virada do mês e na troca no mesmo dia", () => {
+  const december = monthDays(day);
+  const january = monthDays("2027-01-01");
+  const first = {
+    origin: "Airbnb",
+    checkIn: "2026-12-27",
+    checkOut: "2027-01-02",
+    duration: "6 noites",
+  };
+  expect(visibleGuideStays(guideMonth, december, before)).toEqual([first]);
+  expect(visibleGuideStays(guideMonth, january, before)).toEqual([
+    first,
+    { origin: "Airbnb", checkIn: "2027-01-02", checkOut: "2027-01-03", duration: "1 noite" },
+  ]);
+  expect(visibleGuideStays(guideMonth, sequence("2027-01-03", 7), before)).toEqual([]);
+  expect(visibleGuideStays({ ...guideMonth, ref: "b", nights: {} }, december, before)).toEqual([]);
+});
+
+it("não mostra estadias em revisão, sem leitura vigente ou de uma demonstração", () => {
+  expect(visibleGuideStays(guideMonth, [day], cut)).toEqual([]);
+  expect(visibleGuideStays({ ...sample, nights: guideMonth.nights }, [day], before)).toEqual([]);
+  for (const guideStatus of ["review", "loading", "unavailable"] as const) {
+    expect(visibleGuideStays({ ...guideMonth, guideStatus }, [day], before)).toEqual([]);
+  }
+});
+
+it("retém o período se uma noite estiver em conflito, desconhecida, bloqueada ou vencida", () => {
+  for (const changed of [
+    undefined,
+    uncertain,
+    { ...booking, state: "unknown" as const },
+    { ...booking, state: "blocked" as const },
+    { ...booking, quality: "conflict" as const },
+    { ...booking, quality: "stale" as const },
+    { ...booking, checkOut: "2027-01-04" },
+  ]) {
+    const nights = { ...guideMonth.nights, [day]: changed };
+    expect(visibleGuideStays({ ...guideMonth, nights }, monthDays(day), before)).toEqual([]);
+  }
+});
+
+it("oculta o canal divergente sem inventar uma segunda estadia", () => {
+  const nights = { ...guideMonth.nights, [day]: { ...booking, origin: "Direta" as const } };
+  const stays = visibleGuideStays({ ...guideMonth, nights }, monthDays(day), before);
+  expect(stays).toHaveLength(1);
+  expect(stays[0]?.origin).toBeUndefined();
+});

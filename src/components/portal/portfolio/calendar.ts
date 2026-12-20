@@ -100,14 +100,44 @@ export function nightAt(property: Property, day: string, now: number): Night {
   };
 }
 
-export function stayPeriod(night: Night) {
+function guideStay(night: Night) {
   if (night.state !== "occupied" || night.quality !== "partial") return null;
   const { checkIn, checkOut } = night;
-  const start = checkIn && parseCalendarDate(checkIn);
-  const end = checkOut && parseCalendarDate(checkOut);
+  if (!checkIn || !checkOut) return null;
+  const start = parseCalendarDate(checkIn);
+  const end = parseCalendarDate(checkOut);
   if (!start || !end || end <= start) return null;
   const nights = (end.getTime() - start.getTime()) / 86_400_000;
-  return `${formatCalendarDate(checkIn)} a ${formatCalendarDate(checkOut)} · ${nights} ${nights === 1 ? "noite" : "noites"}`;
+  return {
+    checkIn,
+    checkOut,
+    origin: night.origin,
+    duration: `${nights} ${nights === 1 ? "noite" : "noites"}`,
+  };
+}
+
+export function stayPeriod(night: Night) {
+  const stay = guideStay(night);
+  if (!stay) return null;
+  return `${formatCalendarDate(stay.checkIn)} a ${formatCalendarDate(stay.checkOut)} · ${stay.duration}`;
+}
+
+// Cada reserva pode ocupar várias noites. Nunca deduzir entrada ou saída da
+// sequência de ocupações, nem juntar reservas com saída e entrada no mesmo dia.
+export function visibleGuideStays(property: Property, days: string[], now: number) {
+  if (property.guideStatus !== "ready") return [];
+  const rows = days.map((day) => ({ day, stay: guideStay(nightAt(property, day, now)) }));
+  const stays = new Map<string, NonNullable<ReturnType<typeof guideStay>>>();
+  for (const { stay } of rows) {
+    if (!stay || stays.has(stay.checkIn)) continue;
+    // Uma estadia pode cruzar o mês. Conferir somente as noites visíveis.
+    const slice = rows.filter(({ day }) => stay.checkIn <= day && day < stay.checkOut);
+    if (slice.some((r) => r.stay?.checkIn !== stay.checkIn || r.stay.checkOut !== stay.checkOut))
+      continue;
+    const sameOrigin = slice.every((r) => r.stay?.origin === stay.origin);
+    stays.set(stay.checkIn, { ...stay, origin: sameOrigin ? stay.origin : undefined });
+  }
+  return [...stays.values()];
 }
 
 export function movement(night: Night) {
