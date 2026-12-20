@@ -351,3 +351,39 @@ test("estadias seguem o imóvel e o mês, sem repetir noites nem revelar dados a
   await expect(page.locator("body")).not.toContainText(/Airbnb|02\/01\/2027|Direta/);
   expect(calls).toEqual([]);
 });
+
+test("link exclusivo de calendário abre sem senha, oculta relatórios e atualiza a carteira após retirada", async ({
+  page,
+  baseURL,
+}) => {
+  const origin = new URL(baseURL!).origin;
+  const calls: string[] = [];
+  await isolate(page.context(), origin, calls);
+  await page.setViewportSize({ width: 375, height: 825 });
+  const code = "KPTDJE6EPAYRQ8SA";
+  const item = { ref: "a".repeat(64), label: "AB-X777" };
+  let resumed = false;
+  await page.route(origin + "/api/public/portal-direct", async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.action === "calendar") {
+      expect(body.ownerId).toBeUndefined();
+      return route.fulfill({ json: { from: body.from, until: body.until, properties: [] } });
+    }
+    if (body.action === "resume") resumed = true;
+    return route.fulfill({
+      json: {
+        code,
+        ttl: 1800,
+        calendarOnly: true,
+        reviewing: false,
+        properties: resumed ? [] : [item],
+        reports: [],
+      },
+    });
+  });
+  await page.goto(origin + "/portal/" + code + "#" + "a".repeat(64), { waitUntil: "networkidle" });
+  await expect(page.locator("body")).toContainText("Assim que um imóvel for liberado");
+  expect(resumed).toBe(true);
+  await expect(page.locator("body")).not.toContainText(/AB-X777|Relatórios|CPF|senha|e-mail/i);
+  expect(calls).toEqual([]);
+});

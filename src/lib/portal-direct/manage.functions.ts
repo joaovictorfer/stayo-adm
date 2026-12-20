@@ -35,7 +35,13 @@ export const manageOwnerLink = createServerFn({ method: "POST" })
       if (target.data?.id !== data.ownerId) return { status: "denied" };
       const { manage } = await import("./link.server");
       const { supabaseAdmin } = await import("../../integrations/supabase/client.server");
-      return await manage(supabaseAdmin, data.ownerId, context.userId, data.action);
+      return await manage(
+        supabaseAdmin,
+        data.ownerId,
+        context.userId,
+        data.action,
+        profile.data.role === "commercial",
+      );
     } catch {
       return { status: "unavailable" };
     }

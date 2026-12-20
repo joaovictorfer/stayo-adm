@@ -15,7 +15,13 @@ export const consultInventory = createServerFn({ method: "POST" })
     setResponseHeader("Cache-Control", "private, no-store");
     try {
       const { readGuideInventory } = await import("./inventory.server");
-      return await readGuideInventory(context.supabase, context.userId, data.from, data.until);
+      return await readGuideInventory(
+        context.supabase,
+        context.userId,
+        data.from,
+        data.until,
+        true,
+      );
     } catch {
       return { status: "unavailable" };
     }

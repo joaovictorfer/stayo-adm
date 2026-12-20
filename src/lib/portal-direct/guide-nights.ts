@@ -13,10 +13,10 @@ export type GuideRow = Pick<
   | "is_block"
   | "channel"
   | "source_channel"
-> & { review?: boolean };
+> & { review?: boolean; block_purpose?: CentralReservation["block_purpose"] | undefined };
 
 export type GuideNight = {
-  state: "occupied" | "blocked" | "unknown";
+  state: "occupied" | "blocked" | "owner_use" | "maintenance" | "renovation" | "unknown";
   quality: "partial" | "conflict";
   arrival: null;
   departure: null;
@@ -48,6 +48,7 @@ type Stay = {
   start: string;
   end: string;
   state: GuideNight["state"];
+  purpose: "owner_use" | "maintenance" | "renovation" | null;
   origin: GuideNight["origin"];
   overlaps: boolean;
 };
@@ -124,10 +125,15 @@ export function projectGuideNights(
     const confirmed = confirmedGuideStay(row, today);
     // O canal administrativo pode ter um valor padrão mesmo sem origem na coleta.
     const source = channel(row.source_channel);
+    const purpose = row.block_purpose;
     stays.push({
       start,
       end,
       state: !confirmed ? "unknown" : row.is_block ? "blocked" : "occupied",
+      purpose:
+        purpose === "owner_use" || purpose === "maintenance" || purpose === "renovation"
+          ? purpose
+          : null,
       origin: source === channel(row.channel) ? source : undefined,
       overlaps: false,
     });
@@ -163,6 +169,10 @@ export function projectGuideNights(
         arrival: null,
         departure: null,
       };
+      // Só classificar a partir da decisão operacional do Guia. Nunca usar
+      // observações privadas nem revelar o motivo fora da vigência integral.
+      if (stay.state === "blocked" && stay.purpose && !stay.overlaps && fullStay)
+        night.state = stay.purpose;
       if (stay.state === "occupied" && !stay.overlaps && fullStay) {
         night.checkIn = stay.start;
         night.checkOut = stay.end;

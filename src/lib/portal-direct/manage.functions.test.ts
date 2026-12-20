@@ -96,7 +96,13 @@ it.each(["super_admin", "admin", "commercial"])(
     for (const action of actions) {
       const result = await run({ context, data: { ownerId, action } });
       expect(result).toEqual({ status: "empty" });
-      expect(gate.manage).toHaveBeenLastCalledWith(gate.service, ownerId, actor, action);
+      expect(gate.manage).toHaveBeenLastCalledWith(
+        gate.service,
+        ownerId,
+        actor,
+        action,
+        role === "commercial",
+      );
       expect(gate.header).toHaveBeenLastCalledWith("Cache-Control", "private, no-store");
     }
     expect(from.mock.calls.flat()).toEqual(

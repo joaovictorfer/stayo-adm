@@ -373,6 +373,33 @@
 .op-period h2 {
   font-size: clamp(15px, 3.8vw, 21px);
 }
+.op-period .op-choose-month {
+  width: auto;
+  max-width: calc(100% - 104px);
+  color: var(--navy);
+  font-family: var(--stayo-font-display);
+  font-weight: 600;
+  font-size: clamp(14px, 3.8vw, 19px);
+  padding-inline: 8px;
+  border-color: transparent;
+  box-shadow: none;
+}
+.op-number {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+.op-number svg {
+  color: #175846;
+  stroke-width: 2.5;
+}
+@media (max-width: 390px) {
+  .op-period .op-choose-month {
+    padding-inline: 0;
+    font-size: 14px;
+    gap: 4px;
+  }
+}
 .op-alert {
   margin: 0 14px 12px;
   padding: 4px 6px 4px 16px;

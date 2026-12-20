@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, RotateCw } from "lucide-react";
+import { ChevronDown, RotateCw, UserRoundPlus } from "lucide-react";
+import { PortalAssignments } from "./PortalAssignments";
 import { Portfolio } from "../portal/portfolio/Portfolio";
 import { Button } from "../ui/button";
 import { addDaysISO, formatBrasiliaDateTime, localISODate } from "@/lib/local-date";
@@ -16,13 +17,30 @@ const reasonText = {
   checkAccess: "Conferir a autorização individual",
 };
 
-function Coverage({ snapshot, refresh }: { snapshot: Snapshot; refresh: () => void }) {
+function ManageButton({ open }: { open: () => void }) {
+  return (
+    <Button type="button" onClick={open}>
+      <UserRoundPlus aria-hidden /> Vincular proprietários
+    </Button>
+  );
+}
+
+function Coverage({
+  snapshot,
+  onlyLinked,
+  toggle,
+  refresh,
+  open,
+}: {
+  snapshot: Snapshot;
+  onlyLinked: boolean;
+  toggle: () => void;
+  refresh: () => void;
+  open: () => void;
+}) {
   const { items, checkedAt, absent, unmatched } = snapshot;
   const total = items.reduce((n, i) => n + (i.upcoming ?? 0), 0);
-  const withheld = items.reduce(
-    (n, i) => n + (i.guideStatus === "review" ? (i.upcoming ?? 0) : 0),
-    0,
-  );
+  const withheld = items.reduce((n, i) => n + (i.code === null ? (i.upcoming ?? 0) : 0), 0);
   const disputed = items.reduce((n, i) => n + (i.disputed ?? 0), 0);
   const failed = items.filter((i) => i.guideStatus === "unavailable").length;
   return (
@@ -36,24 +54,52 @@ function Coverage({ snapshot, refresh }: { snapshot: Snapshot; refresh: () => vo
             <p className="font-semibold">Guia Stayo · {items.length} imóveis ativos</p>
             <p className="text-xs text-[var(--admin-muted)]">{formatBrasiliaDateTime(checkedAt)}</p>
           </div>
-          <Button type="button" variant="outline" onClick={refresh}>
-            <RotateCw aria-hidden /> Atualizar
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <ManageButton open={open} />
+            <Button type="button" variant="outline" onClick={refresh}>
+              <RotateCw aria-hidden /> Atualizar
+            </Button>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 pt-3">
+          <div
+            className="inline-flex gap-1 rounded-lg bg-slate-100 p-1"
+            role="group"
+            aria-label="Imóveis no calendário"
+          >
+            {["Todos do Guia", "Com ficha vinculada"].map((name, i) => (
+              <button
+                type="button"
+                key={name}
+                aria-pressed={onlyLinked === (i === 1)}
+                onClick={() => {
+                  if (onlyLinked !== (i === 1)) toggle();
+                }}
+                className="cursor-pointer rounded-md px-3 py-2 text-xs font-semibold text-slate-600 aria-pressed:bg-white aria-pressed:text-[var(--admin-primary)] aria-pressed:shadow-sm"
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+          <span className="text-xs text-[var(--admin-muted)]">
+            Consulta interna por imóvel do Guia
+          </span>
         </div>
         <details className="group mt-2">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 py-2">
             <span>
               <strong className="tabular-nums">{total}</strong> reservas em andamento ou futuras ·{" "}
-              <strong>{withheld}</strong> fora da grade por vínculo pendente
+              <strong>{withheld}</strong>{" "}
+              {onlyLinked ? "fora da grade por vínculo pendente" : "com vínculo de ficha pendente"}
               {disputed > 0 && <> · {disputed} em conferência de cancelamento</>}
               {failed > 0 && " · Leitura incompleta"}
             </span>
             <ChevronDown className="size-4 shrink-0 group-open:rotate-180" aria-hidden />
           </summary>
           <p className="mb-2 text-xs text-[var(--admin-muted)]">
-            Totais desde hoje, sem limite de mês. A grade mostra fichas operacionais com imóvel
-            vinculado, fora dos casos em revisão. A consulta interna não libera o acesso dos
-            proprietários. O Guia pode omitir reservas e bloqueios.
+            Totais de todos os imóveis desde hoje. Reservas sem ficha ou em revisão aparecem apenas
+            pelo código oficial do Guia. A consulta não libera acesso ao portal. O Guia pode omitir
+            reservas e bloqueios.
           </p>
           {!!failed && <p role="alert">Imóveis sem leitura nesta contagem — {failed}.</p>}
           {!!unmatched && <p>Registros atuais sem imóvel identificado no Guia — {unmatched}.</p>}
@@ -105,6 +151,16 @@ const initial = () => {
 // Sem credencial de proprietário ou cache persistente. Não montar agenda ou
 // sincronização financeira. Ocultar a leitura anterior ao perder a aba.
 export function GuideInventory({ exit }: { exit: () => void }) {
+  const [managing, setManaging] = useState(false);
+  return managing ? (
+    <PortalAssignments back={() => setManaging(false)} />
+  ) : (
+    <InventoryCalendar exit={exit} open={() => setManaging(true)} />
+  );
+}
+
+function InventoryCalendar({ exit, open }: { exit: () => void; open: () => void }) {
+  const [onlyLinked, restrict] = useState(false);
   const [period, change] = useState<Period>(initial);
   const [visible, show] = useState(true);
   const [result, save] = useState<{ period: Period; data: Inventory } | null>(null);
@@ -167,14 +223,15 @@ export function GuideInventory({ exit }: { exit: () => void }) {
             Tentar novamente
           </Button>
         )}
+        {visible && !denied && <ManageButton open={open} />}
       </div>
     );
   }
   const properties = data.items
-    .filter((i) => i.code !== null)
+    .filter((i) => !onlyLinked || i.code !== null)
     .map((i) => ({
       ref: i.ref,
-      label: i.label,
+      label: i.code === null ? i.label + " · Guia" : i.label,
       nights: pending ? {} : i.nights,
       guideStatus: pending ? ("loading" as const) : i.guideStatus,
       lastReliableAt: null,
@@ -187,7 +244,13 @@ export function GuideInventory({ exit }: { exit: () => void }) {
           Atualizando reservas…
         </p>
       ) : (
-        <Coverage snapshot={data} refresh={refresh} />
+        <Coverage
+          snapshot={data}
+          onlyLinked={onlyLinked}
+          toggle={() => restrict((v) => !v)}
+          refresh={refresh}
+          open={open}
+        />
       )}
       {properties.length ? (
         <Portfolio

@@ -12,7 +12,7 @@ export const isGuideWindow = ({ from, until }: { from: string; until: string }) 
 };
 const night = z
   .object({
-    state: z.enum(["occupied", "blocked", "unknown"]),
+    state: z.enum(["occupied", "blocked", "owner_use", "maintenance", "renovation", "unknown"]),
     quality: z.enum(["partial", "conflict"]),
     arrival: z.null(),
     departure: z.null(),
