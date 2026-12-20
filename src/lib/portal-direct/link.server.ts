@@ -173,28 +173,32 @@ export async function manage(
 }
 
 export async function stillCurrent(db: Db, link: Link) {
-  const row = await latest(db, link.ownerId);
-  if (
-    !row ||
-    row.id !== link.generation ||
-    link.until <= Date.now() ||
-    !(await active(db, link.ownerId))
-  )
-    return false;
-  const hit = await inspect(row, link.ownerId);
-  if (!hit || hit.until < link.until || hit.calendarOnly !== !!link.calendarOnly) return false;
-  const closed = await db
-    .from("audit_logs")
-    .select("id")
-    .eq("entity_type", scope)
-    .eq("entity_id", link.ownerId)
-    .eq("event", "closed")
-    .is("actor_id", null)
-    .eq("request_id", await digest(link.session))
-    .limit(1)
-    .maybeSingle();
+  if (link.until <= Date.now()) return false;
+  // Consultas independentes por requisição, sem cache entre acessos.
+  const sessionHash = await digest(link.session);
+  const [row, enabled, closed] = await Promise.all([
+    latest(db, link.ownerId),
+    active(db, link.ownerId),
+    db
+      .from("audit_logs")
+      .select("id")
+      .eq("entity_type", scope)
+      .eq("entity_id", link.ownerId)
+      .eq("event", "closed")
+      .is("actor_id", null)
+      .eq("request_id", sessionHash)
+      .limit(1)
+      .maybeSingle(),
+  ]);
   if (closed.error) throw Error("Auditoria indisponível");
-  return !closed.data;
+  if (!enabled || closed.data || row?.id !== link.generation) return false;
+  const hit = await inspect(row, link.ownerId);
+  return (
+    !!hit &&
+    hit.until >= link.until &&
+    hit.calendarOnly === !!link.calendarOnly &&
+    link.until > Date.now()
+  );
 }
 
 export async function resolve(db: Db, code: string, secret: string) {

@@ -133,6 +133,18 @@ function entitlement(
   return { start: link.start_date, end: link.end_date };
 }
 
+// Atalho administrativo para vínculos oficiais anteriores à autorização de
+// calendário. Nunca precisa consultar reservas, demonstrativos ou hóspedes.
+export async function confirmsGuideTarget(target: CalendarTarget) {
+  const today = localISODate();
+  const http = connectGuide();
+  const [person, unit] = await Promise.all([
+    owner(http, target.subject),
+    property(http, target.propertyId),
+  ]);
+  return today === localISODate() && !!entitlement(person, unit, target, today);
+}
+
 export async function reservations(http: Guide, propertyId: string, subject?: string) {
   const rows: GuideRow[] = [];
   const ids = new Set<string>();

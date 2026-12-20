@@ -105,6 +105,11 @@ export async function runAssignment(
   cmd: AssignmentCommand,
 ): Promise<AssignmentResult> {
   if (!(await admin(session, actor))) return { status: "denied" };
+  if (cmd.action === "property") {
+    const { propertyPortal } = await import("./property-portal.server");
+    const result = await propertyPortal(session, db, cmd);
+    return (await admin(session, actor)) ? result : { status: "denied" };
+  }
   const state = await board(session, db);
   if (!(await admin(session, actor))) return { status: "denied" };
   if (cmd.action === "list")

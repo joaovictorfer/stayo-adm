@@ -152,16 +152,13 @@ async function load(
   const portfolio: Portfolio = { properties: [], reviewing: false, reports: [] };
   let download: { expires: number; render: () => Promise<Uint8Array> } | null = null;
   if (!validId(ownerId) || !generation) throw new Error("Acesso indisponível.");
-  const { data: owner, error } = await db
-    .from("owner_records")
-    .select("id,core_owner_id,lifecycle_status,updated_at")
-    .eq("id", ownerId)
-    .maybeSingle();
-  if (error || owner?.id !== ownerId || !["ativo", "prospect"].includes(owner.lifecycle_status))
-    throw new Error("Cadastro indisponível.");
-  const subject = owner.core_owner_id;
-  const projects = complete(
-    await db
+  const [{ data: owner, error }, projectRows] = await Promise.all([
+    db
+      .from("owner_records")
+      .select("id,core_owner_id,lifecycle_status,updated_at")
+      .eq("id", ownerId)
+      .maybeSingle(),
+    db
       .from("implementation_projects")
       .select(
         "id,owner_id,code,unit,core_owner_id,core_property_id,status,operational_status,updated_at",
@@ -169,41 +166,44 @@ async function load(
       )
       .eq("owner_id", ownerId)
       .order("code"),
-  );
+  ]);
+  if (error || owner?.id !== ownerId || !["ativo", "prospect"].includes(owner.lifecycle_status))
+    throw new Error("Cadastro indisponível.");
+  const subject = owner.core_owner_id;
+  const projects = complete(projectRows);
   if (projects.some((p) => !validId(p.id) || p.owner_id !== ownerId))
     throw new Error("Vínculo inválido.");
   const ids = projects.map((p) => p.id);
   const propertyIds = projects.flatMap((p) => (p.core_property_id ? [p.core_property_id] : []));
-  const parties = complete(
-    await db
+  const [partyRows, ownerRows, linkedRows] = await Promise.all([
+    db
       .from("implementation_owners")
       .select("id,implementation_id,owner_id,role", { count: "exact" })
       .or(
         `owner_id.eq.${ownerId}` + (ids.length ? `,implementation_id.in.(${ids.join(",")})` : ""),
       ),
-  );
-  if (parties.some((o) => !ids.includes(o.implementation_id))) portfolio.reviewing = true;
-  const owners = subject
-    ? complete(
-        await db
+    subject
+      ? db
           .from("owner_records")
           .select("id,core_owner_id", { count: "exact" })
-          .eq("core_owner_id", subject),
-      )
-    : [];
+          .eq("core_owner_id", subject)
+      : null,
+    propertyIds.length
+      ? db
+          .from("implementation_projects")
+          .select("id,core_property_id", { count: "exact" })
+          .in("core_property_id", propertyIds)
+      : null,
+  ]);
+  const parties = complete(partyRows);
+  const owners = ownerRows ? complete(ownerRows) : [];
+  const linked = linkedRows ? complete(linkedRows) : [];
+  if (parties.some((o) => !ids.includes(o.implementation_id))) portfolio.reviewing = true;
   const uniqueOwner =
     validId(subject) &&
     owners.length === 1 &&
     owners[0]?.id === ownerId &&
     owners[0]?.core_owner_id === subject;
-  const linked = propertyIds.length
-    ? complete(
-        await db
-          .from("implementation_projects")
-          .select("id,core_property_id", { count: "exact" })
-          .in("core_property_id", propertyIds),
-      )
-    : [];
   for (const p of projects) {
     const participants = parties.filter((o) => o.implementation_id === p.id);
     const matches = linked.filter((x) => x.core_property_id === p.core_property_id);

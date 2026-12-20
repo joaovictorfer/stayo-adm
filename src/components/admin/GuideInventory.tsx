@@ -150,10 +150,10 @@ const initial = () => {
 
 // Sem credencial de proprietário ou cache persistente. Não montar agenda ou
 // sincronização financeira. Ocultar a leitura anterior ao perder a aba.
-export function GuideInventory({ exit }: { exit: () => void }) {
-  const [managing, setManaging] = useState(false);
+export function GuideInventory({ exit, focus = "" }: { exit: () => void; focus?: string }) {
+  const [managing, setManaging] = useState(!!focus);
   return managing ? (
-    <PortalAssignments back={() => setManaging(false)} />
+    <PortalAssignments focus={focus} back={() => setManaging(false)} />
   ) : (
     <InventoryCalendar exit={exit} open={() => setManaging(true)} />
   );

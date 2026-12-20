@@ -8,7 +8,6 @@ import {
   FileText,
   ListChecks,
   UserRound,
-  UsersRound,
   House,
   type LucideIcon,
 } from "lucide-react";
@@ -59,12 +58,10 @@ function Card({
   icon: Icon,
   title,
   children,
-  tone,
 }: {
   icon: LucideIcon;
   title: string;
   children: ReactNode;
-  tone?: "warn";
 }) {
   return (
     <section className="rounded-xl border bg-white" style={surface}>
@@ -75,8 +72,8 @@ function Card({
         <span
           className="grid size-9 shrink-0 place-items-center rounded-full"
           style={{
-            backgroundColor: tone === "warn" ? "var(--ficha-pending-bg)" : "var(--ficha-icon-bg)",
-            color: tone === "warn" ? "var(--stayo-warning, #c27a12)" : "var(--ficha-icon-fg)",
+            backgroundColor: "var(--ficha-icon-bg)",
+            color: "var(--ficha-icon-fg)",
           }}
         >
           <Icon className="size-4" />
@@ -150,114 +147,66 @@ export function ReadinessCountersCard({
       </section>
     );
   const allDone = total > 0 && answered >= total;
-  const pct = total ? Math.round((answered / total) * 100) : 0;
+  const row = "flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left text-sm sm:px-5";
+  const interactive = row + " transition-colors hover:bg-[var(--ficha-subtle)]";
   return (
-    <section className="rounded-xl border bg-white" style={surface}>
-      <div className="grid gap-4 p-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-        <div className="min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em]" style={muted}>
-            Inventário
-          </p>
-          {total === 0 ? (
-            <p className="mt-2 text-lg font-medium" style={{ color: "var(--stayo-navy)" }}>
-              Nenhum item de inventário cadastrado
-            </p>
-          ) : (
-            <p className="mt-1 flex items-baseline gap-2" style={{ color: "var(--stayo-navy)" }}>
-              <span
-                className="text-5xl font-semibold tabular-nums"
-                style={{ fontFamily: "Outfit, var(--stayo-font-ui), sans-serif" }}
-              >
-                {answered}
-              </span>
-              <span className="text-2xl tabular-nums" style={muted}>
-                / {total}
-              </span>
-              <span className="text-sm" style={muted}>
-                itens conferidos
-              </span>
-            </p>
-          )}
-          {total > 0 && (
-            <div
-              className="mt-3 h-2 overflow-hidden rounded-full"
-              style={{ backgroundColor: "var(--stayo-border)" }}
-              aria-hidden
-            >
-              <div
-                className="h-full rounded-full transition-all"
-                style={{ width: `${pct}%`, backgroundColor: "var(--stayo-navy)" }}
-              />
-            </div>
-          )}
-          {allDone && (
-            <p
-              className="mt-2 flex items-center gap-1.5 text-sm font-medium"
-              style={{ color: "var(--stayo-success, #1f7a4d)" }}
-            >
-              <Check className="size-4" /> Tudo o que se aplica foi conferido
-            </p>
-          )}
-        </div>
-        {!allDone && (
-          <Button onClick={onInventory} className="h-12">
-            {total === 0 ? "Abrir inventário" : "Continuar conferência"}{" "}
-            <ChevronRight className="size-4" />
-          </Button>
-        )}
-      </div>
-      <ul className="border-t" style={{ borderColor: "var(--stayo-border)" }}>
-        <li>
-          <button
-            type="button"
-            onClick={onSubmissions}
-            className="flex min-h-14 w-full items-center gap-3 px-5 py-3 text-left"
-          >
-            <AlertCircle
-              className="size-5 shrink-0"
-              style={{
-                color: submissionsPending
-                  ? "var(--stayo-warning, #c27a12)"
-                  : "var(--stayo-ink-muted)",
-              }}
-            />
-            <span className="min-w-0 flex-1">
-              <span className="block font-medium" style={{ color: "var(--stayo-navy)" }}>
-                Envios do proprietário
-              </span>
-              <span className="block text-sm" style={muted}>
-                {submissionsPending
-                  ? `${submissionsPending} aguardando revisão`
-                  : "Nada para revisar"}
-              </span>
-            </span>
-            <ChevronRight className="size-4" style={muted} />
-          </button>
-        </li>
-        <li
-          className="flex min-h-14 items-center gap-3 border-t px-5 py-3"
-          style={{ borderColor: "var(--stayo-border)" }}
-        >
-          <ListChecks
-            className="size-5 shrink-0"
-            style={{ color: blockers ? "var(--stayo-danger, #b42318)" : "var(--stayo-ink-muted)" }}
-          />
-          <span className="min-w-0 flex-1">
-            <span className="block font-medium" style={{ color: "var(--stayo-navy)" }}>
-              Bloqueios de prontidão
-            </span>
-            <span className="block text-sm" style={muted}>
-              {blockers
-                ? `${blockers} ${blockers === 1 ? "bloqueio impede" : "bloqueios impedem"} a entrega`
-                : readiness === "nao_avaliada"
-                  ? "Prontidão não avaliada"
-                  : readiness === "com_pendencias"
-                    ? "Há itens obrigatórios em aberto"
-                    : "Nenhum"}
-            </span>
+    <section
+      className="divide-y divide-[var(--stayo-border)] overflow-hidden rounded-xl border bg-white text-[var(--stayo-navy)]"
+      aria-label="Prontidão da implantação"
+      style={surface}
+    >
+      <button type="button" onClick={onInventory} className={interactive}>
+        <ListChecks className="size-4 shrink-0" style={muted} aria-hidden />
+        <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3">
+          <span className="font-medium">Inventário</span>
+          <span className="flex items-center gap-1.5 text-xs tabular-nums" style={muted}>
+            {allDone && <Check className="size-4 text-[var(--implementation-green)]" aria-hidden />}
+            {total ? `${answered} de ${total} conferidos` : "Sem itens cadastrados"}
           </span>
-        </li>
-      </ul>
+        </span>
+        <ChevronRight className="size-4 shrink-0" style={muted} aria-hidden />
+      </button>
+      <button type="button" onClick={onSubmissions} className={interactive}>
+        <UserRound className="size-4 shrink-0" style={muted} aria-hidden />
+        <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3">
+          <span className="font-medium">Envios do proprietário</span>
+          <span
+            className={
+              submissionsPending
+                ? "text-xs font-medium text-amber-800"
+                : "text-xs text-[var(--stayo-ink-muted)]"
+            }
+          >
+            {submissionsPending ? `${submissionsPending} aguardando revisão` : "Nada para revisar"}
+          </span>
+        </span>
+        <ChevronRight className="size-4 shrink-0" style={muted} aria-hidden />
+      </button>
+      <div className={row}>
+        <AlertCircle
+          className="size-4 shrink-0"
+          style={{ color: blockers ? "var(--stayo-danger)" : "var(--stayo-ink-muted)" }}
+          aria-hidden
+        />
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 pr-7">
+          <span className="font-medium">Bloqueios de prontidão</span>
+          <span
+            className={
+              blockers
+                ? "text-xs font-semibold text-[var(--stayo-danger)]"
+                : "text-xs text-[var(--stayo-ink-muted)]"
+            }
+          >
+            {blockers
+              ? `${blockers} ${blockers === 1 ? "bloqueio impede" : "bloqueios impedem"} a entrega`
+              : readiness === "nao_avaliada"
+                ? "Prontidão não avaliada"
+                : readiness === "com_pendencias"
+                  ? "Há itens obrigatórios em aberto"
+                  : "Nenhum"}
+          </span>
+        </div>
+      </div>
     </section>
   );
 }
@@ -307,28 +256,30 @@ export function NextStepCard({
   onGo: (s: FichaSection) => void;
 }) {
   return (
-    <Card icon={AlertCircle} title="Próximo passo" tone="warn">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:pl-11">
-        <div className="min-w-0">
-          <p className="font-semibold" style={{ color: "var(--stayo-navy)" }}>
-            {action.title}
-          </p>
-          <p className="text-sm" style={muted}>
-            {action.detail}
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-4">
-          {action.cta && action.section !== "visao" && (
-            <Button
-              onClick={() => onGo(action.section)}
-              className="min-h-11 bg-[var(--stayo-navy)] text-primary-foreground hover:bg-[var(--stayo-navy)]/90"
-            >
-              {action.cta}
-            </Button>
-          )}
-        </div>
+    <section
+      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-4 sm:px-5"
+      style={surface}
+    >
+      <div className="min-w-0 flex-1 basis-52">
+        <h2 className="text-xs font-medium text-[var(--implementation-green)]">Próximo passo</h2>
+        <p className="mt-1 text-base font-semibold leading-tight text-[var(--stayo-navy)] [overflow-wrap:anywhere]">
+          {action.title}
+        </p>
+        <p className="mt-1 text-sm" style={muted}>
+          {action.detail}
+        </p>
       </div>
-    </Card>
+      {action.cta && action.section !== "visao" && (
+        <Button
+          variant="outline"
+          onClick={() => onGo(action.section)}
+          className="rounded-lg text-[var(--stayo-navy)] shadow-none"
+        >
+          {action.cta}
+          <ChevronRight aria-hidden />
+        </Button>
+      )}
+    </section>
   );
 }
 
@@ -517,68 +468,66 @@ export function PendingCard({
   );
 }
 
-export function ResponsibleCard({ name }: { name: string }) {
-  const initials = name
-    .split(/\s+/)
-    .filter((w) => /^[A-Za-zÀ-ú]/.test(w))
-    .slice(0, 2)
-    .map((w) => w.charAt(0).toUpperCase())
-    .join("");
-  return (
-    <Card icon={UsersRound} title="Responsável">
-      <div className="flex items-center gap-3">
-        <span
-          className="grid size-11 shrink-0 place-items-center rounded-full text-sm font-semibold"
-          style={{ backgroundColor: "var(--stayo-bg)", color: "var(--stayo-navy)" }}
-        >
-          {initials || "—"}
-        </span>
-        <span className="min-w-0">
-          <span className="block truncate font-medium" style={{ color: "var(--stayo-navy)" }}>
-            {name}
-          </span>
-          <span className="block text-sm" style={muted}>
-            Implantação
-          </span>
-        </span>
-      </div>
-    </Card>
-  );
-}
-
-export function LastActivityCard({
+export function FollowUp({
+  name,
   entry,
+  checklist,
   onHistory,
 }: {
+  name: string;
   entry: TimelineEntry | undefined;
+  checklist: string;
   onHistory: () => void;
 }) {
   return (
-    <Card icon={Clock3} title="Última atividade">
-      {entry ? (
-        <div className="space-y-1">
-          <p className="text-sm font-medium text-[var(--stayo-navy)]">{entry.label}</p>
-          <p className="text-xs" style={muted}>
-            {formatDateTime(entry.timestamp)}
-          </p>
-          {entry.actor && (
-            <p className="text-xs" style={muted}>
-              {entry.actor}
-            </p>
-          )}
+    <aside
+      aria-label="Acompanhamento"
+      className="min-w-0 divide-y divide-[var(--stayo-border)] rounded-xl border px-4 text-sm text-[var(--stayo-navy)] sm:px-5"
+      style={surface}
+    >
+      <dl className="space-y-3 py-4">
+        <div>
+          <dt className="flex items-center gap-1.5 text-xs" style={muted}>
+            <UserRound className="size-3.5" aria-hidden /> Responsável
+          </dt>
+          <dd className="mt-1 font-medium [overflow-wrap:anywhere]">{name}</dd>
         </div>
-      ) : (
-        <p className="text-sm" style={muted}>
-          Nenhuma atividade registrada.
-        </p>
-      )}
-      <Button
-        variant="link"
-        className="mt-2 h-auto min-h-10 p-0 text-[var(--stayo-navy)]"
-        onClick={onHistory}
-      >
-        Ver histórico <ChevronRight className="size-4" />
-      </Button>
-    </Card>
+        <div>
+          <dt className="flex items-center gap-1.5 text-xs" style={muted}>
+            <ListChecks className="size-3.5" aria-hidden /> Checklist
+          </dt>
+          <dd className="mt-1 font-medium tabular-nums">{checklist}</dd>
+        </div>
+      </dl>
+      <div className="pb-1 pt-4">
+        <h2 className="flex items-center gap-1.5 text-xs" style={muted}>
+          <Clock3 className="size-3.5" aria-hidden /> Última atividade
+        </h2>
+        {entry ? (
+          <div className="mt-1 space-y-1">
+            <p className="font-medium [overflow-wrap:anywhere]">{entry.label}</p>
+            <p className="text-xs" style={muted}>
+              {formatDateTime(entry.timestamp)}
+            </p>
+            {entry.actor && (
+              <p className="text-xs" style={muted}>
+                {entry.actor}
+              </p>
+            )}
+          </div>
+        ) : (
+          <p className="mt-1" style={muted}>
+            Nenhuma atividade registrada.
+          </p>
+        )}
+        <Button
+          variant="link"
+          className="px-0 text-[var(--implementation-green)]"
+          onClick={onHistory}
+        >
+          Ver histórico <ChevronRight aria-hidden />
+        </Button>
+      </div>
+    </aside>
   );
 }
