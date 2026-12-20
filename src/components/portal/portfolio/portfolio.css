@@ -717,6 +717,64 @@
   color: #175846;
   background-color: #e8f5ef;
 }
+.op-bookings p {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.op-bookings h3 {
+  margin: 22px 0 8px;
+  overflow-wrap: anywhere;
+}
+.op-bookings li {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr auto;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-block: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.op-bookings .op-stay {
+  margin: 0;
+  font-size: 13px;
+}
+.op-bookings time,
+.op-duration {
+  color: var(--navy);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.op-bookings time {
+  display: block;
+}
+.op-duration {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 5px;
+  font-size: 14px;
+}
+.op-daily {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.op-daily summary {
+  padding: 14px 0;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+@media (max-width: 620px) {
+  .op-bookings li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .op-bookings .op-duration {
+    grid-area: 1 / 2;
+  }
+}
 .op-portfolio [data-guide] .op-mark[data-pending] {
   outline: none;
 }

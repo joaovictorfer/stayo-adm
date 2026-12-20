@@ -218,6 +218,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const blocked = blockedSectionFor(routePath, role);
   const section = blocked ? null : moduleForPath(routePath);
   const portalPreview = section?.id === "owners-portal";
+  const realCalendar = !local && (role === "admin" || role === "super_admin");
   // O portal já traz o próprio <main> e a navegação fixa para celular.
   const Content = portalPreview ? "div" : "main";
   const parent = sidebarGroups(role)
@@ -300,9 +301,12 @@ export function AdminShell({ children }: { children: ReactNode }) {
             {portalPreview && (
               <span
                 role="note"
-                className="shrink-0 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-950"
+                className={cn(
+                  "shrink-0 rounded-full px-3 py-1 text-xs font-semibold",
+                  realCalendar ? "bg-emerald-50 text-emerald-950" : "bg-amber-100 text-amber-950",
+                )}
               >
-                Prévia · Dados fictícios
+                {realCalendar ? "Consulta interna" : "Prévia · Dados fictícios"}
               </span>
             )}
           </nav>

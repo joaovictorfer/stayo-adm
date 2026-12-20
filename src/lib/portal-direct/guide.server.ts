@@ -11,6 +11,7 @@ import {
 } from "../stayo-central/provider-contracts";
 import { mapSyncPool, validateSyncPage } from "../stayo-central/sync-support";
 import { projectGuideNights, type GuideNight, type GuideRow } from "./guide-nights";
+import { flagReviews } from "./guide-review.server";
 import { calendarScope, type CalendarTarget } from "./portfolio.server";
 
 type Db = Parameters<typeof calendarScope>[0];
@@ -23,7 +24,7 @@ type Result = {
 
 // Somente GETs na origem já configurada. O segredo e as colunas administrativas
 // ficam no servidor. Uma falha de transporte não significa que o imóvel está livre.
-function connect() {
+export function connectGuide() {
   return createCentralHttp({
     token: process.env["STAYO_API_TOKEN"] || "",
     baseUrl: process.env["STAYO_API_URL"] || CENTRAL_BASE_URL,
@@ -58,7 +59,7 @@ const ownerSchema = providerEnvelope(
     ),
   }),
 );
-const rowsSchema = listEnvelope(
+export const rowsSchema = listEnvelope(
   adminReservationSchema.pick({
     id: true,
     property_id: true,
@@ -144,7 +145,7 @@ async function reservations(http: Guide, propertyId: string, subject?: string) {
     if (data.items.some((row) => row.property_id !== propertyId)) invalid();
     rows.push(...data.items);
     cursor = validated.cursor;
-    if (!cursor) return rows;
+    if (!cursor) return flagReviews(rows);
   }
   return invalid();
 }
@@ -152,7 +153,7 @@ async function reservations(http: Guide, propertyId: string, subject?: string) {
 // Consulta interna. A função administrativa verifica papel e RLS nos dois
 // lados da requisição. Nunca chamada pelo endpoint do portador do link.
 export async function readAdminGuide(propertyId: string, from: string, until: string) {
-  const http = connect();
+  const http = connectGuide();
   const { code } = await property(http, propertyId);
   const rows = await reservations(http, propertyId);
   return { code, nights: projectGuideNights(rows, propertyId, from, until, localISODate()) };
@@ -169,7 +170,7 @@ export async function readDirectGuide(
   const review = (ref: string): Result => ({ ref, guideStatus: "review", nights: {} });
   if (!initial.targets.length) return initial.refs.map(review);
   const today = localISODate();
-  const http = connect();
+  const http = connectGuide();
   const subject = initial.targets[0]!.subject;
   if (initial.targets.some((t) => t.subject !== subject)) invalid();
   const person = await owner(http, subject);

@@ -20,6 +20,7 @@ export type PortfolioProps = {
   refreshing: boolean;
   rangeError: boolean;
   direct?: DirectAccess;
+  startOnCalendar?: boolean;
 };
 const tabs = [
   ["Início", House],
@@ -43,8 +44,9 @@ function PortfolioBody({
   refreshing,
   rangeError,
   direct,
+  startOnCalendar,
 }: PortfolioProps) {
-  const [page, setPage] = useState<Page>("Início");
+  const [page, setPage] = useState<Page>(startOnCalendar ? "Calendário" : "Início");
   const [selected, select] = useState("");
   const [day, setDay] = useState(today);
   // A seleção é só um filtro de tela sobre a projeção atual do servidor.
@@ -55,7 +57,7 @@ function PortfolioBody({
     for (const report of direct.reports)
       if (!choices.has(report.propertyRef)) choices.set(report.propertyRef, report.label);
   }
-  const filter = direct && !choices.has(selected) ? "" : selected;
+  const filter = !choices.has(selected) ? "" : selected;
   const active = choices.size === 1 ? [...choices.keys()][0]! : filter;
   const shown = active ? properties.filter((p) => p.ref === active) : properties;
   function pageTitle() {

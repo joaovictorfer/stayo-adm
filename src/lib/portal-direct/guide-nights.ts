@@ -13,7 +13,7 @@ export type GuideRow = Pick<
   | "is_block"
   | "channel"
   | "source_channel"
->;
+> & { review?: boolean };
 
 export type GuideNight = {
   state: "occupied" | "blocked" | "unknown";
@@ -54,6 +54,22 @@ type Stay = {
 
 function invalid(): never {
   throw new Error("Não foi possível validar o calendário do Guia.");
+}
+
+// Mesmo critério no resumo interno e na projeção de noites. Bloqueios são
+// classificados separadamente, e nunca entram na contagem de estadias.
+export function confirmedGuideStay(row: GuideRow, today: string) {
+  const { checkin_date: start, checkout_date: end } = row;
+  return (
+    !row.review &&
+    !!start &&
+    !!end &&
+    start < end &&
+    row.cancelled_at === null &&
+    (row.status === "confirmed" ||
+      (row.status === "in_progress" && start <= today && today <= end) ||
+      (row.status === "finished" && end <= today))
+  );
 }
 
 // A API administrativa pode omitir reservas. Só projetamos impedimentos e
@@ -105,11 +121,7 @@ export function projectGuideNights(
       invalid();
     ids.add(id.toLowerCase());
     if (row.status === "cancelled") continue;
-    const confirmed =
-      row.cancelled_at === null &&
-      (row.status === "confirmed" ||
-        (row.status === "in_progress" && start <= today && today <= end) ||
-        (row.status === "finished" && end <= today));
+    const confirmed = confirmedGuideStay(row, today);
     // O canal administrativo pode ter um valor padrão mesmo sem origem na coleta.
     const source = channel(row.source_channel);
     stays.push({

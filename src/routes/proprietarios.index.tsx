@@ -17,6 +17,7 @@ import { CompactSearch } from "@/components/admin/PhaseOnePatterns";
 import { formatBrasiliaDateTime } from "@/lib/local-date";
 import { filterOwners, ownerFilters, possibleDuplicateOwners } from "@/lib/owner-portfolio";
 import { ownersListQuery } from "@/lib/api/queries";
+import { useAuthSession } from "@/lib/auth/session";
 import { ownerPortalCode } from "@/lib/owner-portal-code";
 
 export const Route = createFileRoute("/proprietarios/")({
@@ -49,6 +50,7 @@ const labels: Record<Filter, string> = {
 const status = { ativo: "Ativo", prospect: "Em andamento", inativo: "Arquivado" };
 
 function OwnersPage() {
+  const auth = useAuthSession();
   const reviewing = Route.useSearch().revisar === "duplicados";
   const navigate = Route.useNavigate();
   const [q, setQuery] = useState("");
@@ -87,7 +89,10 @@ function OwnersPage() {
             </Button>
             <Button variant="outline" asChild>
               <Link to="/proprietarios/portal">
-                <CalendarDays aria-hidden /> Portal do proprietário · Prévia
+                <CalendarDays aria-hidden /> Portal do proprietário
+                {auth.status === "not_required" || auth.profile?.role === "commercial"
+                  ? " · Prévia"
+                  : ""}
               </Link>
             </Button>
             <NewOwnerDialog owners={query.data ?? []} disabled={!query.isSuccess} />

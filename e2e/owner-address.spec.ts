@@ -265,3 +265,89 @@ test("o calendário separa revisão, falha de leitura e revogação sem expor o 
   await expect(body).not.toContainText(/Imóvel 02|senha|CPF/);
   expect(calls).toEqual([]);
 });
+
+test("estadias seguem o imóvel e o mês, sem repetir noites nem revelar dados após falha", async ({
+  page,
+  baseURL,
+}) => {
+  const origin = new URL(baseURL!).origin;
+  const calls: string[] = [];
+  await isolate(page.context(), origin, calls);
+  await page.clock.setFixedTime(new Date("2026-12-20T15:00:00Z"));
+  await page.setViewportSize({ width: 1366, height: 860 });
+  const code = "KPTDJE6EPAYRQ8SA";
+  const a = { ref: "a".repeat(64), label: "Imóvel A" };
+  const b = { ref: "b".repeat(64), label: "Imóvel B" };
+  const c = { ref: "c".repeat(64), label: "Imóvel C" };
+  await page.route(origin + "/api/public/portal-direct", async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.action === "open")
+      return route.fulfill({
+        json: { code, ttl: 1800, reviewing: true, properties: [a, b, c], reports: [] },
+      });
+    expect(body.action).toBe("calendar");
+    const { from, until } = body;
+    if (from === "2027-02-01") return route.fulfill({ status: 503 });
+    const night = { quality: "partial", arrival: null, departure: null };
+    const stay = (checkIn: string, checkOut: string, channel?: string) => {
+      const dates: Record<string, unknown> = {};
+      for (let date = checkIn; date < checkOut; date = addDaysISO(date, 1)) {
+        if (date >= from && date < until)
+          dates[date] = { ...night, state: "occupied", checkIn, checkOut, origin: channel };
+      }
+      return dates;
+    };
+    const nights = {
+      ...stay("2026-12-28", "2026-12-29"),
+      ...stay("2026-12-29", "2027-01-02", "Airbnb"),
+      ...(from <= "2026-12-25" && "2026-12-25" < until
+        ? { "2026-12-25": { ...night, state: "blocked" } }
+        : {}),
+    };
+    return route.fulfill({
+      json: {
+        from,
+        until,
+        properties: [
+          { ref: a.ref, guideStatus: "ready", nights },
+          { ref: b.ref, guideStatus: "ready", nights: stay("2026-12-29", "2027-01-02", "Direta") },
+          { ref: c.ref, guideStatus: "review", nights: {} },
+        ],
+      },
+    });
+  });
+  await page.goto(origin + "/portal/" + code + "#" + "a".repeat(64), { waitUntil: "networkidle" });
+  await page.getByRole("button", { name: "Calendário", exact: true }).click();
+  await page.getByRole("button", { name: "Estadias", exact: true }).click();
+  const stays = page.getByRole("region", { name: "Estadias do período" });
+  const property = (name: string) => stays.getByRole("region", { name, exact: true });
+  const rows = property(a.label).getByRole("listitem");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("1 noite");
+  await expect(rows.first()).toContainText("Origem em confirmação");
+  await expect(rows.last()).toContainText("Airbnb");
+  await expect(rows.last()).toContainText("4 noites");
+  await expect(rows.last().locator("time")).toHaveText(["29/12/2026", "02/01/2027"]);
+  await expect(property(b.label).getByRole("listitem")).toHaveCount(1);
+  await expect(property(b.label)).toContainText("Direta");
+  await expect(property(c.label)).toContainText("Calendário em revisão");
+  await expect(stays).not.toContainText(/Bloqueado|Livre|CPF|Hóspede/);
+  await page.getByRole("combobox", { name: "Imóvel" }).selectOption(a.ref);
+  await expect(stays).not.toContainText(/Direta|Imóvel B|Imóvel C/);
+  for (const width of [320, 375, 390, 430, 768]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(rows).toHaveCount(2);
+    expect(await stays.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await page.getByText("Ver agenda diária e bloqueios").click();
+  await expect(page.locator(".op-agenda").filter({ hasText: "Bloqueado" })).toHaveCount(1);
+  await page.getByRole("button", { name: "Próximo período" }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first().locator("time")).toHaveText(["29/12/2026", "02/01/2027"]);
+  await expect(stays).not.toContainText(/28\/12\/2026|Direta/);
+  await page.getByRole("button", { name: "Próximo período" }).click();
+  await expect(page.getByText("Calendário indisponível", { exact: true })).toBeVisible();
+  await expect(stays).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(/Airbnb|02\/01\/2027|Direta/);
+  expect(calls).toEqual([]);
+});

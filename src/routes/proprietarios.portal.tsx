@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useMemo, useState } from "react";
 
+import { GuideInventory } from "@/components/admin/GuideInventory";
+import { useAuthSession } from "@/lib/auth/session";
 import { Portfolio } from "@/components/portal/portfolio/Portfolio";
 import { sequence, type Night, type Property } from "@/components/portal/portfolio/calendar";
 import { addDaysISO, localISODate } from "@/lib/local-date";
@@ -8,12 +10,29 @@ import { addDaysISO, localISODate } from "@/lib/local-date";
 export const Route = createFileRoute("/proprietarios/portal")({
   head: () => ({
     meta: [
-      { title: "Prévia do portal do proprietário — Stayo Admin" },
+      { title: "Portal do proprietário — Stayo Admin" },
       { name: "robots", content: "noindex, nofollow" },
     ],
   }),
-  component: OwnerPortalPreview,
+  component: OwnerPortal,
 });
+
+function OwnerPortal() {
+  const { status, profile } = useAuthSession();
+  const navigate = Route.useNavigate();
+  if (status === "not_required" || profile?.role === "commercial") return <OwnerPortalPreview />;
+  if (
+    status !== "authenticated" ||
+    !profile?.active ||
+    !["admin", "super_admin"].includes(profile.role)
+  )
+    return (
+      <p role="alert" className="p-5">
+        Sem permissão para consultar o Guia.
+      </p>
+    );
+  return <GuideInventory key={profile.id} exit={() => void navigate({ to: "/proprietarios" })} />;
+}
 
 // Somente a prévia interna. A série se repete a cada três semanas, inclusive
 // ao navegar para trás. Nenhuma ficha, sessão do proprietário ou API é lida.
