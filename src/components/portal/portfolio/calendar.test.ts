@@ -10,6 +10,7 @@ import {
   nightAt,
   sequence,
   stayPeriod,
+  guideSchedule,
   visibleGuideStays,
   uncertain,
   type Night,
@@ -315,3 +316,37 @@ it("oculta o canal divergente sem inventar uma segunda estadia", () => {
   expect(stays).toHaveLength(1);
   expect(stays[0]?.origin).toBeUndefined();
 });
+
+it("marca somente as datas previstas das reservas visíveis e autorizadas", () => {
+  const january = monthDays("2027-01-01");
+  const { scheduled } = guideSchedule(guideMonth, january, before);
+  expect([...scheduled]).toEqual([
+    ["2027-01-02", "Saída e entrada previstas"],
+    ["2027-01-03", "Saída prevista"],
+  ]);
+  expect(nightAt(guideMonth, "2027-01-03", before).state).toBe("blocked");
+  expect([...guideSchedule(guideMonth, monthDays(day), before).scheduled]).toEqual([
+    ["2026-12-27", "Entrada prevista"],
+  ]);
+  expect(guideSchedule(guideMonth, january, cut).scheduled.size).toBe(0);
+  expect(
+    guideSchedule({ ...guideMonth, guideStatus: "review" }, january, before).scheduled.size,
+  ).toBe(0);
+});
+
+it("a saída não libera a noite e não há previsão se o período estiver em conflito", () => {
+  const days = sequence("2026-12-27", 7);
+  const onlyStay = { ...guideMonth, nights: { ...guideMonth.nights, "2027-01-02": undefined } };
+  expect(guideSchedule(onlyStay, days, before).scheduled.get("2027-01-02")).toBe("Saída prevista");
+  expect(nightAt(onlyStay, "2027-01-02", before).state).toBe("unknown");
+  const conflict = { ...uncertain, quality: "conflict" as const };
+  const property = { ...onlyStay, nights: { ...onlyStay.nights, [day]: conflict } };
+  expect(guideSchedule(property, days, before).scheduled.size).toBe(0);
+});
+
+it.each(["blocked", "owner_use", "maintenance", "renovation"] as const)(
+  "o Guia preserva %s sem expor origem, datas da reserva ou movimento",
+  (state) => {
+    expect(guide({ ...booking, state })).toEqual({ ...uncertain, state, quality: "partial" });
+  },
+);

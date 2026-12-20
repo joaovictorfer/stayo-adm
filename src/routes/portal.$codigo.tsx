@@ -43,6 +43,7 @@ const scope = z
         .strict(),
     ),
     reviewing: z.boolean(),
+    calendarOnly: z.literal(true).optional(),
     code: z.string(),
     ttl: z.number().positive().max(1800),
   })
@@ -278,13 +279,18 @@ function ConnectedPortfolio({
         if (!response.ok) throw Error();
         const result = calendarResult.parse(await response.json());
         if (signal.aborted) return;
+        if (result.from !== range.from || result.until !== range.until) throw Error();
         if (
-          result.from !== range.from ||
-          result.until !== range.until ||
           result.properties.length !== page.properties.length ||
           !page.properties.every((p) => result.properties.some((row) => row.ref === p.ref))
-        )
+        ) {
+          if (page.calendarOnly) {
+            setLoaded(null);
+            refresh();
+            return;
+          }
           throw Error();
+        }
         setLoaded({ period: range, rows: result.properties });
         // Não renovar a sessão. Ao trocar a aba, o pai desmonta a carteira.
         if (result.properties.some((r) => r.guideStatus === "ready")) {
@@ -307,11 +313,12 @@ function ConnectedPortfolio({
       window.clearTimeout(delay);
       window.clearTimeout(again);
     };
-  }, [period, code, page, expire]);
+  }, [period, code, page, expire, refresh]);
   const result = loaded?.period === period ? loaded : null;
   return (
     <Portfolio
       status="ready"
+      startOnCalendar={!!page.calendarOnly}
       properties={page.properties.map((p) => {
         const row = result?.rows?.find((r) => r.ref === p.ref);
         return {
@@ -333,6 +340,7 @@ function ConnectedPortfolio({
       direct={{
         code,
         reviewing: page.reviewing,
+        calendarOnly: !!page.calendarOnly,
         reports: page.reports,
         download: async (ref, cpf, signal) => {
           const res = await send({ action: "download", code, ref, cpf }, signal);

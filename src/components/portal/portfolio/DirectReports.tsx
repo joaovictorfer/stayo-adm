@@ -13,6 +13,7 @@ type Report = { ref: string; propertyRef: string; label: string; competence: str
 export type DirectAccess = {
   code: string;
   reviewing: boolean;
+  calendarOnly?: boolean;
   reports: Report[];
   download: (ref: string, cpf: string, signal: AbortSignal) => Promise<Blob>;
 };

@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
-import { pid, reservationFixture } from "../stayo-central/fixtures.test-support";
+import { meta, pid, reservationFixture } from "../stayo-central/fixtures.test-support";
+import { calendarResult } from "./calendar-contract";
+import { rowsSchema } from "./guide.server";
 import { projectGuideNights, type GuideRow } from "./guide-nights";
 
 const today = "2026-12-31";
@@ -53,6 +55,41 @@ it("não mistura duas estadias contíguas e oculta a origem e os motivos do bloq
   expect(result["2027-01-01"]).toEqual({ ...occupancy, ...dates, origin: "Booking.com" });
   expect(result[dates.checkOut]).toEqual(block);
   expect(result["2027-01-03"]).toBeUndefined();
+});
+
+it.each([
+  ["owner_use", "owner_use"],
+  ["maintenance", "maintenance"],
+  ["renovation", "renovation"],
+  ["commercial", "blocked"],
+  ["other", "blocked"],
+  ["maintenance: assunto interno", "blocked"],
+  [null, "blocked"],
+  [undefined, "blocked"],
+] as const)("filtra o bloqueio do Guia (%s) antes de entregá-lo ao portal", (purpose, state) => {
+  const row = { ...booking({ is_block: true }), block_reason: "Observação privada" };
+  const { block_purpose: _, ...legacy } = row;
+  const input = purpose === undefined ? legacy : { ...row, block_purpose: purpose };
+  const page = { limit: 100, count: 1, has_more: false, next_cursor: null };
+  const { data } = rowsSchema.parse({ meta, data: { items: [input], page } });
+  expect(data.items[0]).not.toHaveProperty("block_reason");
+  const nights = read(data.items);
+  const property = { ref: "a".repeat(64), guideStatus: "ready", nights };
+  const result = calendarResult.parse({ from: today, until, properties: [property] });
+  const safe = { ...block, state };
+  expect(result.properties[0]?.nights).toEqual({ [today]: safe, "2027-01-01": safe });
+});
+
+it("retém o tipo de bloqueio se houver conflito, pendência ou vigência parcial", () => {
+  const typed = booking({ is_block: true, block_purpose: "owner_use" });
+  expect(read([typed, booking({ checkin_date: "2027-01-01" })])).toEqual({
+    [today]: block,
+    "2027-01-01": conflict,
+  });
+  expect(read([typed], { start: today, end: null })[today]).toEqual(block);
+  expect(read([{ ...typed, status: "pending" }])[today]).toEqual(pending);
+  expect(read([{ ...typed, review: true }])[today]).toEqual(pending);
+  expect(read([{ ...typed, is_block: false }])[today]?.state).toBe("occupied");
 });
 
 it("retém detalhes em todas as estadias sobrepostas independentemente da ordem de chegada", () => {

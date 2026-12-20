@@ -62,7 +62,7 @@ export function nightAt(property: Property, day: string, now: number): Night {
   if (property.guideStatus) {
     if (property.guideStatus !== "ready") return uncertain;
     if (row.quality === "conflict") return { ...uncertain, quality: "conflict" };
-    if (row.state !== "occupied" && row.state !== "blocked") return uncertain;
+    if (row.state === "free" || row.state === "unknown") return uncertain;
     if (row.quality === "stale" || (property.validThrough !== null && !fresh))
       return { ...uncertain, state: row.state, quality: "stale" };
     if (row.quality !== "partial") return uncertain;
@@ -138,6 +138,27 @@ export function visibleGuideStays(property: Property, days: string[], now: numbe
     stays.set(stay.checkIn, { ...stay, origin: sameOrigin ? stay.origin : undefined });
   }
   return [...stays.values()];
+}
+
+// Datas previstas da reserva, sem inferir presença de hóspedes ou disponibilidade.
+// Não buscar a saída de uma reserva fora do período autorizado e visível.
+export function guideSchedule(property: Property, days: string[], now: number) {
+  const stays = visibleGuideStays(property, days, now);
+  const scheduled = new Map<
+    string,
+    "Entrada prevista" | "Saída prevista" | "Saída e entrada previstas"
+  >();
+  const arrivals = new Set(stays.map((stay) => stay.checkIn));
+  const departures = new Set(stays.map((stay) => stay.checkOut));
+  for (const day of days) {
+    const incoming = arrivals.has(day);
+    if (departures.has(day)) {
+      const night = nightAt(property, day, now);
+      if (night.quality === "stale" || night.quality === "conflict") continue;
+      scheduled.set(day, incoming ? "Saída e entrada previstas" : "Saída prevista");
+    } else if (incoming) scheduled.set(day, "Entrada prevista");
+  }
+  return { stays, scheduled };
 }
 
 export function movement(night: Night) {

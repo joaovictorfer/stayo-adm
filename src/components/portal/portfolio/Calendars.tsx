@@ -16,6 +16,7 @@ import {
   RotateCw,
   Clock3,
 } from "lucide-react";
+import { MonthPicker } from "@/components/ui/month-picker";
 import {
   addDaysISO,
   formatCalendarDate,
@@ -35,7 +36,7 @@ import {
   shiftMonth,
   shortDay,
   stayPeriod,
-  visibleGuideStays,
+  guideSchedule,
   type Property,
   type Night,
 } from "./calendar";
@@ -50,7 +51,9 @@ const lastRead = new Intl.DateTimeFormat("pt-BR", {
 });
 const weekdays = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 function caption(state: Night["state"], guide: boolean) {
-  return guide && state === "occupied" ? (["R", "Reservado"] as const) : labels[state];
+  if (guide && state === "occupied") return ["R", "Reservado"] as const;
+  if (guide && state === "renovation") return ["O", "Obra"] as const;
+  return labels[state];
 }
 function Mark({ night, guide }: { night: Night; guide: boolean }) {
   return (
@@ -64,10 +67,11 @@ function Mark({ night, guide }: { night: Night; guide: boolean }) {
     </span>
   );
 }
-function detail(n: Night, guide: boolean) {
+function detail(n: Night, guide: boolean, expected?: string) {
   if (guide)
     return [
       caption(n.state, true)[1],
+      expected,
       n.quality === "stale"
         ? "Dados desatualizados"
         : n.quality === "conflict"
@@ -97,7 +101,7 @@ const meanings = {
 function Legend({ guide }: { guide: boolean }) {
   const sheet = useRef<HTMLDialogElement>(null);
   const states: Night["state"][] = guide
-    ? ["occupied", "blocked", "unknown"]
+    ? ["occupied", "blocked", "owner_use", "maintenance", "renovation", "unknown"]
     : (Object.keys(labels) as Night["state"][]);
   return (
     <div className="op-legend" data-guide={guide || undefined} aria-label="Legenda">
@@ -142,7 +146,7 @@ function Legend({ guide }: { guide: boolean }) {
         ))}
         <p className="op-key">
           {guide
-            ? "O Guia Stayo informa reservas e bloqueios. Uma noite em confirmação pode estar ocupada. A saída encerra a estadia antes da noite daquela data."
+            ? "Cada data representa uma noite. As setas indicam datas previstas da reserva. A saída não confirma que a noite seguinte está disponível."
             : "O contorno tracejado indica atualização pendente. Cada data representa a noite que começa naquele dia."}
         </p>
       </dialog>
@@ -169,12 +173,14 @@ function GuideNotice({ properties, retry }: Pick<DayProps, "properties" | "retry
             ? "Alguns calendários indisponíveis"
             : guideMessages[status]}
         </strong>
-        {status === "ready" && <p>Datas em confirmação podem estar ocupadas.</p>}
+        {status === "ready" && (
+          <p>Leitura parcial. Datas em confirmação podem ter reservas ou bloqueios.</p>
+        )}
         {status === "review" && <p>A Stayo está conferindo o vínculo com o imóvel.</p>}
         {status === "unavailable" && (
           <p>
             {available
-              ? "Alguns imóveis ficaram sem leitura."
+              ? "A leitura é parcial. Tente novamente para consultar os imóveis pendentes."
               : "Não foi possível consultar o Guia Stayo neste período."}
           </p>
         )}
@@ -244,6 +250,7 @@ export function Overview({
             );
           const n = nightAt(p, day, now);
           const next = nextMovement(p, day, now);
+          const period = guide ? stayPeriod(n) : null;
 
           return (
             <article key={p.ref} className="op-card" data-guide={guide || undefined}>
@@ -256,10 +263,11 @@ export function Overview({
                 </div>
                 <p className="op-today">
                   {guide
-                    ? (stayPeriod(n) ??
-                      (n.state === "unknown"
+                    ? period
+                      ? [n.origin, period].filter(Boolean).join(" · ")
+                      : n.state === "unknown"
                         ? "A disponibilidade de hoje ainda não foi confirmada."
-                        : detail(n, true) + " hoje"))
+                        : detail(n, true) + " hoje"
                     : notice(n) ||
                       (n.state === "unknown"
                         ? "Ainda não conseguimos confirmar esta noite."
@@ -294,7 +302,7 @@ export function Overview({
                   >
                     Ver calendário <ArrowRight size={17} />
                   </button>
-                  {!rangeError && !refreshing && n.quality !== "verified" && (
+                  {!guide && !rangeError && !refreshing && n.quality !== "verified" && (
                     <button
                       className="op-retry"
                       onClick={retry}
@@ -325,17 +333,20 @@ function widthGroup(): 5 | 7 | 31 {
   if (typeof window === "undefined") return 7;
   return window.innerWidth < 375 ? 5 : window.innerWidth >= 1040 ? 31 : 7;
 }
+type Schedule = ReturnType<typeof guideSchedule>;
 function GuideStays({
   properties,
-  days,
-  now,
-}: Pick<DayProps, "properties" | "now"> & { days: string[] }) {
+  schedules,
+}: {
+  properties: Property[];
+  schedules: Map<string, Schedule>;
+}) {
   return (
     <section className="op-bookings" aria-label="Estadias do período">
       <h2>Estadias do período</h2>
       <p>A lista inclui apenas estadias com entrada e saída confirmadas pelo Guia.</p>
       {properties.map((property) => {
-        const stays = visibleGuideStays(property, days, now);
+        const stays = schedules.get(property.ref)?.stays ?? [];
         const status = property.guideStatus;
         return (
           <section key={property.ref} aria-label={property.label}>
@@ -375,6 +386,22 @@ function GuideStays({
   );
 }
 
+// Não montar de saída um mês de linhas por imóvel no celular.
+function DailyAgenda({ render }: { render: () => React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="op-daily" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>Ver agenda diária e bloqueios</summary>
+      {open && (
+        <>
+          <Legend guide />
+          {render()}
+        </>
+      )}
+    </details>
+  );
+}
+
 export function Calendars({
   properties,
   day,
@@ -411,14 +438,21 @@ export function Calendars({
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
-  const monthly = single || width === 31;
+  // Mesmo com vários imóveis no celular, a relação de estadias cobre o mês
+  // inteiro. A grade de comparação continua compacta.
+  const monthly = single || width === 31 || (guide && list);
   const { days, start, end, until, dayLabels } = useMemo(() => {
-    const period = calendarWindow(day, anchor, single ? 31 : width);
+    const period = calendarWindow(day, anchor, monthly ? 31 : width);
     return {
       ...period,
       dayLabels: Object.fromEntries(period.days.map((d) => [d, longDayLabel(d)])),
     };
-  }, [day, anchor, single, width]);
+  }, [day, anchor, monthly, width]);
+  const schedules = new Map<string, Schedule>();
+  if (guide) {
+    for (const property of properties)
+      schedules.set(property.ref, guideSchedule(property, days, now));
+  }
   const readUntil = calendarReadUntil(until, single && !list && !guide ? day : undefined);
   useEffect(() => {
     onRange(start, readUntil);
@@ -448,9 +482,10 @@ export function Calendars({
       shortDay(end) +
       " " +
       end.slice(0, 4);
-  const complete = properties.filter((p) =>
-    days.every((date) => nightAt(p, date, now).quality === "verified"),
-  ).length;
+  const complete = guide
+    ? 0
+    : properties.filter((p) => days.every((date) => nightAt(p, date, now).quality === "verified"))
+        .length;
   const jump = (d: string) => {
     setAnchor(d);
     setDay(d);
@@ -459,6 +494,8 @@ export function Calendars({
     jump(monthly ? shiftMonth(day, delta) : addDaysISO(start, width * delta));
   const cell = (p: Property, date: string) => {
     const n = nightAt(p, date, now);
+    const expected = schedules.get(p.ref)?.scheduled.get(date);
+    const description = [detail(n, guide, expected), n.origin].filter(Boolean).join(" · ");
     return (
       <button
         key={date}
@@ -466,7 +503,8 @@ export function Calendars({
         className="op-cell"
         aria-pressed={date === day}
         aria-current={date === today ? "date" : undefined}
-        aria-label={[p.label, dayLabels[date], detail(n, guide)].join(" · ")}
+        aria-label={[p.label, dayLabels[date], description].join(" · ")}
+        title={guide ? description : undefined}
         onClick={() => {
           if (!monthly && width === 5) setAnchor(start);
           setDay(date);
@@ -474,7 +512,18 @@ export function Calendars({
             requestAnimationFrame(() => agenda.current?.scrollIntoView({ block: "nearest" }));
         }}
       >
-        {single && <span>{Number(date.slice(-2))}</span>}
+        {single && (
+          <span className="op-number">
+            {Number(date.slice(-2))}
+            {expected === "Entrada prevista" ? (
+              <ArrowDown aria-hidden size={13} />
+            ) : expected === "Saída prevista" ? (
+              <ArrowUp aria-hidden size={13} />
+            ) : expected === "Saída e entrada previstas" ? (
+              <ArrowDownUp aria-hidden size={13} />
+            ) : null}
+          </span>
+        )}
         <Mark night={n} guide={guide} />
         {single && !guide && (
           <small aria-hidden="true">
@@ -499,6 +548,7 @@ export function Calendars({
         const n = nightAt(p, date, now);
         const next = single && !list ? nextMovement(p, date, now) : null;
         const period = guide && stayPeriod(n);
+        const expected = schedules.get(p.ref)?.scheduled.get(date);
         const pending =
           p.guideStatus && p.guideStatus !== "ready" ? guideMessages[p.guideStatus] : null;
         return (
@@ -506,10 +556,10 @@ export function Calendars({
             <Mark night={n} guide={guide} />
             <div>
               {!single && <strong>{p.label}</strong>}
-              <p>{pending ?? detail(n, guide)}</p>
+              <p>{pending ?? detail(n, guide, expected)}</p>
               {period && (
                 <div className="op-stay">
-                  {n.origin && <strong>{n.origin}</strong>}
+                  {n.origin ? <strong>{n.origin}</strong> : <span>Origem em confirmação</span>}
                   <p>{period}</p>
                 </div>
               )}
@@ -568,15 +618,30 @@ export function Calendars({
               className="op-icon"
               type="button"
               aria-label="Período anterior"
+              disabled={start <= "1001-01-01"}
               onClick={() => step(-1)}
             >
               <ChevronLeft />
             </button>
-            <h2 aria-live="polite">{title}</h2>
+            {guide && monthly ? (
+              <MonthPicker
+                value={day.slice(0, 7)}
+                required
+                className="op-choose-month"
+                aria-label={"Escolher mês · " + title}
+                onValueChange={(value) => {
+                  const year = Number(value.slice(0, 4));
+                  if (year > 1000 && year < 9999 && value !== day.slice(0, 7)) jump(value + "-01");
+                }}
+              />
+            ) : (
+              <h2 aria-live="polite">{title}</h2>
+            )}
             <button
               className="op-icon"
               type="button"
               aria-label="Próximo período"
+              disabled={end >= "9998-12-31"}
               onClick={() => step(1)}
             >
               <ChevronRight />
@@ -650,7 +715,7 @@ export function Calendars({
             </div>
           )}
           {hasCalendar && !(guide && list) && <Legend guide={guide} />}
-          {single && !list && !guide && (
+          {single && !list && hasCalendar && (
             <div className="op-key op-movements">
               <span>
                 <ArrowDown size={14} /> Entrada
@@ -661,9 +726,11 @@ export function Calendars({
               <span>
                 <ArrowDownUp size={14} /> Saída e entrada
               </span>
-              <span>
-                <Ellipsis size={14} /> Continuação
-              </span>
+              {!guide && (
+                <span>
+                  <Ellipsis size={14} /> Continuação
+                </span>
+              )}
             </div>
           )}
         </article>
@@ -671,12 +738,8 @@ export function Calendars({
           <section ref={agenda} aria-label="Agenda" aria-live="polite" className="op-card op-body">
             {list && guide ? (
               <>
-                <GuideStays properties={properties} days={days} now={now} />
-                <details className="op-daily" key={start}>
-                  <summary>Ver agenda diária e bloqueios</summary>
-                  <Legend guide />
-                  {days.map(rows)}
-                </details>
+                <GuideStays properties={properties} schedules={schedules} />
+                <DailyAgenda key={start} render={() => days.map(rows)} />
               </>
             ) : list ? (
               days.map(rows)

@@ -52,7 +52,7 @@ function index(hash: string) {
     hash.slice(20, 32),
   ].join("-");
 }
-const fields = "id,entity_id,event,metadata,request_id,created_at" as const;
+export const linkFields = "id,entity_id,event,metadata,request_id,created_at" as const;
 type Entry = Pick<
   Database["public"]["Tables"]["audit_logs"]["Row"],
   "id" | "entity_id" | "event" | "metadata" | "request_id" | "created_at"
@@ -63,14 +63,15 @@ export type Link = {
   generation: string;
   session: string;
   until: number;
+  calendarOnly?: true;
 };
 export type ManagementResult =
   | { status: "ready"; secret: string; expiresAt: string }
   | { status: "empty" | "unavailable" | "denied" };
-async function latest(db: Db, ownerId: string) {
+export async function latest(db: Db, ownerId: string) {
   const r = await db
     .from("audit_logs")
-    .select(fields)
+    .select(linkFields)
     .eq("entity_type", scope)
     .eq("entity_id", ownerId)
     .is("actor_id", null)
@@ -91,7 +92,7 @@ async function active(db: Db, ownerId: string) {
   if (r.error) throw Error("Cadastro indisponível");
   return r.data?.id === ownerId && ["ativo", "prospect"].includes(r.data.lifecycle_status);
 }
-async function inspect(row: Entry | null, ownerId: string) {
+export async function inspect(row: Entry | null, ownerId: string) {
   if (!row || row.event !== "issued" || row.entity_id !== ownerId || !row.request_id) return null;
   const until = Date.parse(row.created_at) + ttl;
   if (!Number.isFinite(until) || until <= Date.now() || until > Date.now() + ttl + 60000)
@@ -105,10 +106,31 @@ async function inspect(row: Entry | null, ownerId: string) {
     !hex64.test(md["salt"])
   )
     return null;
-  const secret = await derive("link", ownerId + "/" + md["salt"]);
+  const secret = await derive(
+    "link",
+    (md["access"] === "calendar" ? "calendar/" : "") + ownerId + "/" + md["salt"],
+  );
   const hash = await digest(secret);
   if (!equal(hash, row.request_id) || index(hash) !== row.id) return null;
-  return { secret, until, generation: row.id };
+  return { secret, until, generation: row.id, calendarOnly: md["access"] === "calendar" };
+}
+
+// O primeiro vínculo e a geração do link podem ser inseridos juntos, numa única
+// chamada transacional. Somente o servidor cria o segredo. Ele nunca é gravado.
+export async function issueEntry(ownerId: string, actorId: string, calendarOnly = false) {
+  const salt = hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
+  const hash = await digest(
+    await derive("link", (calendarOnly ? "calendar/" : "") + ownerId + "/" + salt),
+  );
+  return {
+    id: index(hash),
+    actor_id: null,
+    event: "issued",
+    entity_type: scope,
+    entity_id: ownerId,
+    request_id: hash,
+    metadata: { by: actorId, salt, ...(calendarOnly ? { access: "calendar" } : {}) },
+  };
 }
 
 export async function manage(
@@ -116,7 +138,10 @@ export async function manage(
   ownerId: string,
   actorId: string,
   action: "status" | "issue" | "revoke",
+  commercial = false,
 ): Promise<ManagementResult> {
+  if (commercial && (await inspect(await latest(db, ownerId), ownerId))?.calendarOnly)
+    return { status: "denied" };
   if (action === "revoke") {
     const r = await db.from("audit_logs").insert({
       actor_id: null,
@@ -132,21 +157,12 @@ export async function manage(
   if (!(await active(db, ownerId))) return { status: "denied" };
   let verified = await inspect(await latest(db, ownerId), ownerId);
   if (!verified && action === "issue") {
-    const salt = hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
-    const hash = await digest(await derive("link", ownerId + "/" + salt));
-    const r = await db.from("audit_logs").insert({
-      id: index(hash),
-      actor_id: null,
-      event: "issued",
-      entity_type: scope,
-      entity_id: ownerId,
-      request_id: hash,
-      metadata: { by: actorId, salt },
-    });
+    const r = await db.from("audit_logs").insert(await issueEntry(ownerId, actorId));
     if (r.error) throw Error("Não foi possível registrar o acesso.");
     verified = await inspect(await latest(db, ownerId), ownerId);
     if (!verified || !(await active(db, ownerId))) return { status: "unavailable" };
   }
+  if (commercial && verified?.calendarOnly) return { status: "denied" };
   return verified
     ? {
         status: "ready",
@@ -166,7 +182,7 @@ export async function stillCurrent(db: Db, link: Link) {
   )
     return false;
   const hit = await inspect(row, link.ownerId);
-  if (!hit || hit.until < link.until) return false;
+  if (!hit || hit.until < link.until || hit.calendarOnly !== !!link.calendarOnly) return false;
   const closed = await db
     .from("audit_logs")
     .select("id")
@@ -186,7 +202,7 @@ export async function resolve(db: Db, code: string, secret: string) {
   const hash = await digest(secret);
   const r = await db
     .from("audit_logs")
-    .select(fields)
+    .select(linkFields)
     .eq("id", index(hash))
     .is("actor_id", null)
     .eq("entity_type", scope)
@@ -207,6 +223,7 @@ export async function resolve(db: Db, code: string, secret: string) {
     ownerId,
     code,
     generation: verified.generation,
+    ...(verified.calendarOnly ? { calendarOnly: true as const } : {}),
     session: crypto.randomUUID().replaceAll("-", ""),
     until: Math.min(verified.until, Date.now() + 30 * 60 * 1000),
   };
@@ -230,7 +247,7 @@ export async function resume(db: Db, code: string, value: string): Promise<Link 
     return null;
   const r = await db
     .from("audit_logs")
-    .select("entity_id")
+    .select(linkFields)
     .eq("id", m[1]!)
     .eq("entity_type", scope)
     .is("actor_id", null)
@@ -239,7 +256,16 @@ export async function resume(db: Db, code: string, value: string): Promise<Link 
   if (r.error) throw Error("Auditoria indisponível");
   const ownerId = r.data?.entity_id;
   if (!ownerId || (await ownerPortalCode(ownerId)) !== code) return null;
-  const link = { ownerId, code, generation: m[1]!, session: m[3]!, until: Number(m[2]) };
+  const verified = await inspect(r.data, ownerId);
+  if (!verified) return null;
+  const link = {
+    ownerId,
+    code,
+    generation: m[1]!,
+    session: m[3]!,
+    until: Number(m[2]),
+    ...(verified.calendarOnly ? { calendarOnly: true as const } : {}),
+  };
   return (await stillCurrent(db, link)) ? link : null;
 }
 export async function audit(

@@ -274,3 +274,38 @@ it("omite apenas a reserva sob conferência, inclusive após realocação, sem m
     spy.mockRestore();
   }
 });
+
+it("grade interna do Guia mostra por UUID oficial inclusive pendências, sem associar a ficha invertida ou sem vínculo", async () => {
+  const a = prop(4),
+    b = prop(5),
+    c = prop(6);
+  const p = project(a, "IMP-00015");
+  const db = session([p, project(b)]);
+  mock([a, b, c], [stay(a), stay(b, 3), stay(c, 7)]);
+  const snapshot = await readGuideInventory(
+    db as unknown as Parameters<typeof readGuideInventory>[0],
+    actor,
+    today,
+    until,
+    true,
+  );
+  if (snapshot.status !== "ready") throw Error();
+  expect(snapshot.items.map((i) => i.code)).toEqual([null, "IMP-20001", null]);
+  expect(snapshot.items.map((i) => i.reason)).toEqual(["withheld", "noTitle", "unlinked"]);
+  expect(snapshot.items.map((i) => Object.keys(i.nights)[0])).toEqual(
+    [1, 3, 7].map((d) => addDaysISO(today, d)),
+  );
+  expect(JSON.stringify(snapshot)).not.toContain("IMP-00015");
+  db.state.profile!.role = "commercial";
+  expect(
+    (
+      await readGuideInventory(
+        db as unknown as Parameters<typeof readGuideInventory>[0],
+        actor,
+        today,
+        until,
+        true,
+      )
+    ).status,
+  ).toBe("denied");
+});

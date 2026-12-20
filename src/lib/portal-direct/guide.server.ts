@@ -60,17 +60,20 @@ const ownerSchema = providerEnvelope(
   }),
 );
 export const rowsSchema = listEnvelope(
-  adminReservationSchema.pick({
-    id: true,
-    property_id: true,
-    checkin_date: true,
-    checkout_date: true,
-    is_block: true,
-    channel: true,
-    source_channel: true,
-    status: true,
-    cancelled_at: true,
-  }),
+  adminReservationSchema
+    .pick({
+      id: true,
+      property_id: true,
+      checkin_date: true,
+      checkout_date: true,
+      is_block: true,
+      block_purpose: true,
+      channel: true,
+      source_channel: true,
+      status: true,
+      cancelled_at: true,
+    })
+    .partial({ block_purpose: true }),
 );
 
 function invalid(): never {
@@ -78,11 +81,17 @@ function invalid(): never {
 }
 const active = (status: string | null) => status === "ativo" || status === "active";
 
-async function property(http: Guide, id: string) {
+export async function officialProperty(http: Guide, id: string) {
   if (!ownerSessionId.safeParse(id).success) invalid();
   const response = await http.get("/admin/properties/" + id, propertySchema);
   if (!response.ok || response.data.data.id !== id) invalid();
   const row = response.data.data;
+  if (!active(row.status)) invalid();
+  return { ...row, id };
+}
+
+async function property(http: Guide, id: string) {
+  const row = await officialProperty(http, id);
   const code = [row.property_code, row.code].find(
     (c) => c && /^(?:[A-Z]{2,6}-[A-Z0-9]{1,8}|IMV-\d{5})$/.test(c),
   );
@@ -124,7 +133,7 @@ function entitlement(
   return { start: link.start_date, end: link.end_date };
 }
 
-async function reservations(http: Guide, propertyId: string, subject?: string) {
+export async function reservations(http: Guide, propertyId: string, subject?: string) {
   const rows: GuideRow[] = [];
   const ids = new Set<string>();
   const cursors = new Set<string>();

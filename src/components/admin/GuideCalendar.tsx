@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CalendarDays } from "lucide-react";
 import { Panel } from "@/components/data/ListStates";
+import { labels } from "@/components/portal/portfolio/calendar";
 import { Button } from "@/components/ui/button";
 import { MonthPicker } from "@/components/ui/month-picker";
 import { formatBrasiliaDateTime, formatCalendarDate, localISODate } from "@/lib/local-date";
@@ -93,9 +94,7 @@ export function GuideCalendar({
                     <span className="font-medium">
                       {state === "occupied"
                         ? `Ocupado · ${origin ?? "Origem em confirmação"}`
-                        : state === "blocked"
-                          ? "Bloqueado"
-                          : "Em confirmação"}
+                        : labels[state][1]}
                     </span>
                   </li>
                 ))}

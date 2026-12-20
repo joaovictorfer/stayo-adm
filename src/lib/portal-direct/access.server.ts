@@ -116,12 +116,15 @@ export async function serveDirect(
     if (input.action === "calendar") {
       if (!(await permit(db, link, "calendar"))) return refuse(429);
       const { from, until } = input;
-      const properties = await readDirectGuide(db, link, from, until);
+      const properties = link.calendarOnly
+        ? await (await import("./assigned-calendar.server")).assignedCalendar(db, link, from, until)
+        : await readDirectGuide(db, link, from, until);
       const result = calendarResult.parse({ from, until, properties });
       if (!(await stillCurrent(db, link))) return refuse(401, clear);
       return Response.json(result, { headers });
     }
     if (input.action === "download") {
+      if (link.calendarOnly) return refuse();
       if (!(await permit(db, link, "download_attempt"))) return refuse(429);
       const pdf = await directReport(db, link.ownerId, link.generation, input.ref, input.cpf);
       if (!pdf?.length) return refuse();
@@ -136,13 +139,16 @@ export async function serveDirect(
       });
     }
     if (!(await permit(db, link, "opened"))) return refuse(429);
-    const result = await directPortfolio(db, link.ownerId, link.generation);
+    const result = link.calendarOnly
+      ? await (await import("./assigned-calendar.server")).assignedPortfolio(db, link)
+      : await directPortfolio(db, link.ownerId, link.generation);
     if (!(await stillCurrent(db, link))) return refuse(401, clear);
     const age = Math.floor((link.until - Date.now()) / 1000);
     if (age <= 0) return refuse(401, clear);
     return Response.json(
       {
         code: input.code,
+        ...(link.calendarOnly ? { calendarOnly: true } : {}),
         ttl: age,
         reviewing: result.reviewing,
         properties: result.properties.map(({ ref, label }) => ({ ref, label })),
