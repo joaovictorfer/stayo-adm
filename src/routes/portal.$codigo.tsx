@@ -7,6 +7,7 @@ import {
   PortalSkeleton,
 } from "@/components/portal/PortalExperience";
 import { Portfolio } from "@/components/portal/portfolio/Portfolio";
+import { calendarWindow, widthGroup } from "@/components/portal/portfolio/calendar";
 import { isOwnerPortalCode } from "@/lib/owner-portal-code";
 import { calendarResult } from "@/lib/portal-direct/calendar-contract";
 import { localISODate } from "@/lib/local-date";
@@ -29,6 +30,14 @@ export const Route = createFileRoute("/portal/$codigo")({
 });
 const ref = z.string().regex(/^[a-f0-9]{64}$/);
 const label = z.string().min(1).max(120);
+function matches(properties: { ref: string }[], result: z.infer<typeof calendarResult>) {
+  const refs = new Set(properties.map((p) => p.ref));
+  return (
+    properties.length === refs.size &&
+    result.properties.length === refs.size &&
+    result.properties.every((row) => refs.has(row.ref))
+  );
+}
 const scope = z
   .object({
     properties: z.array(z.object({ ref, label }).strict()),
@@ -44,10 +53,16 @@ const scope = z
     ),
     reviewing: z.boolean(),
     calendarOnly: z.literal(true).optional(),
+    initialCalendar: calendarResult.optional(),
     code: z.string(),
     ttl: z.number().positive().max(1800),
   })
-  .strict();
+  .strict()
+  .refine(
+    (page) =>
+      !page.initialCalendar ||
+      (page.calendarOnly && matches(page.properties, page.initialCalendar)),
+  );
 type Screen = "loading" | "error" | "invalid" | "expired" | "closed" | "limit" | "incomplete";
 const notices = {
   error: ["Não conseguimos abrir o portal", "Confira a conexão e tente novamente."],
@@ -92,7 +107,13 @@ function OwnerEntry() {
 function send(body: Record<string, string>, signal?: AbortSignal) {
   return fetch("/api/public/portal-direct", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Stayo-Portal": "1" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Stayo-Portal": "1",
+      ...((body["action"] === "open" || body["action"] === "resume") && {
+        "X-Stayo-Calendar": String(widthGroup()),
+      }),
+    },
     body: JSON.stringify(body),
     cache: "no-store",
     referrerPolicy: "no-referrer",
@@ -162,6 +183,12 @@ function Wallet({ code }: { code: string }) {
       }
       setPage("loading");
       const opening = !!secret.current;
+      const deadline = window.setTimeout(() => {
+        if (live && !controller.signal.aborted) {
+          controller.abort();
+          setPage("error");
+        }
+      }, 25000);
       try {
         const res = await send(
           opening ? { action: "open", code, secret: secret.current } : { action: "resume", code },
@@ -189,6 +216,8 @@ function Wallet({ code }: { code: string }) {
         setPage(state);
       } catch {
         if (live && !controller.signal.aborted) setPage("error");
+      } finally {
+        window.clearTimeout(deadline);
       }
     }
     window.addEventListener("pagehide", hide);
@@ -245,9 +274,21 @@ function ConnectedPortfolio({
   exit: () => void;
 }) {
   const { code } = page;
-  const [period, changePeriod] = useState<Period | null>(null);
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [today, setToday] = useState(localISODate);
+  const [initial] = useState<Loaded | null>(() => {
+    const calendar = page.initialCalendar;
+    if (!calendar) return null;
+    // O fuso ou a largura podem ter mudado durante a abertura.
+    const { start, until } = calendarWindow(
+      today,
+      today,
+      page.properties.length === 1 ? 31 : widthGroup(),
+    );
+    if (calendar.from !== start || calendar.until !== until) return null;
+    return { period: { from: start, until }, rows: calendar.properties };
+  });
+  const [period, changePeriod] = useState<Period | null>(initial?.period ?? null);
+  const [loaded, setLoaded] = useState(initial);
   const onRange = useCallback((from: string, until: string) => {
     changePeriod((p) => (p?.from === from && p.until === until ? p : { from, until }));
   }, []);
@@ -261,9 +302,24 @@ function ConnectedPortfolio({
   };
   useEffect(() => {
     if (!period || !page.properties.length) return;
+    let again: number | undefined;
+    function schedule(range: Period, rows: Loaded["rows"]) {
+      // Não renovar a sessão. Ao trocar a aba, o pai desmonta a carteira.
+      if (rows?.some((r) => r.guideStatus === "ready")) {
+        again = window.setTimeout(() => {
+          setToday(localISODate());
+          changePeriod({ ...range });
+        }, 120000);
+      }
+    }
+    // Só a primeira montagem usa o resultado da abertura. Navegar de volta,
+    // atualizar e repetir uma tentativa geram um novo objeto de período.
+    if (period === initial?.period) {
+      schedule(period, initial.rows);
+      return () => window.clearTimeout(again);
+    }
     const controller = new AbortController();
     const { signal } = controller;
-    let again: number | undefined;
     const timeout = window.setTimeout(() => {
       controller.abort();
       setLoaded({ period, rows: null });
@@ -280,10 +336,7 @@ function ConnectedPortfolio({
         const result = calendarResult.parse(await response.json());
         if (signal.aborted) return;
         if (result.from !== range.from || result.until !== range.until) throw Error();
-        if (
-          result.properties.length !== page.properties.length ||
-          !page.properties.every((p) => result.properties.some((row) => row.ref === p.ref))
-        ) {
+        if (!matches(page.properties, result)) {
           if (page.calendarOnly) {
             setLoaded(null);
             refresh();
@@ -292,13 +345,7 @@ function ConnectedPortfolio({
           throw Error();
         }
         setLoaded({ period: range, rows: result.properties });
-        // Não renovar a sessão. Ao trocar a aba, o pai desmonta a carteira.
-        if (result.properties.some((r) => r.guideStatus === "ready")) {
-          again = window.setTimeout(() => {
-            setToday(localISODate());
-            changePeriod({ ...range });
-          }, 120000);
-        }
+        schedule(range, result.properties);
       } catch {
         if (!signal.aborted) setLoaded({ period: range, rows: null });
       } finally {
@@ -313,7 +360,7 @@ function ConnectedPortfolio({
       window.clearTimeout(delay);
       window.clearTimeout(again);
     };
-  }, [period, code, page, expire, refresh]);
+  }, [period, code, page, expire, refresh, initial]);
   const result = loaded?.period === period ? loaded : null;
   return (
     <Portfolio

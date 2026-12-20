@@ -25,7 +25,7 @@ const SECTION_ICONS: Record<FichaSection, typeof LayoutDashboard> = {
   historico: History,
 };
 
-/** Navegação da ficha em cartões com ícone, no mesmo padrão visual do cadastro e vistoria (tablet). */
+/** As seções são atalhos de navegação, independentes das etapas do cadastro. */
 export function FichaNav({
   current,
   onChange,
@@ -35,8 +35,6 @@ export function FichaNav({
   onChange: (s: FichaSection) => void;
   badges?: Partial<Record<FichaSection, string>>;
 }) {
-  const idx = FICHA_SECTIONS.findIndex((s) => s.id === current);
-  const Icon = SECTION_ICONS[current];
   function centerTabHorizontally(el: HTMLButtonElement | null) {
     const nav = el?.closest("nav");
     if (!el || !nav) return;
@@ -44,72 +42,40 @@ export function FichaNav({
     if (Math.abs(nav.scrollLeft - target) > 4) nav.scrollLeft = target;
   }
   return (
-    <div className="flex flex-col gap-5">
-      <nav
-        aria-label="Seções da ficha"
-        className="-mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none] lg:mx-0 lg:overflow-visible lg:px-0"
-      >
-        <ul
-          className="flex min-w-max gap-1 rounded-xl border bg-white p-1 lg:min-w-0"
-          style={{ borderColor: "var(--stayo-border)" }}
-        >
-          {FICHA_SECTIONS.map((s) => {
-            const active = s.id === current;
-            const I = SECTION_ICONS[s.id];
-            return (
-              <li key={s.id} className="lg:flex-1">
-                <button
-                  type="button"
-                  aria-current={active ? "page" : undefined}
-                  ref={active ? centerTabHorizontally : undefined}
-                  onClick={() => onChange(s.id)}
-                  className="relative flex min-h-11 w-full items-center justify-center gap-2 rounded-lg px-3 text-sm transition hover:bg-[var(--stayo-bg)]"
-                  style={
-                    active
-                      ? {
-                          backgroundColor: "var(--stayo-navy)",
-                          color: "var(--stayo-surface)",
-                          fontWeight: 600,
-                        }
-                      : { color: "var(--stayo-ink-muted)", fontWeight: 500 }
-                  }
-                >
-                  <I className="size-4 shrink-0" aria-hidden />
-                  <span className="whitespace-nowrap">{s.label}</span>
-                  {badges[s.id] && (
-                    <span
-                      className="rounded-full px-1.5 text-[11px] font-semibold"
-                      style={{ backgroundColor: "var(--stayo-bg)", color: "var(--stayo-navy)" }}
-                    >
-                      {badges[s.id]}
-                    </span>
-                  )}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </nav>
-      <div className="flex items-center gap-3">
-        <span
-          className="grid size-12 shrink-0 place-items-center rounded-xl"
-          style={{ backgroundColor: "var(--stayo-bg)", color: "var(--stayo-navy)" }}
-        >
-          <Icon className="size-6" aria-hidden />
-        </span>
-        <div className="min-w-0">
-          <p className="text-xs" style={muted}>
-            Etapa {idx + 1} de {FICHA_SECTIONS.length}
-          </p>
-          <p
-            className="truncate font-[Outfit] text-2xl font-semibold"
-            style={{ color: "var(--stayo-navy)" }}
-          >
-            {FICHA_SECTIONS[idx]?.label}
-          </p>
-        </div>
-      </div>
-    </div>
+    <nav
+      aria-label="Seções da ficha"
+      className="relative mt-3 overflow-x-auto border-t border-[var(--stayo-border)] px-2 [scrollbar-width:none] sm:px-4"
+    >
+      <ul className="grid grid-cols-3 gap-x-1 sm:flex sm:min-w-max">
+        {FICHA_SECTIONS.map((s) => {
+          const active = s.id === current;
+          const Icon = SECTION_ICONS[s.id];
+          return (
+            <li key={s.id} className="sm:flex-1">
+              <button
+                type="button"
+                aria-current={active ? "page" : undefined}
+                ref={active ? centerTabHorizontally : undefined}
+                onClick={() => onChange(s.id)}
+                className={`flex min-h-11 w-full items-center justify-center gap-1 whitespace-nowrap rounded-none border-b-2 px-0 text-xs sm:gap-1.5 sm:px-3 sm:text-sm transition-colors hover:bg-[var(--ficha-subtle)] focus-visible:outline-offset-[-3px] ${
+                  active
+                    ? "border-[var(--implementation-green)] font-semibold text-[var(--implementation-green-strong)]"
+                    : "border-transparent font-medium text-[var(--stayo-ink-muted)]"
+                }`}
+              >
+                <Icon className="hidden size-4 shrink-0 xl:block" aria-hidden />
+                {s.label}
+                {badges[s.id] && (
+                  <span className="rounded-full bg-[var(--ficha-subtle)] px-1.5 text-[11px] font-semibold text-[var(--stayo-navy)]">
+                    {badges[s.id]}
+                  </span>
+                )}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
   );
 }
 

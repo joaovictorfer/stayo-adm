@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
+  ExternalLink,
   Check,
   ChevronRight,
   Copy,
@@ -51,12 +52,20 @@ function state(unit: AssignmentUnit) {
 }
 
 // Uma decisão por imóvel. Dados de acesso só existem no diálogo durante a sessão visível.
-export function PortalAssignments({ back, run = execute }: { back: () => void; run?: Execute }) {
+export function PortalAssignments({
+  back,
+  run = execute,
+  focus = "",
+}: {
+  back: () => void;
+  run?: Execute;
+  focus?: string;
+}) {
   const [generation, reload] = useState(0);
   const [visible, show] = useState(true);
   const [list, setList] = useState<AssignmentList | "unavailable" | "denied" | null>(null);
   const [selected, select] = useState<AssignmentUnit | null>(null);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(focus.startsWith("IMV-") ? focus : "");
   const [filter, setFilter] = useState<"all" | "pending" | "linked">("all");
   function refresh() {
     select(null);
@@ -68,7 +77,7 @@ export function PortalAssignments({ back, run = execute }: { back: () => void; r
       show(false);
       select(null);
       setList(null);
-      setSearch("");
+      setSearch(focus.startsWith("IMV-") ? focus : "");
     }
     function check() {
       if (document.hidden) hide();
@@ -83,7 +92,7 @@ export function PortalAssignments({ back, run = execute }: { back: () => void; r
       window.removeEventListener("pageshow", check);
       document.removeEventListener("visibilitychange", check);
     };
-  }, []);
+  }, [focus]);
   useEffect(() => {
     if (!visible) return;
     let live = true;
@@ -107,11 +116,19 @@ export function PortalAssignments({ back, run = execute }: { back: () => void; r
   }, [generation, visible, run]);
 
   const data = typeof list === "object" ? list : null;
-  const linked = data?.items.filter((i) => state(i) === "Vinculado").length ?? 0;
+  const fromOwner = data?.owners.find((o) => o.code === focus);
+  const ownerContext = !!focus && !focus.startsWith("IMV-");
+  const availableUnits = (data?.items ?? []).filter(
+    (i) =>
+      !ownerContext ||
+      (!!fromOwner && (i.assignment?.ownerId ?? i.suggestedId ?? fromOwner.id) === fromOwner.id),
+  );
+  const linked = availableUnits.filter((i) => state(i) === "Vinculado").length;
   const term = normalize(search);
   const rows =
-    data?.items
+    availableUnits
       .filter((i) => {
+        if (!data) return false;
         const ready = state(i) === "Vinculado";
         if (filter !== "all" && ready !== (filter === "linked")) return false;
         const person = ownerFor(i, data);
@@ -148,8 +165,19 @@ export function PortalAssignments({ back, run = execute }: { back: () => void; r
           action={<Button onClick={refresh}>Tentar novamente</Button>}
         />
       )}
-      {data && (
+      {data && ownerContext && !fromOwner && (
+        <p role="alert" className="text-sm">
+          Cadastro indisponível para vínculo manual. Confira a titularidade oficial na ficha.
+        </p>
+      )}
+      {data && (!ownerContext || fromOwner) && (
         <>
+          {fromOwner && (
+            <p className="text-sm text-[var(--admin-muted)]">
+              Selecione um imóvel para <strong>{fromOwner.name}</strong> · {fromOwner.code}. Confira
+              o titular antes de confirmar.
+            </p>
+          )}
           <OwnerPortfolioFilters
             filter={filter}
             onFilter={setFilter}
@@ -157,8 +185,8 @@ export function PortalAssignments({ back, run = execute }: { back: () => void; r
             onSearch={(value) => setSearch(searchText(value))}
             placeholder="Imóvel, ficha, nome ou código"
             options={[
-              { value: "all", label: "Todos", count: data.items.length },
-              { value: "pending", label: "Pendentes", count: data.items.length - linked },
+              { value: "all", label: "Todos", count: availableUnits.length },
+              { value: "pending", label: "Pendentes", count: availableUnits.length - linked },
               { value: "linked", label: "Vinculados", count: linked },
             ]}
           />
@@ -166,10 +194,14 @@ export function PortalAssignments({ back, run = execute }: { back: () => void; r
             {!rows.length ? (
               <AdminEmptyState
                 title={
-                  data.items.length ? "Nenhum imóvel neste filtro" : "Nenhum imóvel ativo no Guia"
+                  fromOwner && !availableUnits.length
+                    ? "Nenhum imóvel disponível para este cadastro"
+                    : data.items.length
+                      ? "Nenhum imóvel neste filtro"
+                      : "Nenhum imóvel ativo no Guia"
                 }
                 action={
-                  data.items.length ? (
+                  availableUnits.length ? (
                     <Button
                       variant="outline"
                       onClick={() => {
@@ -251,6 +283,7 @@ export function PortalAssignments({ back, run = execute }: { back: () => void; r
             <AssignmentDialog
               list={data}
               unit={selected}
+              initialSearch={fromOwner?.code ?? ""}
               run={run}
               close={(changed) => (changed ? refresh() : select(null))}
             />
@@ -287,7 +320,14 @@ function LinkCopy({ result }: { result: LinkResult }) {
         Link válido até {formatBrasiliaDateTime(result.expiresAt)}. Compartilhe somente com o
         titular.
       </p>
-      <Button type="button" className="w-full" onClick={copy}>
+      <Button
+        type="button"
+        className="w-full"
+        onClick={() => window.open(url, "_blank", "noopener,noreferrer")}
+      >
+        <ExternalLink aria-hidden /> Abrir portal
+      </Button>
+      <Button type="button" variant="outline" className="w-full" onClick={copy}>
         {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
         {copied ? "Link copiado" : "Copiar link"}
       </Button>
@@ -312,6 +352,7 @@ function LinkCopy({ result }: { result: LinkResult }) {
 }
 
 function AssignmentDialog({
+  initialSearch,
   list,
   unit,
   run,
@@ -319,6 +360,7 @@ function AssignmentDialog({
 }: {
   list: AssignmentList;
   unit: AssignmentUnit;
+  initialSearch: string;
   run: Execute;
   close: (changed: boolean) => void;
 }) {
@@ -443,7 +485,7 @@ function AssignmentDialog({
                   Cadastro indisponível. Confira a ficha do proprietário.
                 </p>
               ) : (
-                <OwnerPicker list={list} choose={choose} />
+                <OwnerPicker initialSearch={initialSearch} list={list} choose={choose} />
               ))
             )}
             {link ? (
@@ -486,13 +528,15 @@ function AssignmentDialog({
 }
 
 function OwnerPicker({
+  initialSearch,
   list,
   choose,
 }: {
   list: AssignmentList;
+  initialSearch: string;
   choose: (owner: AssignmentOwner) => void;
 }) {
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
   const candidates = list.owners
     .filter((o) => personKey(o).includes(normalize(search)))
     .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));

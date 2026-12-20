@@ -9,6 +9,13 @@ const target = z.object({
 });
 export const assignmentCommand = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }).strict(),
+  z
+    .object({
+      action: z.literal("property"),
+      implementationId: ownerSessionId,
+      expectedPropertyId: ownerSessionId,
+    })
+    .strict(),
   target
     .extend({
       action: z.literal("assign"),
@@ -53,5 +60,6 @@ export type AssignmentList = {
 export type AssignmentResult =
   | AssignmentList
   | { status: "linked"; code: string; secret: string; expiresAt: string }
+  | { status: "pending"; ref: string }
   | { status: "removed" }
   | { status: "unavailable" | "conflict" | "denied" | "blocked" };

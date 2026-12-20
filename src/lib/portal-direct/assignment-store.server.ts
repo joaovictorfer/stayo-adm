@@ -38,12 +38,13 @@ async function nextId(scope: string, id: string, previous: string | null) {
   );
 }
 
-export async function changes(db: Db) {
-  const result = await db
+export async function changes(db: Db, propertyId?: string) {
+  const query = db
     .from("audit_logs")
     .select(linkFields, { count: "exact" })
     .eq("entity_type", entity)
     .is("actor_id", null);
+  const result = await (propertyId ? query.eq("entity_id", propertyId) : query);
   const groups = new Map<string, Map<string | null, Change>>();
   for (const row of complete(result)) {
     const id = ownerSessionId.parse(row.entity_id);

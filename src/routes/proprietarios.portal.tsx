@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useMemo, useState } from "react";
 
+import { isOwnerPortalCode } from "@/lib/owner-portal-code";
 import { GuideInventory } from "@/components/admin/GuideInventory";
 import { useAuthSession } from "@/lib/auth/session";
 import { Portfolio } from "@/components/portal/portfolio/Portfolio";
@@ -8,6 +9,12 @@ import { sequence, type Night, type Property } from "@/components/portal/portfol
 import { addDaysISO, localISODate } from "@/lib/local-date";
 
 export const Route = createFileRoute("/proprietarios/portal")({
+  validateSearch: (input: Record<string, unknown>): { vincular?: string } => {
+    const v = input["vincular"];
+    return typeof v === "string" && (/^IMV-\d{5}$/.test(v) || isOwnerPortalCode(v))
+      ? { vincular: v }
+      : {};
+  },
   head: () => ({
     meta: [
       { title: "Portal do proprietário — Stayo Admin" },
@@ -18,6 +25,7 @@ export const Route = createFileRoute("/proprietarios/portal")({
 });
 
 function OwnerPortal() {
+  const { vincular } = Route.useSearch();
   const { status, profile } = useAuthSession();
   const navigate = Route.useNavigate();
   if (status === "not_required" || profile?.role === "commercial") return <OwnerPortalPreview />;
@@ -31,7 +39,13 @@ function OwnerPortal() {
         Sem permissão para consultar o Guia.
       </p>
     );
-  return <GuideInventory key={profile.id} exit={() => void navigate({ to: "/proprietarios" })} />;
+  return (
+    <GuideInventory
+      key={profile.id + ":" + (vincular ?? "")}
+      focus={vincular ?? ""}
+      exit={() => void navigate({ to: "/proprietarios" })}
+    />
+  );
 }
 
 // Somente a prévia interna. A série se repete a cada três semanas, inclusive

@@ -28,6 +28,7 @@ import {
   labels,
   calendarReadUntil,
   calendarWindow,
+  widthGroup,
   monthTitle,
   movement,
   nextMovement,
@@ -329,10 +330,6 @@ type CalendarProps = DayProps & {
   today: string;
   setDay: (d: string) => void;
 };
-function widthGroup(): 5 | 7 | 31 {
-  if (typeof window === "undefined") return 7;
-  return window.innerWidth < 375 ? 5 : window.innerWidth >= 1040 ? 31 : 7;
-}
 type Schedule = ReturnType<typeof guideSchedule>;
 function GuideStays({
   properties,

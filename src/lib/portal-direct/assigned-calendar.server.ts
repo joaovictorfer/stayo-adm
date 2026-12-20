@@ -1,3 +1,4 @@
+import { calendarWindow } from "../../components/portal/portfolio/calendar";
 import { localISODate } from "../local-date";
 import { mapSyncPool } from "../stayo-central/sync-support";
 import { changes, revision, type Db } from "./assignment-store.server";
@@ -57,13 +58,34 @@ async function scope(db: Db, link: Link) {
   return { targets, reviewing: targets.length !== mine.length, today };
 }
 
-export async function assignedPortfolio(db: Db, link: Link) {
-  const { targets, reviewing } = await scope(db, link);
-  return { properties: targets.map(({ ref, label }) => ({ ref, label })), reviewing, reports: [] };
+export async function assignedPortfolio(db: Db, link: Link, width?: 5 | 7 | 31) {
+  const before = await scope(db, link);
+  const { targets, reviewing, today } = before;
+  const portfolio = {
+    properties: targets.map(({ ref, label }) => ({ ref, label })),
+    reviewing,
+    reports: [],
+  };
+  if (!width || !targets.length) return portfolio;
+  // Apenas a primeira grade. A data e a carteira são determinadas pelo servidor.
+  const { start: from, until } = calendarWindow(today, today, targets.length === 1 ? 31 : width);
+  const properties = await readCalendar(db, link, before, from, until);
+  return { ...portfolio, initialCalendar: { from, until, properties } };
 }
 
 export async function assignedCalendar(db: Db, link: Link, from: string, until: string) {
-  const before = await scope(db, link);
+  return readCalendar(db, link, await scope(db, link), from, until);
+}
+
+// Na abertura, a carteira já validada é a primeira verificação. A segunda
+// continua obrigatória após a leitura de todas as reservas, também no retry.
+async function readCalendar(
+  db: Db,
+  link: Link,
+  before: Awaited<ReturnType<typeof scope>>,
+  from: string,
+  until: string,
+) {
   const http = connectGuide();
   const result = await mapSyncPool(before.targets, async ({ ref, id, start, end }) => {
     try {

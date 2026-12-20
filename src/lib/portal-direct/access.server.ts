@@ -139,9 +139,19 @@ export async function serveDirect(
       });
     }
     if (!(await permit(db, link, "opened"))) return refuse(429);
+    // A opção no cabeçalho mantém os clientes e servidores anteriores compatíveis
+    // com os corpos estritos de open/resume. O calendário conserva sua própria cota.
+    const hint = request.headers.get("x-stayo-calendar");
+    const width =
+      link.calendarOnly && (hint === "5" || hint === "7" || hint === "31")
+        ? (Number(hint) as 5 | 7 | 31)
+        : undefined;
+    if (width && !(await permit(db, link, "calendar"))) return refuse(429);
     const result = link.calendarOnly
-      ? await (await import("./assigned-calendar.server")).assignedPortfolio(db, link)
+      ? await (await import("./assigned-calendar.server")).assignedPortfolio(db, link, width)
       : await directPortfolio(db, link.ownerId, link.generation);
+    const calendar =
+      "initialCalendar" in result ? calendarResult.parse(result.initialCalendar) : null;
     if (!(await stillCurrent(db, link))) return refuse(401, clear);
     const age = Math.floor((link.until - Date.now()) / 1000);
     if (age <= 0) return refuse(401, clear);
@@ -149,6 +159,7 @@ export async function serveDirect(
       {
         code: input.code,
         ...(link.calendarOnly ? { calendarOnly: true } : {}),
+        ...(calendar ? { initialCalendar: calendar } : {}),
         ttl: age,
         reviewing: result.reviewing,
         properties: result.properties.map(({ ref, label }) => ({ ref, label })),

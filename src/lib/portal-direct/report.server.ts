@@ -1,4 +1,3 @@
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { z } from "zod";
 import { formatBrasiliaDate } from "../local-date";
 
@@ -100,6 +99,7 @@ export async function renderPublishedMonth(
     ["Valor apurado antes dos repasses", month.closingAmount],
     ["Repasses registrados pela STAYO", month.transferred],
   ];
+  const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
   const doc = await PDFDocument.create({ updateMetadata: false });
   doc.setTitle("Resumo mensal de repasse");
   const page = doc.addPage([595.28, 841.89]);

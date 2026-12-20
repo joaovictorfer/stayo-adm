@@ -227,6 +227,11 @@ export function nextMovement(p: Property, day: string, now: number) {
   return null;
 }
 
+export function widthGroup(): 5 | 7 | 31 {
+  if (typeof window === "undefined") return 7;
+  return window.innerWidth < 375 ? 5 : window.innerWidth >= 1040 ? 31 : 7;
+}
+
 // A tela compacta anda de cinco em cinco a partir da primeira noite exibida.
 // Selecionar outro dia do mesmo período não muda a consulta ou pula noites.
 export function calendarWindow(day: string, anchor: string, width: 5 | 7 | 31) {

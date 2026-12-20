@@ -64,7 +64,8 @@ function fixture() {
     implementation_owners: parties,
     audit_logs: events,
   };
-  const faults = { insert: false, incomplete: false, onRead: () => {} };
+  const faults = { insert: false, incomplete: false, onRead: () => {}, onUnit: () => {} };
+  const calls = { database: 0, guide: 0 };
   const writes: Row[][] = [];
   const db = createClient<Database>("https://private.invalid", "synthetic", {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -73,6 +74,7 @@ function fixture() {
         const u = new URL(String(input));
         const key = u.pathname.split("/").at(-1)!;
         if (u.hostname !== "private.invalid" || !tables[key]) throw Error("Origem inesperada");
+        calls.database++;
         if (init?.method === "POST" && key === "audit_logs") {
           if (faults.insert) return Response.json({ code: "error" }, { status: 500 });
           const value = JSON.parse(String(init.body));
@@ -116,6 +118,7 @@ function fixture() {
   vi.stubGlobal("fetch", async (u: string, init: RequestInit) => {
     if (init.method !== "GET" || !String(u).startsWith(CENTRAL_BASE_URL + "/admin/"))
       throw Error("Provedor indevido");
+    calls.guide++;
     const url = new URL(u);
     const end = url.pathname.split("/").at(-1);
     if (end === "owners") return Response.json(page([{ id: actor, properties: reverse }]));
@@ -139,6 +142,9 @@ function fixture() {
         ]),
       );
     }
+    faults.onUnit();
+    if (owners[0]?.core_owner_id && end === owners[0].core_owner_id)
+      return Response.json({ data: { id: end, is_active: true, properties: reverse }, meta });
     return Response.json({ data: units.find((p) => p.id === end), meta });
   });
   const run = (cmd: AssignmentCommand) =>
@@ -172,6 +178,7 @@ function fixture() {
   }
   return {
     db,
+    calls,
     reverse,
     run,
     list,
@@ -395,4 +402,274 @@ it("não concede acesso após a data final nem permite ficha encerrada", async (
   expect((await f.list()).items[0]?.assignment?.status).toBe("expired");
   f.project.status = "encerrado";
   expect((await f.list()).items[0]?.blocked).toBeTruthy();
+});
+
+function portalRequest(
+  db: ReturnType<typeof fixture>["db"],
+  body: object,
+  width?: string,
+  cookie = "",
+) {
+  return serveDirect(
+    new Request(origin + "/api/public/portal-direct", {
+      method: "POST",
+      headers: {
+        origin,
+        cookie,
+        "x-stayo-portal": "1",
+        "content-type": "application/json",
+        ...(width && { "x-stayo-calendar": width }),
+      },
+      body: JSON.stringify(body),
+    }),
+    db,
+  );
+}
+
+it("entrega o mês na abertura e na retomada com duas conferências da carteira em vez de três", async () => {
+  const f = fixture();
+  const { code, secret } = await f.grant();
+  const body = { action: "open", code, secret };
+  const from = "2026-12-01";
+  const until = "2027-01-01";
+  f.calls.database = f.calls.guide = 0;
+  const previous = await portalRequest(f.db, body);
+  expect(previous.status).toBe(200);
+  expect(await previous.json()).not.toHaveProperty("initialCalendar");
+  const legacy = await portalRequest(
+    f.db,
+    { action: "calendar", code, from, until },
+    undefined,
+    previous.headers.get("set-cookie")!.split(";")[0],
+  );
+  expect(legacy.status).toBe(200);
+  const calendar = await legacy.json();
+  const previousCalls = { ...f.calls };
+  expect(previousCalls).toEqual({ guide: 7, database: 38 });
+
+  f.calls.database = f.calls.guide = 0;
+  const next = await portalRequest(f.db, body, "7");
+  expect(next.status).toBe(200);
+  const dto = await next.json();
+  expect(dto).toMatchObject({ code, calendarOnly: true, reports: [], initialCalendar: calendar });
+  expect(f.calls).toEqual({ guide: 5, database: 25 });
+  expect(f.events.slice(-2).map((e) => e["event"])).toEqual(["opened", "calendar"]);
+  for (const input of ["privado", secret, f.units[0]!.id, f.owners[0]!.id, "Airbnb"])
+    expect(JSON.stringify(dto)).not.toContain(input);
+
+  const resumed = await portalRequest(
+    f.db,
+    { action: "resume", code },
+    "31",
+    next.headers.get("set-cookie")!.split(";")[0],
+  );
+  expect(resumed.status).toBe(200);
+  expect(resumed.headers.has("set-cookie")).toBe(false);
+  expect(await resumed.json()).toMatchObject({ initialCalendar: calendar });
+  expect(f.reads).toHaveLength(3);
+});
+
+it.each([
+  ["5", today, "2026-12-25"],
+  ["7", "2026-12-14", "2026-12-21"],
+  ["31", "2026-12-01", "2027-01-01"],
+])(
+  "limita a abertura à primeira grade de %s dias e aos imóveis autorizados",
+  async (width, from, until) => {
+    const f = fixture();
+    const { code, secret } = await f.grant();
+    await f.grant(1);
+    await f.grant(2, 1);
+    const response = await portalRequest(f.db, { action: "open", code, secret }, width);
+    expect(response.status).toBe(200);
+    const dto = await response.json();
+    expect(dto.initialCalendar).toMatchObject({ from, until });
+    expect(dto.initialCalendar.properties).toHaveLength(2);
+    expect(f.reads.sort()).toEqual(
+      f.units
+        .slice(0, 2)
+        .map((unit) => unit.id)
+        .sort(),
+    );
+  },
+);
+
+it("distingue a indisponibilidade do Guia de ausência de reserva já na abertura", async () => {
+  const f = fixture();
+  const { code, secret } = await f.grant();
+  f.faults.onRead = () => {
+    throw Error("offline");
+  };
+  const response = await portalRequest(f.db, { action: "open", code, secret }, "5");
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    initialCalendar: { properties: [{ guideStatus: "unavailable", nights: {} }] },
+  });
+});
+
+it("descarta o mês completo se o vínculo mudar antes de responder e não emite sessão", async () => {
+  const f = fixture();
+  const { code, secret } = await f.grant();
+  f.faults.onRead = () => {
+    f.project.owner_id = f.owners[1]!.id;
+  };
+  const response = await portalRequest(f.db, { action: "open", code, secret }, "7");
+  expect(response.status).toBe(503);
+  expect(response.headers.has("set-cookie")).toBe(false);
+  expect(await response.text()).toBe("");
+});
+
+it("não contorna o limite do calendário ao carregar a primeira grade", async () => {
+  const f = fixture();
+  const { code, secret, link } = await f.grant();
+  for (let i = 0; i < 30; i++) {
+    f.events.push({
+      id: id(),
+      actor_id: null,
+      entity_id: link.ownerId,
+      entity_type: "owner_direct_v1",
+      event: "calendar",
+      created_at: new Date().toISOString(),
+    });
+  }
+  const response = await portalRequest(f.db, { action: "open", code, secret }, "31");
+  expect(response.status).toBe(429);
+  expect(f.reads).toHaveLength(0);
+});
+
+it("retém a primeira grade após revogação durante a leitura do Guia", async () => {
+  const f = fixture();
+  const { code, secret, link } = await f.grant();
+  f.faults.onRead = () => {
+    f.events.push({
+      id: id(),
+      actor_id: null,
+      event: "revoked",
+      entity_id: link.ownerId,
+      entity_type: "owner_direct_v1",
+      created_at: new Date().toISOString(),
+    });
+  };
+  const response = await portalRequest(f.db, { action: "open", code, secret }, "31");
+  expect(response.status).toBe(401);
+  expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+  expect(await response.text()).toBe("");
+});
+
+function propertyCommand(f: ReturnType<typeof fixture>) {
+  return {
+    action: "property" as const,
+    implementationId: f.project.id,
+    expectedPropertyId: f.project.core_property_id,
+  };
+}
+
+it("atalho exige o par da ficha e a autorização do imóvel, sem criar ou recuperar um link de outro imóvel", async () => {
+  const f = fixture();
+  const cmd = propertyCommand(f);
+  expect(await f.run(cmd)).toEqual({ status: "pending", ref: f.units[0]!.code });
+  expect(f.writes).toHaveLength(0);
+  await f.grant(1);
+  expect(await f.run(cmd)).toEqual({ status: "pending", ref: f.units[0]!.code });
+  const first = await f.grant();
+  const count = f.writes.length;
+  for (const role of ["admin", "super_admin"]) {
+    f.profile.role = role;
+    expect(await f.run(cmd)).toEqual({
+      status: "linked",
+      code: first.code,
+      secret: first.secret,
+      expiresAt: first.expiresAt,
+    });
+  }
+  for (const bad of [
+    { ...cmd, implementationId: id() },
+    { ...cmd, expectedPropertyId: f.units[1]!.id },
+  ])
+    expect(await f.run(bad)).toEqual({ status: "blocked" });
+  for (const injected of [
+    { role: "admin" },
+    { ownerId: f.owners[1]!.id },
+    { secret: first.secret },
+  ])
+    expect(assignmentCommand.safeParse({ ...cmd, ...injected }).success).toBe(false);
+  for (const role of ["commercial", "finance", "operations", "viewer", "", "anon"]) {
+    f.profile.role = role;
+    expect(await f.run(cmd)).toEqual({ status: "denied" });
+  }
+  f.profile.role = "admin";
+  f.profile.active = false;
+  expect(await f.run(cmd)).toEqual({ status: "denied" });
+  expect(f.writes).toHaveLength(count);
+  expect(f.reads).toHaveLength(0);
+});
+
+it("atalho rejeita titular divergente, vínculos retidos e mudança durante a leitura", async () => {
+  const f = fixture();
+  const cmd = propertyCommand(f);
+  await f.grant();
+  const original = f.project.code;
+  for (const code of ["IMP-00015", "IMP-00023", "IMP-00024", "IMP-00007"]) {
+    f.project.code = code;
+    expect(await f.run(cmd)).toEqual({ status: "blocked" });
+  }
+  f.project.code = original;
+  f.faults.onUnit = () => {
+    f.project.owner_id = f.owners[1]!.id;
+  };
+  expect(await f.run(cmd)).toEqual({ status: "conflict" });
+  expect(await f.run(cmd)).toEqual({ status: "blocked" });
+  expect(f.writes).toHaveLength(1);
+});
+
+it("retirada impede abrir uma carteira mesmo se a pessoa tiver outro imóvel ativo", async () => {
+  const f = fixture();
+  const cmd = propertyCommand(f);
+  const a = await f.grant();
+  await f.grant(1);
+  const item = (await f.list()).items.find((i) => i.code === f.project.code)!;
+  expect(
+    await f.run({
+      action: "remove",
+      confirmed: true,
+      ref: item.ref,
+      revision: item.revision,
+      ownerId: a.link.ownerId,
+    }),
+  ).toEqual({ status: "removed" });
+  expect(await f.run(cmd)).toEqual({ status: "pending", ref: item.ref });
+  expect(f.writes).toHaveLength(3);
+});
+
+it("atalho legado exige as duas direções de titularidade oficial, sem ler reservas ou financeiro", async () => {
+  const f = fixture();
+  const subject = id();
+  const owner = f.owners[0]!;
+  owner.core_owner_id = subject;
+  owner.lifecycle_status = "ativo";
+  Object.assign(f.project, { core_owner_id: subject });
+  f.parties.push({
+    id: id(),
+    role: "proprietario",
+    owner_id: owner.id,
+    implementation_id: f.project.id,
+  });
+  f.units[0]!.owners.push({ owner_id: subject, role: "proprietario", status: "ativo" });
+  const issued = await manage(f.db, owner.id, actor, "issue");
+  if (issued.status !== "ready") throw Error("Emissão");
+  const cmd = propertyCommand(f);
+  expect(await f.run(cmd)).toEqual({ status: "blocked" });
+  const membership = {
+    property_id: f.project.core_property_id,
+    role: "proprietario",
+    status: "ativo",
+    start_date: today,
+    end_date: null,
+  };
+  f.reverse.push(membership);
+  expect(await f.run(cmd)).toMatchObject({ status: "linked", secret: issued.secret });
+  membership.role = "outro";
+  expect(await f.run(cmd)).toEqual({ status: "blocked" });
+  expect(f.reads).toEqual([]);
+  expect(f.writes).toHaveLength(1);
 });

@@ -20,6 +20,9 @@ async function isolate(context: BrowserContext, origin: string, calls: string[])
 
 async function address(page: Page, origin: string) {
   const field = page.getByLabel("Link do portal", { exact: true });
+  await expect(page.getByRole("button", { name: "Abrir portal", exact: true })).toBeVisible();
+  await expect(field).toHaveCount(0);
+  await page.getByRole("button", { name: "Gerenciar link", exact: true }).click();
   await expect(field).toBeVisible();
   await expect(field).toHaveJSProperty("readOnly", true);
   await expect(field).toHaveValue(/\/portal\/[A-Z0-9]{16}#[a-f0-9]{64}$/);
@@ -27,6 +30,8 @@ async function address(page: Page, origin: string) {
   const code = new URL(link).pathname.split("/").at(-1)!;
   expect(code).toMatch(codePattern);
   expect(link).toBe(origin + "/portal/" + code + "#" + "a".repeat(64));
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
   return { link, code };
 }
 
@@ -386,4 +391,102 @@ test("link exclusivo de calendário abre sem senha, oculta relatórios e atualiz
   expect(resumed).toBe(true);
   await expect(page.locator("body")).not.toContainText(/AB-X777|Relatórios|CPF|senha|e-mail/i);
   expect(calls).toEqual([]);
+});
+
+test("a ficha abre o calendário em nova aba em uma chamada e preserva a ficha original", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const origin = new URL(baseURL!).origin;
+  const calls: string[] = [];
+  await isolate(context, origin, calls);
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await context.addInitScript(
+    ({ id, recordsKey, now }) => {
+      localStorage.setItem(
+        recordsKey,
+        JSON.stringify([
+          {
+            id,
+            name: "Proprietária de teste",
+            phone: null,
+            email: null,
+            document: null,
+            lifecycleStatus: "ativo",
+            coreOwnerId: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ]),
+      );
+    },
+    { id, recordsKey, now },
+  );
+  const actions: string[] = [];
+  await context.route(origin + "/api/public/portal-direct", async (route) => {
+    const request = route.request();
+    const input = request.postDataJSON();
+    actions.push(input.action);
+    const ref = "c".repeat(64);
+    const today = localISODate();
+    const from = today.slice(0, 7) + "-01";
+    const next = new Date(from + "T12:00:00Z");
+    next.setUTCMonth(next.getUTCMonth() + 1);
+    const until = next.toISOString().slice(0, 10);
+    if (input.action !== "open") return route.fulfill({ status: 403 });
+    expect(input.secret).toBe("a".repeat(64));
+    expect(request.headers()["x-stayo-calendar"]).toMatch(/^(5|7|31)$/);
+    return route.fulfill({
+      json: {
+        code: input.code,
+        ttl: 1800,
+        calendarOnly: true,
+        reviewing: false,
+        reports: [],
+        properties: [{ ref, label: "AA-B101" }],
+        initialCalendar: {
+          from,
+          until,
+          properties: [
+            {
+              ref,
+              guideStatus: "ready",
+              nights: {
+                [today]: {
+                  state: "occupied",
+                  quality: "partial",
+                  arrival: null,
+                  departure: null,
+                  origin: "Airbnb",
+                  checkIn: today,
+                  checkOut: addDaysISO(today, 1),
+                },
+              },
+            },
+          ],
+        },
+      },
+    });
+  });
+  await page.goto("/proprietarios/" + id, { waitUntil: "networkidle" });
+  for (const width of [375, 390, 430, 768, 1280]) {
+    await page.setViewportSize({ width, height: 850 });
+    await expect(page.getByRole("button", { name: "Abrir portal" })).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+      true,
+    );
+  }
+  const opened = context.waitForEvent("page");
+  await page.getByRole("button", { name: "Abrir portal" }).click();
+  const portal = await opened;
+  await expect(portal.locator(".op-agenda")).toContainText("Airbnb");
+  await portal.waitForLoadState("networkidle");
+  expect(await portal.evaluate(() => window.opener === null)).toBe(true);
+  expect(new URL(portal.url()).hash).toBe("");
+  expect(actions).toEqual(["open"]);
+  expect(calls).toEqual([]);
+  expect(page.url()).toBe(origin + "/proprietarios/" + id);
+  await portal.close();
 });

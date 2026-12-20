@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { Check, Copy, ExternalLink, Link2 } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Check, Copy, ExternalLink, MoreHorizontal, UserRoundPlus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -56,7 +58,7 @@ async function requestLink(
 export function OwnerPortalAddress({
   owner,
 }: {
-  owner: Pick<OwnerRecord, "id" | "lifecycleStatus">;
+  owner: Pick<OwnerRecord, "id" | "lifecycleStatus" | "coreOwnerId">;
 }) {
   const auth = useAuthSession();
   const allowed =
@@ -85,16 +87,7 @@ export function OwnerPortalAddress({
       </div>
     );
   return (
-    <section className="admin-panel min-w-0 p-4" aria-label="Endereço do portal">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="flex items-center gap-2 text-sm font-semibold text-[var(--admin-primary)]">
-          <Link2 size={18} aria-hidden /> Portal do proprietário
-        </div>
-        <span className="text-sm text-[var(--admin-muted)]">
-          Código de cadastro{" "}
-          <strong className="font-mono tracking-wide text-[var(--admin-text)]">{code.data}</strong>
-        </span>
-      </div>
+    <section aria-label="Portal do proprietário" className="min-w-0 text-sm">
       {owner.lifecycleStatus === "inativo" ? (
         <p className="mt-2 text-sm text-[var(--admin-muted)]">
           Cadastro arquivado. O acesso por link está bloqueado.
@@ -104,6 +97,11 @@ export function OwnerPortalAddress({
           key={owner.id + ":" + auth.session?.user.id}
           ownerId={owner.id}
           code={code.data}
+          canAssign={
+            !owner.coreOwnerId &&
+            !!auth.profile?.active &&
+            ["admin", "super_admin"].includes(auth.profile.role)
+          }
         />
       ) : (
         <p role="status" className="mt-2 text-sm text-[var(--admin-muted)]">
@@ -116,7 +114,16 @@ export function OwnerPortalAddress({
   );
 }
 
-function LinkActions({ ownerId, code }: { ownerId: string; code: string }) {
+function LinkActions({
+  ownerId,
+  code,
+  canAssign,
+}: {
+  ownerId: string;
+  code: string;
+  canAssign: boolean;
+}) {
+  const [expanded, expand] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const [link, setLink] = useState<LinkState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -138,7 +145,8 @@ function LinkActions({ ownerId, code }: { ownerId: string; code: string }) {
     };
     void read();
     const refresh = () => {
-      if (document.visibilityState === "visible" && !isLocalAdminSandbox()) void read();
+      if (document.hidden) expand(false);
+      else if (!isLocalAdminSandbox()) void read();
     };
     document.addEventListener("visibilitychange", refresh);
     return () => {
@@ -147,27 +155,15 @@ function LinkActions({ ownerId, code }: { ownerId: string; code: string }) {
     };
   }, [ownerId]);
 
-  async function perform(action: "copy" | "open" | "revoke" | "retry") {
+  async function perform(action: "copy" | "issue" | "revoke" | "retry") {
     if (running.current) return;
     running.current = true;
     const id = Symbol();
     request.current = id;
     setBusy(true);
     setCopied(false);
-    // O navegador pode bloquear uma aba criada depois do await no celular.
-    let tab: Window | null = null;
     try {
-      if (action === "open") {
-        try {
-          tab = window.open("about:blank", "_blank");
-          if (tab) tab.opener = null;
-        } catch {
-          tab?.close();
-          tab = null;
-        }
-      }
-      const issue = link?.status === "empty" && (action === "copy" || action === "open");
-      let next = await requestLink(ownerId, issue ? "issue" : "status");
+      let next = await requestLink(ownerId, action === "issue" ? "issue" : "status");
       if (request.current !== id) return;
       if (action === "revoke") {
         if (next.status === "ready" && link?.status === "ready" && next.secret === link.secret) {
@@ -178,25 +174,24 @@ function LinkActions({ ownerId, code }: { ownerId: string; code: string }) {
         } else toast.info("O link mudou. Confira a situação atual antes de revogar.");
       }
       setLink(next);
-      if (action === "revoke" || action === "retry") return;
+      if (action !== "copy") {
+        expand(false);
+        if (action === "issue" && next.status === "ready") toast.success("Link criado.");
+        return;
+      }
       if (next.status !== "ready") {
         if (next.status === "empty")
           toast.info("O link anterior perdeu a validade. Gere um novo para continuar.");
         return;
       }
       const url = base + next.secret;
-      if (action === "open") {
-        if (tab && !tab.closed) tab.location.replace(url);
-        else if (!tab) window.location.assign(url);
-        tab = null;
-        return;
-      }
       try {
         await navigator.clipboard.writeText(url);
         if (request.current !== id) return;
         setCopied(true);
         toast.success("Link do portal copiado.");
       } catch {
+        expand(true);
         window.requestAnimationFrame(() => {
           if (request.current !== id) return;
           field.current?.focus();
@@ -205,7 +200,6 @@ function LinkActions({ ownerId, code }: { ownerId: string; code: string }) {
         });
       }
     } finally {
-      tab?.close();
       if (request.current === id) {
         running.current = false;
         setBusy(false);
@@ -239,82 +233,143 @@ function LinkActions({ ownerId, code }: { ownerId: string; code: string }) {
         </Button>
       </div>
     );
+  const ready = link.status === "ready";
   return (
-    <>
-      <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2">
-        {link.status === "ready" ? (
-          <Input
-            ref={field}
-            aria-label="Link do portal"
-            readOnly
-            autoComplete="off"
-            spellCheck={false}
-            value={base + link.secret}
-            onFocus={(event) => event.currentTarget.select()}
-            className="min-w-0 basis-full bg-[var(--admin-surface-subtle)] text-sm sm:flex-1"
-          />
-        ) : (
-          <p className="basis-full text-sm text-[var(--admin-muted)] sm:flex-1">
-            Ao copiar ou abrir, você gera um link válido por 90 dias.
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {ready ? (
+        <>
+          <Button
+            type="button"
+            disabled={busy}
+            className="rounded-lg bg-[#234d47] text-white hover:bg-[#183f3a]"
+            onClick={() => {
+              // A rota pública revalida o acesso no servidor antes de entregar a carteira.
+              if (Date.parse(link.expiresAt) <= Date.now()) {
+                void perform("retry");
+                toast.info("O link venceu. Confira o acesso.");
+                return;
+              }
+              window.open(base + link.secret, "_blank", "noopener,noreferrer");
+            }}
+          >
+            <ExternalLink aria-hidden /> Abrir portal
+          </Button>
+          <Button
+            type="button"
+            size="icon"
+            variant="outline"
+            title="Copiar link"
+            aria-label="Copiar link"
+            disabled={busy}
+            onClick={() => void perform("copy")}
+          >
+            {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+          </Button>
+        </>
+      ) : canAssign ? (
+        <Button asChild>
+          <Link to="/proprietarios/portal" search={{ vincular: code }}>
+            <UserRoundPlus aria-hidden /> Vincular imóvel
+          </Link>
+        </Button>
+      ) : null}
+      <Popover open={expanded} onOpenChange={expand}>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            title="Gerenciar link"
+            aria-label={ready || canAssign ? "Gerenciar link" : "Portal do proprietário"}
+            variant="outline"
+            size={ready || canAssign ? "icon" : "default"}
+          >
+            <MoreHorizontal aria-hidden />
+            {!ready && !canAssign && "Portal do proprietário"}
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="end"
+          aria-label="Acesso ao portal"
+          className="max-w-[calc(100vw-2rem)] space-y-3 rounded-xl text-sm"
+          onOpenAutoFocus={(event) => event.preventDefault()}
+        >
+          <p className="font-medium">
+            Código de cadastro <span className="block font-mono">{code}</span>
           </p>
-        )}
-        <Button
-          className="flex-1 sm:flex-none"
-          type="button"
-          disabled={busy}
-          onClick={() => void perform("copy")}
-        >
-          {copied ? <Check aria-hidden /> : <Copy aria-hidden />} Copiar link
-        </Button>
-        <Button
-          variant="outline"
-          type="button"
-          disabled={busy}
-          onClick={() => void perform("open")}
-        >
-          <ExternalLink aria-hidden /> Abrir
-        </Button>
-      </div>
-      <p className="mt-2 text-xs leading-5 text-[var(--admin-muted)]">
-        Acesso direto, sem login. O CPF só é solicitado para baixar relatórios. Compartilhe apenas
-        com o proprietário.
-      </p>
-      {link.status === "ready" && (
-        <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-[var(--admin-muted)]">
-          <span>Válido até {formatBrasiliaDateTime(link.expiresAt)}.</span>
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button
-                type="button"
-                variant="link"
-                size="sm"
-                disabled={busy}
-                className="px-0 text-destructive"
-              >
-                Revogar link
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent className="w-[calc(100%-2rem)] rounded-xl">
-              <AlertDialogHeader>
-                <AlertDialogTitle>Revogar o link do portal?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  Todas as cópias deste link deixarão de funcionar para os imóveis deste cadastro.
-                  Para voltar a compartilhar o portal, será necessário gerar outro link.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                <AlertDialogAction
-                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                  onClick={() => void perform("revoke")}
-                >
-                  Confirmar revogação
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
-        </div>
-      )}
-    </>
+          {ready ? (
+            <>
+              <Input
+                ref={field}
+                aria-label="Link do portal"
+                readOnly
+                autoComplete="off"
+                spellCheck={false}
+                value={base + link.secret}
+                onFocus={(event) => event.currentTarget.select()}
+              />
+              <p className="text-xs leading-5 text-[var(--admin-muted)]">
+                Válido até {formatBrasiliaDateTime(link.expiresAt)}. Compartilhe apenas com o
+                proprietário.
+              </p>
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    disabled={busy}
+                    className="px-0 text-destructive"
+                  >
+                    Revogar link
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent className="w-[calc(100%-2rem)] rounded-xl">
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Revogar o link do portal?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      Todas as cópias deste link deixarão de funcionar para os imóveis deste
+                      cadastro. Para voltar a compartilhar o portal, será necessário gerar outro
+                      link.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                    <AlertDialogAction
+                      className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                      onClick={() => void perform("revoke")}
+                    >
+                      Confirmar revogação
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </>
+          ) : (
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button variant="outline" disabled={busy}>
+                  Gerar link de cadastro
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Gerar link de cadastro?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    Este link dura 90 dias e usa os vínculos oficiais do cadastro.
+                    {canAssign &&
+                      " Se deseja liberar o calendário pelo ADM, cancele e use Vincular imóvel. Um link de cadastro ativo impede a vinculação manual."}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                  <AlertDialogAction onClick={() => void perform("issue")}>
+                    Gerar link
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          )}
+        </PopoverContent>
+      </Popover>
+    </div>
   );
 }
