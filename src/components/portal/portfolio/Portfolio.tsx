@@ -51,7 +51,8 @@ function PortfolioBody({
   const [day, setDay] = useState(today);
   // A seleção é só um filtro de tela sobre a projeção atual do servidor.
   // Uma publicação anterior pode existir mesmo sem imóvel em operação hoje.
-  const reportsPage = direct && !direct.calendarOnly && page === "Relatórios";
+  const showReports = direct && (!direct.calendarOnly || direct.reports.length > 0);
+  const reportsPage = showReports && page === "Relatórios";
   const choices = new Map(properties.map((p) => [p.ref, p.label]));
   if (reportsPage) {
     for (const report of direct.reports)
@@ -120,7 +121,7 @@ function PortfolioBody({
             </span>
           </div>
           <nav aria-label="Portal">
-            {(direct && !direct.calendarOnly ? directTabs : tabs).map(([label, Icon]) => (
+            {(showReports ? directTabs : tabs).map(([label, Icon]) => (
               <button
                 type="button"
                 key={label}

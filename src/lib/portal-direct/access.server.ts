@@ -25,6 +25,14 @@ const data = z.discriminatedUnion("action", [
     .strict(),
   z
     .object({
+      action: z.literal("statement"),
+      code,
+      ref: z.string().regex(/^[0-9a-f]{64}$/),
+      cpf: z.string().regex(/^\d{11}$/),
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal("download"),
       code,
       ref: z.string().regex(/^[0-9a-f]{64}$/),
@@ -123,10 +131,15 @@ export async function serveDirect(
       if (!(await stillCurrent(db, link))) return refuse(401, clear);
       return Response.json(result, { headers });
     }
-    if (input.action === "download") {
-      if (link.calendarOnly) return refuse();
+    if (input.action === "download" || input.action === "statement") {
+      if (!!link.calendarOnly !== (input.action === "statement")) return refuse();
       if (!(await permit(db, link, "download_attempt"))) return refuse(429);
-      const pdf = await directReport(db, link.ownerId, link.generation, input.ref, input.cpf);
+      const pdf =
+        input.action === "statement"
+          ? await (
+              await import("./assigned-calendar.server")
+            ).approvedStatement(db, link, input.ref, input.cpf)
+          : await directReport(db, link.ownerId, link.generation, input.ref, input.cpf);
       if (!pdf?.length) return refuse();
       if (!(await stillCurrent(db, link))) return refuse(401, clear);
       await audit(db, link, "download");

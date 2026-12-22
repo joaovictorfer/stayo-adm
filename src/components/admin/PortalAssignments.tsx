@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ExternalLink,
@@ -34,6 +34,10 @@ import type {
   AssignmentUnit,
 } from "@/lib/portal-direct/assignment-contract";
 
+import { useAuthSession } from "@/lib/auth/session";
+const PortalStatementEditor = lazy(() =>
+  import("./PortalStatementEditor").then((m) => ({ default: m.PortalStatementEditor })),
+);
 type Execute = (cmd: AssignmentCommand) => Promise<AssignmentResult>;
 const execute: Execute = (data) => manageAssignments({ data });
 const normalize = (s: string) =>
@@ -61,6 +65,21 @@ export function PortalAssignments({
   run?: Execute;
   focus?: string;
 }) {
+  const { profile, session, status } = useAuthSession();
+  const canReview =
+    status === "authenticated" &&
+    profile?.active &&
+    profile.role === "super_admin" &&
+    profile.id === session?.user.id;
+  const [editor, editStatement] = useState<{
+    propertyId: string;
+    revision: string;
+    label: string;
+    ownerName: string;
+    start: string;
+    end: string | null;
+    actor: string;
+  } | null>(null);
   const [generation, reload] = useState(0);
   const [visible, show] = useState(true);
   const [list, setList] = useState<AssignmentList | "unavailable" | "denied" | null>(null);
@@ -273,6 +292,32 @@ export function PortalAssignments({
                         </AdminStatusBadge>
                         <ChevronRight aria-hidden className="size-4 text-[var(--admin-muted)]" />
                       </button>
+                      {canReview &&
+                        person &&
+                        unit.assignment?.status === "active" &&
+                        !unit.blocked &&
+                        unit.code && (
+                          <div className="px-4 pb-3">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                editStatement({
+                                  propertyId: unit.ref,
+                                  revision: unit.revision,
+                                  label: unit.label,
+                                  ownerName: person.name,
+                                  start: unit.assignment!.start,
+                                  end: unit.assignment!.end,
+                                  actor: profile.id,
+                                })
+                              }
+                            >
+                              Revisar demonstrativo
+                            </Button>
+                          </div>
+                        )}
                     </li>
                   );
                 })}
@@ -289,6 +334,11 @@ export function PortalAssignments({
             />
           )}
         </>
+      )}
+      {canReview && editor && editor.actor === profile.id && (
+        <Suspense fallback={<p role="status">Abrindo demonstrativo…</p>}>
+          <PortalStatementEditor {...editor} onClose={() => editStatement(null)} />
+        </Suspense>
       )}
     </div>
   );

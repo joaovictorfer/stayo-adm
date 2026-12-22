@@ -25,7 +25,7 @@ function complete<T>(response: { data: T[] | null; count: number | null; error: 
   return response.data;
 }
 
-function validCpf(value: string | null): value is string {
+export function validCpf(value: string | null): value is string {
   return (
     typeof value === "string" &&
     /^(?:\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$/.test(value) &&
@@ -33,7 +33,7 @@ function validCpf(value: string | null): value is string {
   );
 }
 
-async function matchesCpf(db: Db, ownerId: string, cpf: string) {
+export async function matchesCpf(db: Db, ownerId: string, cpf: string) {
   if (!validCpf(cpf)) return false;
   // Nunca enviar o documento como filtro de URL nem delegar sua validação ao cliente.
   const { data, error } = await db
