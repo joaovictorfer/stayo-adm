@@ -8,6 +8,8 @@ import { assignmentCommand, type AssignmentCommand } from "./assignment-contract
 import { runAssignment } from "./assignment.server";
 import { manage, resolve, seal, resume } from "./link.server";
 import { serveDirect } from "./access.server";
+import { runStatement } from "./statement.server";
+import { statementCommand, type StatementCommand, type StatementState } from "./statement-contract";
 
 const today = "2026-12-20";
 const actor = crypto.randomUUID();
@@ -59,6 +61,10 @@ function fixture() {
   const parties: Row[] = [];
   const tables: Record<string, Row[]> = {
     admin_profiles: [profile],
+    payout_reservations: [],
+    implementation_contract_conditions: [],
+    property_expenses: [],
+    payout_transfers: [],
     owner_records: owners,
     implementation_projects: [project],
     implementation_owners: parties,
@@ -672,4 +678,237 @@ it("atalho legado exige as duas direções de titularidade oficial, sem ler rese
   expect(await f.run(cmd)).toEqual({ status: "blocked" });
   expect(f.reads).toEqual([]);
   expect(f.writes).toHaveLength(1);
+});
+
+async function statementFixture() {
+  const f = fixture();
+  f.profile.role = "super_admin";
+  const cpf = "52998224725";
+  Object.assign(f.owners[0]!, { lifecycle_status: "ativo", document: cpf });
+  const { code, link } = await f.grant();
+  const cookie = "__Host-stayo-direct-" + code + "=" + (await seal(link));
+  const target = {
+    propertyId: f.units[0]!.code,
+    revision: (await f.list()).items[0]!.revision,
+    month: "2026-12",
+  };
+  const run = (cmd: StatementCommand) => runStatement(f.db, f.db, actor, cmd);
+  const ready = async (cmd: StatementCommand) => {
+    const state = await run(cmd);
+    if (state.status !== "ready") throw Error(state.status);
+    return state;
+  };
+  const req = (body: object) => portalRequest(f.db, { code, ...body }, undefined, cookie);
+  const view = async () => await (await req({ action: "resume" })).json();
+  const item = {
+    id: id(),
+    kind: "earning" as const,
+    date: today,
+    amount: 91234,
+    label: "Estadia revisada",
+  };
+  const seed = () => ready({ ...target, action: "load" });
+  const save = async (version: string, amount = 91234) =>
+    ready({ ...target, version, action: "save", items: [{ ...item, amount }] });
+  const approve = async (state: Extract<StatementState, { status: "ready" }>) =>
+    ready({ ...target, version: state.version, action: "approve", itemId: item.id });
+  const release = async (state: Extract<StatementState, { status: "ready" }>) =>
+    ready({ ...target, version: state.version, action: "release", confirmed: true });
+  return { f, cpf, link, code, target, run, ready, req, view, item, seed, save, approve, release };
+}
+
+it("separa calendário, minuta cifrada, aprovação de cada linha e PDF do titular", async () => {
+  const { f, target, cpf, view, req, seed, item, run, ready, approve, release } =
+    await statementFixture();
+  const draft = await seed();
+  expect(draft.saved).toBe(false);
+  const extra = { ...item, id: id(), kind: "forecast" as const, date: "2026-12-28", amount: 12801 };
+  const saved = await ready({
+    ...target,
+    action: "save",
+    version: draft.version,
+    items: [item, extra],
+  });
+  expect(saved.approved).toEqual([]);
+  expect((await view()).reports).toEqual([]);
+  const pending = await approve(saved);
+  expect(pending.canRelease).toBe(false);
+  expect(
+    await run({ ...target, version: pending.version, action: "release", confirmed: true }),
+  ).toEqual({ status: "denied" });
+  expect(
+    await run({ ...target, version: pending.version, action: "approve", itemId: item.id }),
+  ).toEqual({ status: "conflict" });
+  const complete = await ready({
+    ...target,
+    version: pending.version,
+    action: "approve",
+    itemId: extra.id,
+  });
+  expect(complete.canRelease).toBe(true);
+  expect((await view()).reports).toEqual([]);
+  expect((await release(complete)).published).toBe(true);
+  const dto = await view();
+  expect(dto.reports).toHaveLength(1);
+  const ref = dto.reports[0].ref;
+  expect(dto.reports[0].propertyRef).toBe(dto.properties[0].ref);
+  for (const secret of [item.label, "91234", cpf]) {
+    expect(JSON.stringify(dto)).not.toContain(secret);
+    expect(
+      JSON.stringify(
+        f.events
+          .filter((row) => row["entity_type"] === "owner_statement_v1")
+          .map((row) => Object.keys(row["metadata"] as object)),
+      ),
+    ).not.toContain(secret);
+  }
+  expect((await req({ action: "download", ref, cpf })).status).toBe(403);
+  expect((await req({ action: "statement", ref, cpf: "00000000000" })).status).toBe(403);
+  expect((await req({ action: "statement", ref: "b".repeat(64), cpf })).status).toBe(403);
+  const pdf = await req({ action: "statement", ref, cpf });
+  expect(pdf.status).toBe(200);
+  expect(pdf.headers.get("cache-control")).toContain("no-store");
+  expect((await pdf.text()).slice(0, 4)).toBe("%PDF");
+  expect(f.writes.flat().every((row) => !row["actor_id"])).toBe(true);
+});
+
+it("edição reinicia aprovação e conserva a versão liberada até nova publicação", async () => {
+  const { seed, save, approve, release, view, req, cpf } = await statementFixture();
+  const saved = await save((await seed()).version);
+  const first = await release(await approve(saved));
+  const report = (await view()).reports[0];
+  const edited = await save(first.version, 125075);
+  expect(edited.approved).toEqual([]);
+  expect(edited.hasPrevious).toBe(true);
+  expect(edited.published).toBe(false);
+  expect((await view()).reports).toEqual([report]);
+  expect((await req({ action: "statement", ref: report.ref, cpf })).status).toBe(200);
+  await release(await approve(edited));
+  expect((await view()).reports[0].ref).not.toBe(report.ref);
+  expect((await req({ action: "statement", ref: report.ref, cpf })).status).toBe(403);
+});
+
+it.each(["admin", "finance", "operations", "commercial", "viewer", "anon", ""])(
+  "recusa acesso de %s à minuta antes de consultar o Guia",
+  async (role) => {
+    const { f, run, target } = await statementFixture();
+    f.profile.role = role;
+    const { guide } = f.calls;
+    expect(await run({ ...target, action: "load" })).toEqual({ status: "denied" });
+    expect(f.calls.guide).toBe(guide);
+  },
+);
+it("rejeita aprovações injetadas, versões obsoletas, período errado e recebimento futuro", async () => {
+  const { target, run, seed, item } = await statementFixture();
+  const draft = await seed();
+  const save = { ...target, version: draft.version, action: "save" as const, items: [item] };
+  expect(statementCommand.safeParse({ ...save, approved: [item.id] }).success).toBe(false);
+  expect(statementCommand.safeParse({ ...save, items: [item, item] }).success).toBe(false);
+  expect(
+    statementCommand.safeParse({ ...save, items: [{ ...item, label: "CPF 52998224725" }] }).success,
+  ).toBe(false);
+  expect(
+    statementCommand.safeParse({ ...target, version: draft.version, action: "release" }).success,
+  ).toBe(false);
+  for (const date of ["2026-12-01", "2026-12-31", "2027-01-01"]) {
+    expect(await run({ ...save, items: [{ ...item, kind: "transfer", date }] })).toEqual({
+      status: "denied",
+    });
+  }
+  const attempts = await Promise.all([run(save), run(save)]);
+  expect(attempts.map((a) => a.status).sort()).toEqual(["conflict", "ready"]);
+  expect(
+    (await run({ ...target, action: "approve", version: draft.version, itemId: item.id })).status,
+  ).toBe("conflict");
+});
+it("protege outra pessoa, troca de titular e retirada do vínculo mesmo com sessão e CPF", async () => {
+  const { f, cpf, seed, save, approve, release, view, req } = await statementFixture();
+  await release(await approve(await save((await seed()).version)));
+  const { ref } = (await view()).reports[0];
+  const other = await f.grant(1, 1);
+  const cookie = "__Host-stayo-direct-" + other.code + "=" + (await seal(other.link));
+  expect(
+    (
+      await portalRequest(
+        f.db,
+        { code: other.code, action: "statement", ref, cpf },
+        undefined,
+        cookie,
+      )
+    ).status,
+  ).toBe(403);
+  const owner = f.project.owner_id;
+  f.project.owner_id = f.owners[1]!.id;
+  expect((await req({ action: "statement", ref, cpf })).status).toBe(403);
+  f.project.owner_id = owner;
+  const row = (await f.list()).items[0]!;
+  expect(
+    (
+      await f.run({
+        action: "remove",
+        ownerId: owner,
+        revision: row.revision,
+        ref: row.ref,
+        confirmed: true,
+      })
+    ).status,
+  ).toBe("removed");
+  expect((await req({ action: "statement", ref, cpf })).status).toBe(403);
+  expect((await view()).reports).toEqual([]);
+});
+it("não publica após troca de CPF, adulteração ou perda de uma decisão", async () => {
+  const { f, cpf, seed, save, approve, release, view, req } = await statementFixture();
+  await release(await approve(await save((await seed()).version)));
+  const { ref } = (await view()).reports[0];
+  Object.assign(f.owners[0]!, { document: "00000000000" });
+  expect((await req({ action: "statement", ref, cpf })).status).toBe(403);
+  Object.assign(f.owners[0]!, { document: cpf });
+  const approval = f.events.find((e) => e["event"] === "approve")!;
+  approval["metadata"] = { ...(approval["metadata"] as object), box: "x".repeat(50) };
+  expect((await req({ action: "statement", ref, cpf })).status).toBe(503);
+  f.events.splice(f.events.indexOf(approval), 1);
+  expect((await req({ action: "statement", ref, cpf })).status).toBe(503);
+  expect((await view()).properties).toHaveLength(1);
+});
+
+it("preserva pagamento dividido em revisão sem permitir aprovação ou PDF até classificar a parcela", async () => {
+  const { target, seed, ready, view, item, run } = await statementFixture();
+  const draft = await seed();
+  const extra = {
+    ...item,
+    id: id(),
+    kind: "pending" as const,
+    label: "Parcela fora da plataforma",
+  };
+  const saved = await ready({
+    ...target,
+    action: "save",
+    version: draft.version,
+    items: [item, extra],
+  });
+  const confirmed = await ready({
+    ...target,
+    action: "approve",
+    version: saved.version,
+    itemId: item.id,
+  });
+  expect(confirmed.canRelease).toBe(false);
+  expect(
+    (await run({ ...target, action: "approve", version: confirmed.version, itemId: extra.id }))
+      .status,
+  ).not.toBe("ready");
+  expect(
+    (await run({ ...target, action: "release", version: confirmed.version, confirmed: true }))
+      .status,
+  ).toBe("denied");
+  expect((await view()).reports).toEqual([]);
+  const recovered = await seed();
+  expect(recovered.items).toEqual([item, extra]);
+  const fixed = await ready({
+    ...target,
+    action: "save",
+    version: recovered.version,
+    items: [item, { ...extra, kind: "outside" }],
+  });
+  expect(fixed.approved).toEqual([]);
 });

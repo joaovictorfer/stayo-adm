@@ -390,7 +390,10 @@ function ConnectedPortfolio({
         calendarOnly: !!page.calendarOnly,
         reports: page.reports,
         download: async (ref, cpf, signal) => {
-          const res = await send({ action: "download", code, ref, cpf }, signal);
+          const res = await send(
+            { action: page.calendarOnly ? "statement" : "download", code, ref, cpf },
+            signal,
+          );
           if (res.status === 401 && !signal.aborted) expire();
           if (!res.ok) throw Error(res.status === 429 ? "limit" : "denied");
           return res.blob();
