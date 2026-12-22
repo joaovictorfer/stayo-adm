@@ -293,6 +293,10 @@ function MonthlyEditor({
 }: Props & { month: string; setMonth: (value: string) => void }) {
   const [state, setState] = useState<Ready | null>(null);
   const [failure, setFailure] = useState<Exclude<StatementState["status"], "ready"> | null>(null);
+  const failureBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (failure) failureBox.current?.scrollIntoView({ block: "nearest" });
+  }, [failure]);
   const [draft, setDraft] = useState<StatementItem[] | null>(null);
   const [editing, edit] = useState<StatementItem | "new" | null>(null);
   const [decision, ask] = useState<Decision | null>(null);
@@ -430,7 +434,11 @@ function MonthlyEditor({
           {invalidMonth && <p role="alert">Selecione um mês dentro do período autorizado.</p>}
           {busy === "load" && <p role="status">Conferindo o demonstrativo…</p>}
           {failure && (
-            <div role="alert" className="space-y-2 rounded-lg bg-amber-50 p-3 text-amber-950">
+            <div
+              ref={failureBox}
+              role="alert"
+              className="space-y-2 rounded-lg bg-amber-50 p-3 text-amber-950"
+            >
               <p>
                 {failure === "denied"
                   ? "Acesso negado. Confira o perfil e o vínculo do imóvel."

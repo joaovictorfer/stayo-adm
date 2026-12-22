@@ -41,6 +41,8 @@ const detail = providerEnvelope(
       cleaning: amount,
       channel_commission: amount,
       owner_economic_value: money,
+      real_gross: money.optional(),
+      real_channel_fee: money.optional(),
     }),
     direct_payout: z.object({
       payout_status: z.enum(["confirmed", "pending_confirmation", "not_applicable"]),
@@ -50,7 +52,17 @@ const detail = providerEnvelope(
       owner_share_calculated: money,
       owner_received_direct: money,
     }),
-    differences: z.array(z.unknown()).max(0),
+    differences: z
+      .array(
+        z.object({
+          field: z.enum(["gross", "channel_commission"]),
+          basis: z.literal("stored_vs_channel_observation"),
+          official_cents: z.number().int().positive(),
+          compared_cents: z.literal(0),
+          delta_cents: z.number().int().negative(),
+        }),
+      )
+      .max(2),
     alerts: z.array(z.string()),
   }),
 );
@@ -126,6 +138,33 @@ export async function guideEstimates(
           )
         )
           return [];
+        // O contrato compara inclusive o zero de uma observação sem origem
+        // determinada. Admitir somente a estimativa da regra, nunca uma baixa.
+        const unobserved = value.differences.length > 0;
+        if (unobserved) {
+          const fields = new Set(value.differences.map((d) => d.field));
+          if (
+            fields.size !== value.differences.length ||
+            value.financial_status !== "waiting" ||
+            value.values.owner_economic_value.origin !== "estimated" ||
+            value.values.owner_economic_value.reliability !== "pending_reconciliation" ||
+            value.differences.some((d) => {
+              const observed =
+                d.field === "gross" ? value.values.real_gross : value.values.real_channel_fee;
+              return (
+                observed?.cents !== 0 ||
+                observed.origin !== "indeterminate" ||
+                observed.reliability !== "pending_reconciliation" ||
+                d.official_cents !== value.values[d.field].cents ||
+                d.delta_cents !== -d.official_cents
+              );
+            })
+          )
+            return [];
+          warnings.add(
+            "Há valores do canal sem confirmação. Confira o extrato. As previsões não indicam pagamento.",
+          );
+        }
         const reading = readFinanceContract(value);
         const direct = value.direct_payout;
         const share = value.values.owner_economic_value;
@@ -144,6 +183,7 @@ export async function guideEstimates(
           return [];
         const received = reading.ownerReceivedDirect;
         if (
+          !unobserved &&
           airbnb &&
           value.channel?.toLowerCase() === "airbnb" &&
           date <= today &&

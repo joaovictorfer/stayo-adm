@@ -190,3 +190,53 @@ it("recusa divergência no catálogo e nega vigência inválida antes de consult
   expect(result.warnings.join()).toMatch(/indisponível/);
   expect(wire).toHaveBeenCalledTimes(1);
 });
+
+it("zero sem observação do canal mantém somente previsão, mesmo diante de indicação de split", async () => {
+  const noObservation = { ...money(0), origin: "indeterminate" };
+  const differences = [
+    {
+      field: "gross",
+      basis: "stored_vs_channel_observation",
+      official_cents: 14250,
+      compared_cents: 0,
+      delta_cents: -14250,
+    },
+    {
+      field: "channel_commission",
+      basis: "stored_vs_channel_observation",
+      official_cents: 2225,
+      compared_cents: 0,
+      delta_cents: -2225,
+    },
+  ];
+  const data = {
+    ...detail,
+    differences,
+    values: { ...detail.values, real_gross: noObservation, real_channel_fee: noObservation },
+    direct_payout: {
+      ...direct,
+      payout_status: "confirmed",
+      proven: true,
+      owner_received_direct: { ...money(7381), origin: "real", reliability: "confirmed" },
+    },
+  };
+  mock([entry], data);
+  const result = await read();
+  expect(result.warnings.join()).toContain("sem confirmação");
+  expect(statementTotals(result.items)).toMatchObject({ forecast: 7381, paid: 0, balance: 0 });
+  for (const patch of [
+    { values: { ...data.values, real_gross: { ...noObservation, origin: "real" } } },
+    { values: detail.values },
+    { financial_status: "received" },
+    { differences: [differences[0], differences[0]] },
+    ...[
+      { basis: "stored_vs_active_manual_metadata" },
+      { official_cents: 14249, delta_cents: -14249 },
+      { compared_cents: 1 },
+      { delta_cents: -1 },
+    ].map((change) => ({ differences: [{ ...differences[0], ...change }] })),
+  ]) {
+    mock([entry], { ...data, ...patch });
+    expect((await read()).items).toEqual([]);
+  }
+});
