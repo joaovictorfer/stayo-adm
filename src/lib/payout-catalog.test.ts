@@ -12,6 +12,7 @@ const p = {
 const source = { id, code: "VE-C201", name: "VÊNETO C201", status: "active" };
 it("requires both link and consistent identity even when the unit matches", () => {
   expect(payoutLinkMatches(p, source)).toBe(true);
+  expect(payoutLinkMatches(p, { ...source, code: "VE-A201" })).toBe(false);
   expect(payoutLinkMatches(p, { ...source, name: "Vêneto A201", code: "VE-A201" })).toBe(false);
   expect(
     payoutLinkMatches(

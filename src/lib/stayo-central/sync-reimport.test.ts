@@ -579,9 +579,6 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
         {
           id: projectId,
           core_property_id: propertyId,
-          nickname: "Casa teste",
-          unit: null,
-          condominium_name: null,
         },
         "2026-10",
         [{ ...remote, status: "cancelled" }],
@@ -651,9 +648,6 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
           {
             id: projectId,
             core_property_id: propertyId,
-            nickname: "Casa teste",
-            unit: null,
-            condominium_name: null,
           },
           "2026-10",
           [item],
