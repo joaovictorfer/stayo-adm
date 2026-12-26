@@ -53,10 +53,10 @@ export const prepareOwnerWorkspace = createServerFn({ method: "POST" })
     const [rows, expenses, transfers, conditions, updates, inspections, steps, cases] =
       await Promise.all([
         pages((a, b) =>
-          s
-            .from("payout_reservations")
+          (s as SupabaseClient)
+            .from("payout_statement_rows")
             .select(
-              "id,reservation_code,channel,guest_name,guest_cpf,checkin_date,checkout_date,payout_flow,gross_cents,cleaning_cents,platform_fee_cents,owner_direct_cents,missing_amounts,notes,central_reservation_id",
+              "id,reservation_code,channel,guest_name,closing_kind,checkin_date,checkout_date,payout_flow,gross_cents,cleaning_cents,platform_fee_cents,owner_direct_cents,missing_amounts,notes,central_reservation_id",
             )
             .eq("implementation_id", data.implementationId)
             .order("id")
@@ -164,7 +164,20 @@ export const prepareOwnerWorkspace = createServerFn({ method: "POST" })
         ownerMonthProjection(
           m,
           fee,
-          rows as (PayoutPdfReservation & { id: string })[],
+          rows.map((row) => ({
+            ...row,
+            // The snapshot identifier must never double as a guest document lookup key.
+            id: crypto.randomUUID(),
+            missing_amounts:
+              !row.guest_name?.trim() || /^h[óo]spede stays$/i.test(row.guest_name.trim())
+                ? [...new Set([...(row.missing_amounts ?? []), "identity_pending"])]
+                : row.missing_amounts,
+            guest_name:
+              row.closing_kind && row.closing_kind !== "note"
+                ? "Lançamento financeiro"
+                : "Hospedagem",
+            guest_cpf: null,
+          })) as (PayoutPdfReservation & { id: string })[],
           expenses,
           transfers,
         ),
@@ -291,7 +304,18 @@ export const publishOwnerWorkspace = createServerFn({ method: "POST" })
     const r = await context.supabase.rpc("admin_publish_owner_workspace", {
       p_implementation_id: data.snapshot.implementationId,
       p_hash: await hash(token),
-      p_snapshot: data.snapshot,
+      p_snapshot: {
+        ...data.snapshot,
+        months: data.snapshot.months.map((m) => ({
+          ...m,
+          reservations: m.reservations.map((r) => ({
+            ...r,
+            id: crypto.randomUUID(),
+            cpfMasked: null,
+            guestName: r.guestName === "Lançamento financeiro" ? r.guestName : "Hospedagem",
+          })),
+        })),
+      },
     });
     if (r.error) throw new Error(r.error.message);
     return { id: r.data, token };

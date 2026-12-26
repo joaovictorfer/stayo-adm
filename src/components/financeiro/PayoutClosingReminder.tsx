@@ -37,8 +37,8 @@ export function PayoutClosingReminder({
       if (!supabase) throw new Error("Indisponível");
       const [res, exp, tr, cond] = await Promise.all([
         supabase
-          .from("payout_reservations")
-          .select("*")
+          .from("payout_statement_rows")
+          .select("*", { count: "exact" })
           .in("implementation_id", ids)
           .gte("checkin_date", from)
           .lte("checkin_date", to),
@@ -59,6 +59,8 @@ export function PayoutClosingReminder({
           .in("implementation_id", ids),
       ]);
       for (const r of [res, exp, tr, cond]) if (r.error) throw r.error;
+      if (res.count == null || res.data?.length !== res.count)
+        throw new Error("Leitura incompleta dos lançamentos de repasse.");
       const fees = Object.fromEntries(
         (cond.data ?? []).map((c) => [c.implementation_id, payoutFee(c.administration_fee)]),
       );

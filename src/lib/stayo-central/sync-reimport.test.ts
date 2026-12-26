@@ -110,6 +110,7 @@ let statementOk: boolean;
 let financeOk: boolean;
 let finance404: boolean;
 let truncated: string | null;
+let adjustmentHistory: { reservation_id: string }[];
 let writeError: boolean;
 let transfers: Pick<Tables<"payout_transfers">, "competence">[];
 let tasks: Array<
@@ -170,8 +171,11 @@ function createSupabase() {
           select: () => ({
             eq: () => ({
               maybeSingle: async () => ({ data: project, error: null }),
-              not: async () => ({ data: [project], error: null }),
             }),
+            or: (filter: string) => {
+              expect(filter).toBe("operational_status.eq.operacao,status.eq.ativo");
+              return { not: async () => history(table, [project]) };
+            },
           }),
         };
       }
@@ -190,11 +194,13 @@ function createSupabase() {
             eq: (key: string, id: string) => {
               expect([key, id]).toEqual(["implementation_id", projectId]);
               const data =
-                table === "payout_transfers"
-                  ? transfers
-                  : table === "op_tasks"
-                    ? tasks
-                    : rows.filter((r) => r.implementation_id === id);
+                table === "payout_closing_items"
+                  ? adjustmentHistory
+                  : table === "payout_transfers"
+                    ? transfers
+                    : table === "op_tasks"
+                      ? tasks
+                      : rows.filter((r) => r.implementation_id === id);
               return { limit: async () => history(table, data) };
             },
           };
@@ -231,6 +237,7 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     financeOk = true;
     finance404 = false;
     truncated = null;
+    adjustmentHistory = [];
     writeError = false;
     transfers = [];
     tasks = [];
@@ -477,6 +484,23 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     expect(rows).toEqual(before);
   });
 
+  it("preserva o vínculo histórico de extras na reimportação de uma reserva cancelada", async () => {
+    await runSync();
+    const saved = structuredClone(currentRow());
+    adjustmentHistory = [{ reservation_id: saved.id }];
+    remoteItems = [{ ...remote, status: "cancelled" }];
+    expect(await runSync(true)).toMatchObject({ kept: 1, removed: 0, failed: 0 });
+    expect(rows).toMatchObject([{ ...saved, missing_amounts: [CENTRAL_CANCELLED_OR_BLOCKED] }]);
+  });
+
+  it("interrompe a rotina se a lista de imóveis chegou parcial", async () => {
+    truncated = "implementation_projects";
+    await expect(
+      runUpcomingSync({ supabase: createSupabase() }, { get: mocks.get }, "2026-10-01", 1),
+    ).rejects.toThrow(/todos os imóveis/);
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+
   it("sinaliza falha ao registrar um cancelamento protegido", async () => {
     await runSync();
     tasks = [{ payout_reservation_id: currentRow().id, status: "em_andamento" }];
@@ -522,6 +546,23 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       missing_amounts: [],
     });
     expect(isStatementExcluded(currentRow())).toBe(true);
+  });
+
+  it("reimportação integral não cobra de novo o pagamento direto confirmado", async () => {
+    await runSync();
+    currentRow().payout_flow = "platform_auto";
+    currentRow().owner_direct_cents = 70000;
+    const before = structuredClone(currentRow());
+    expect(await runSync(true)).toMatchObject({ failed: 1, preserved: 1 });
+    expect(currentRow()).toMatchObject({
+      payout_flow: "platform_auto",
+      owner_direct_cents: before.owner_direct_cents,
+      missing_amounts: ["payout_flow_pending"],
+    });
+    expect(computeStatement("2026-10", 20, rows, [], [])).toMatchObject({
+      balance: 0,
+      isFinalBalance: false,
+    });
   });
 
   it("não reativa pagamento direto confirmado com modalidade divergente", async () => {

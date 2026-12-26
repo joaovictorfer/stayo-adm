@@ -1,4 +1,4 @@
-import { competenceOf, isStatementExcluded } from "./payout-statement";
+import { isClosingItem, competenceOf, isStatementExcluded } from "./payout-statement";
 import {
   payoutPdfBalance,
   payoutPdfSplit,
@@ -13,6 +13,7 @@ export interface ConsolidatedProperty {
   id: string;
   name: string;
   code: string;
+  ownerId?: string | null;
   ownerName?: string | null;
   adminFeePercent: number | null;
   reservations: ConsolidatedReservation[];
@@ -106,7 +107,7 @@ export function buildConsolidated(
     partial,
     unresolved,
     totals: {
-      reservations: sum((s) => s.rows.length),
+      reservations: sum((s) => s.rows.filter((r) => !isClosingItem(r.reservation)).length),
       base: sum((s) => s.rows.reduce((a, r) => a + r.base, 0)),
       stayo: sum((s) => s.rows.reduce((a, r) => a + (r.stayo ?? 0), 0)),
       owner: sum((s) => s.rows.reduce((a, r) => a + (r.owner ?? 0), 0)),

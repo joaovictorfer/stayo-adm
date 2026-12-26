@@ -3,7 +3,7 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { payoutClosingSummary } from "../payout-closing";
 import { payoutFee } from "../payout-statement";
-import { isPayoutPropertyEligible } from "../payout-properties";
+import { readPayoutCatalog } from "../stayo-central/payout-catalog.functions";
 import {
   isPropertyImplementing,
   isPropertyOperating,
@@ -26,7 +26,7 @@ export const dashboardPortfolioQuery = (financeOnly: boolean) =>
         )
         .order("created_at", { ascending: false })
         .order("id");
-      if (financeOnly) query = query.eq("status", "ativo").not("core_property_id", "is", null);
+      if (financeOnly) query = query.not("core_property_id", "is", null);
       const data = await readPortfolioPages((from, to) => query.range(from, to));
       const rows = data.map((row) => {
         const operationalStatus: PropertyOperationalStatus =
@@ -38,7 +38,7 @@ export const dashboardPortfolioQuery = (financeOnly: boolean) =>
       return {
         operating: rows.filter(isPropertyOperating).length,
         implementing: rows.filter(isPropertyImplementing),
-        payout: rows.filter(isPayoutPropertyEligible),
+        payout: rows.filter((r) => !!r.core_property_id),
       };
     },
   });
@@ -54,14 +54,17 @@ export function dashboardPayoutQuery(month: string, ids: string[]) {
     enabled: ids.length > 0,
     queryKey: ["payout", "closing", month, ids, "dashboard"],
     queryFn: async () => {
+      const catalog = await readPayoutCatalog();
+      const verified = catalog.ready.map((p) => p.id).filter((id) => ids.includes(id));
+      if (!verified.length) return [];
       const [res, exp, tr, cond] = await Promise.all([
-        supabase
-          .from("payout_reservations")
+        (supabase as import("@supabase/supabase-js").SupabaseClient)
+          .from("payout_statement_rows")
           .select(
-            "implementation_id, payout_flow, checkin_date, checkout_date, guest_name, central_reservation_id, gross_cents, cleaning_cents, platform_fee_cents, owner_direct_cents, missing_amounts, notes",
+            "implementation_id, payout_flow, closing_kind, checkin_date, checkout_date, guest_name, central_reservation_id, gross_cents, cleaning_cents, platform_fee_cents, owner_direct_cents, missing_amounts, notes",
             { count: "exact" },
           )
-          .in("implementation_id", ids)
+          .in("implementation_id", verified)
           .gte("checkin_date", from)
           .lte("checkin_date", to),
         supabase
@@ -69,18 +72,18 @@ export function dashboardPayoutQuery(month: string, ids: string[]) {
           .select("implementation_id, occurred_on, amount_cents, charged_to_owner", {
             count: "exact",
           })
-          .in("implementation_id", ids)
+          .in("implementation_id", verified)
           .gte("occurred_on", from)
           .lte("occurred_on", to),
         supabase
           .from("payout_transfers")
           .select("implementation_id, competence, amount_cents", { count: "exact" })
-          .in("implementation_id", ids)
+          .in("implementation_id", verified)
           .eq("competence", month),
         supabase
           .from("implementation_contract_conditions")
           .select("implementation_id, administration_fee", { count: "exact" })
-          .in("implementation_id", ids),
+          .in("implementation_id", verified),
       ]);
       for (const result of [res, exp, tr, cond]) {
         if (result.error) throw result.error;
@@ -104,7 +107,7 @@ export function dashboardPayoutQuery(month: string, ids: string[]) {
       );
       return payoutClosingSummary(
         month,
-        ids.filter((id) => withActivity.has(id)),
+        ids.filter((id) => verified.includes(id) && withActivity.has(id)),
         fees,
         reservations,
         expenses,

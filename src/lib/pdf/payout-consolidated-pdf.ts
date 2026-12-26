@@ -6,7 +6,12 @@ import {
   type ConsolidatedEdits,
   type ConsolidatedProperty,
 } from "../payout-consolidated";
-import { payoutDeclarations, payoutPdfDocument, type PayoutPdfPalette } from "./payout-pdf";
+import {
+  payoutDeclarations,
+  payoutRowLabel,
+  payoutPdfDocument,
+  type PayoutPdfPalette,
+} from "./payout-pdf";
 import type { PayoutSignature } from "./payout-signature";
 
 export interface ConsolidatedPdfInput {
@@ -172,7 +177,7 @@ export async function generateConsolidatedPayoutPdf(
   section(input.properties.length === 1 ? "Resumo do imóvel" : "Resumo consolidado");
   for (const s of c.sections)
     line(
-      `${s.property.name} · ${s.rows.length} reserva(s) · saldo do imóvel`,
+      `${s.property.name} · ${s.rows.length} lançamento(s) · saldo do imóvel`,
       s.balance.statement.missingFeeCount || s.balance.statement.unavailableCount
         ? "A conciliar"
         : money(s.balance.statement.balance),
@@ -240,7 +245,7 @@ export async function generateConsolidatedPayoutPdf(
       s.rows.forEach((r, i) => {
         const rv = r.reservation;
         const vals = [
-          rv.guest_name,
+          payoutRowLabel(rv),
           payoutPdfDocument(rv),
           `${date(rv.checkin_date)} a ${date(rv.checkout_date)}`,
           channels[rv.channel] || "Outro",
