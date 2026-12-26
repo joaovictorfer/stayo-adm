@@ -16,9 +16,9 @@ import {
   payoutPendingLabel,
   payoutDisplayRate,
   payoutRateLabel,
-  payoutPresentation,
   payoutHasUnresolvedFlow,
 } from "../payout-presentation";
+import { reviewMonth, reviewSplit } from "../payout-review";
 import { hasPendingIdentity } from "../payout-identity";
 import type { PayoutSignature } from "./payout-signature";
 
@@ -217,9 +217,8 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   const transfers = input.transfers.filter((t) => t.competence === input.competence);
   const balance = payoutPdfBalance(input);
   const s = balance.statement;
-  const amounts = payoutPresentation(rows, input.adminFeePercent);
-  const flowPending =
-    payoutHasUnresolvedFlow(rows) || s.missingFeeCount > 0 || s.unavailableCount > 0;
+  const amounts = reviewMonth(rows, input.adminFeePercent);
+  const flowPending = amounts.unavailable || s.unavailableCount > 0;
   const displayRate = payoutDisplayRate(rows, input.adminFeePercent);
   const W = 595.28,
     H = 841.89,
@@ -459,8 +458,19 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   const table = (title: string, flow: "stayo" | "platform_auto") => {
     const selected = rows.filter((r) => r.payout_flow === flow);
     if (!selected.length) return;
-    space(90);
+    space(110);
     y += text(title, M, y, 11, heading, colors.navy, CW) + 4;
+    if (selected.some((r) => reviewSplit(r, pct).scenario))
+      y +=
+        text(
+          "Estimativa com taxa de canal zero nas reservas diretas marcadas com *. Taxa a confirmar.",
+          M,
+          y,
+          8,
+          body,
+          colors.muted,
+          CW,
+        ) + 4;
     if (flow === "platform_auto")
       y +=
         text(
@@ -478,23 +488,20 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
       so = 0,
       unknown = false;
     selected.forEach((r, i) => {
-      const split = payoutPdfSplit(r, pct);
-      const miss = r.missing_amounts?.some((k) =>
-        ["gross", "cleaning", "platform_fee"].includes(k),
-      );
-      if (miss || split.pct === null) unknown = true;
+      const split = reviewSplit(r, pct);
+      if (split.owner === null) unknown = true;
       const vals = [
         r.guest_name,
         payoutPdfDocument(r),
         `${date(r.checkin_date)} a ${date(r.checkout_date)}`,
-        channels[r.channel] || "Outro",
-        miss ? "Não informado" : money(split.base),
-        miss || split.stayo === null
+        (channels[r.channel] || "Outro") + (split.scenario ? " *" : ""),
+        split.base === null ? "A conferir" : money(split.base),
+        split.stayo === null
           ? "Não informado"
           : split.pct === displayRate
             ? money(split.stayo)
             : `${split.pct}% · ${money(split.stayo)}`,
-        miss || split.owner === null || split.pct === null
+        split.owner === null || split.pct === null
           ? "Não informado"
           : split.pct === displayRate
             ? money(split.owner)
@@ -523,7 +530,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
         ),
       );
       y += h;
-      sb += split.base;
+      sb += split.base ?? 0;
       ss += split.stayo ?? 0;
       so += split.owner ?? 0;
     });
@@ -555,15 +562,17 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
     section("Pagamentos diretos ao proprietário");
     line(
       "Valor calculado do proprietário",
-      s.missingFeeCount ? "Não informado" : money(s.autoOwnerCalculated),
+      amounts.unavailable ? "Não informado" : money(s.autoOwnerCalculated),
     );
     line(
       "Pagamento confirmado",
-      balance.autoConfirmed === null ? "Não informado" : money(balance.autoConfirmed),
+      amounts.directPending || balance.autoConfirmed === null
+        ? "A conferir"
+        : money(balance.autoConfirmed),
     );
     line(
       "Pendente de comprovação",
-      s.missingFeeCount ? "Não informado" : money(s.autoOwnerUnproven),
+      amounts.unavailable ? "Não informado" : money(s.autoOwnerUnproven),
       true,
     );
     y += 10;
@@ -600,7 +609,14 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   section("Balancete do mês");
   y += text(ownerLabel, M, y, 9, heading, colors.navy) + 6;
   rounded(M, y, CW, 48, colors.soft, 6);
-  text("Total do proprietário no mês", M + 12, y + 8, 10, heading, colors.navy);
+  text(
+    amounts.scenario ? "Total estimado do proprietário" : "Total do proprietário no mês",
+    M + 12,
+    y + 8,
+    10,
+    heading,
+    colors.navy,
+  );
   text(
     `${balance.reservationCount} ${balance.reservationCount === 1 ? "reserva" : "reservas"} · ${monthLabel}`,
     M + 12,
@@ -610,7 +626,9 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
     colors.muted,
   );
   rightAt(
-    balance.totalOwner === null ? "Não informado" : money(balance.totalOwner),
+    flowPending || amounts.directPending || balance.totalOwner === null
+      ? "A conferir"
+      : money(balance.totalOwner),
     W - M - 12,
     y + 13,
     17,
@@ -649,7 +667,9 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
     summaryWidth - 46,
   );
   text(
-    balance.airbnbReceived === null ? "Não informado" : money(balance.airbnbReceived),
+    amounts.directPending || balance.airbnbReceived === null
+      ? "A conferir"
+      : money(balance.airbnbReceived),
     M + 12,
     y + 34,
     18,
@@ -659,7 +679,9 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   );
   text(
     partial
-      ? "Saldo residual preliminar · a conciliar"
+      ? s.balance < 0
+        ? "Preliminar · a compensar"
+        : "Saldo preliminar · a conciliar"
       : s.balance < 0
         ? "Saldo residual a compensar"
         : "Saldo residual a repassar",
@@ -685,26 +707,34 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   y += 19;
   line(
     "(+) Total do proprietário nas reservas do mês",
-    balance.totalOwner === null ? "Não informado" : money(balance.totalOwner),
+    flowPending || amounts.directPending || balance.totalOwner === null
+      ? "A conferir"
+      : money(balance.totalOwner),
     true,
   );
   // Helvetica padrão usa WinAnsi, sem o sinal de menos U+2212.
   const deduction = input.assets ? "(−)" : "(-)";
   line(
     `${deduction} Pagamento direto confirmado · Airbnb`,
-    balance.airbnbReceived === null ? "Não informado" : money(balance.airbnbReceived),
+    amounts.directPending || balance.airbnbReceived === null
+      ? "A conferir"
+      : money(balance.airbnbReceived),
   );
   if (balance.hasOtherDirect)
     line(
       `${deduction} Pagamento direto confirmado · outras plataformas`,
-      balance.otherDirectReceived === null ? "Não informado" : money(balance.otherDirectReceived),
+      amounts.directPending || balance.otherDirectReceived === null
+        ? "A conferir"
+        : money(balance.otherDirectReceived),
     );
   line(`${deduction} Despesas extraordinárias do proprietário`, money(s.expenseTotal));
   rounded(M + 3, y + 10, CW - 6, 54, colors.cobalt, 6, true);
   text(
-    balance.closingAmount < 0
-      ? "= VALOR A COMPENSAR ANTES DOS PAGAMENTOS"
-      : "= VALOR APURADO ANTES DOS REPASSES STAYO",
+    flowPending
+      ? "VALOR EM APURAÇÃO"
+      : balance.closingAmount < 0
+        ? "= VALOR A COMPENSAR ANTES DOS PAGAMENTOS"
+        : "= VALOR APURADO ANTES DOS REPASSES STAYO",
     M + 15,
     y + 21,
     10,
@@ -733,7 +763,9 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   if (s.transferred > 0) line(`${deduction} Repasses STAYO já realizados`, money(s.transferred));
   line(
     partial
-      ? "= Saldo residual preliminar · a conciliar"
+      ? s.balance < 0
+        ? "= Preliminar · a compensar"
+        : "= Saldo preliminar · a conciliar"
       : s.balance < 0
         ? "= Saldo residual a compensar"
         : "= Saldo residual a repassar",

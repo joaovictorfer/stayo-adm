@@ -362,6 +362,7 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     for (const body of [
       { ...receivable(999999), reservation_id: projectId },
       { ...receivable(999999), property_id: projectId },
+      { ...receivable(999999), property: { id: projectId } },
       receivable(null),
       {},
     ]) {
@@ -847,6 +848,58 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       expect(currentRow().missing_amounts.includes("gross")).toBe(!accepted);
     },
   );
+
+  it.each(["reservation", "property", "same"] as const)(
+    "taxa zero exige observação real da mesma reserva e imóvel (%s)",
+    async (different) => {
+      await runSync();
+      const body = receivable();
+      financeBody = {
+        ...body,
+        financial_completeness: "incomplete",
+        missing_fields: ["channel_commission"],
+        field_status: { ...body.field_status, channel_commission: "unknown" },
+        values: { ...body.values, channel_commission: null },
+      };
+      const observed = {
+        ...statement,
+        reservation: { id: different === "reservation" ? projectId : reservationId },
+        property: { id: different === "property" ? projectId : propertyId },
+        finance: {
+          ...statement.finance,
+          channel_observation: { platform_fee: { origin: "real", cents: 0 } },
+        },
+      };
+      statementBody = observed;
+      await runSync(true);
+      expect(currentRow().platform_fee_cents).toBe(different === "same" ? 0 : 10000);
+      expect(currentRow().missing_amounts.includes("platform_fee")).toBe(different !== "same");
+    },
+  );
+
+  it("preserva zero manual e mantém a identidade pendente, inclusive ao reimportar", async () => {
+    await runSync();
+    const saved = currentRow();
+    saved.platform_fee_cents = 0;
+    saved.manual_amounts = ["platform_fee"];
+    saved.missing_amounts = ["identity_pending"];
+    delete statementBody.titular_guest.identity;
+    const body = receivable();
+    financeBody = {
+      ...body,
+      financial_completeness: "incomplete",
+      missing_fields: ["channel_commission"],
+      field_status: { ...body.field_status, channel_commission: "unknown" },
+      values: { ...body.values, channel_commission: null },
+    };
+    await runSync(true);
+    expect(currentRow()).toMatchObject({
+      id: saved.id,
+      manual_amounts: ["platform_fee"],
+      platform_fee_cents: 0,
+      missing_amounts: ["identity_pending"],
+    });
+  });
 
   it("adota o pagamento direto informado pelo STAYO APP sem pendência de modalidade", async () => {
     remoteItems = [{ ...remote, channel: "airbnb" }];
