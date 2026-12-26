@@ -548,6 +548,23 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     expect(isStatementExcluded(currentRow())).toBe(true);
   });
 
+  it("reimportação integral não cobra de novo o pagamento direto confirmado", async () => {
+    await runSync();
+    currentRow().payout_flow = "platform_auto";
+    currentRow().owner_direct_cents = 70000;
+    const before = structuredClone(currentRow());
+    expect(await runSync(true)).toMatchObject({ failed: 1, preserved: 1 });
+    expect(currentRow()).toMatchObject({
+      payout_flow: "platform_auto",
+      owner_direct_cents: before.owner_direct_cents,
+      missing_amounts: ["payout_flow_pending"],
+    });
+    expect(computeStatement("2026-10", 20, rows, [], [])).toMatchObject({
+      balance: 0,
+      isFinalBalance: false,
+    });
+  });
+
   it("não reativa pagamento direto confirmado com modalidade divergente", async () => {
     await runSync();
     currentRow().payout_flow = "platform_auto";

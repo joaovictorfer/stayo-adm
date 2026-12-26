@@ -433,6 +433,30 @@ export async function syncProjectMonth(
       issue("finance", "Reativação pendente de conciliação. Histórico preservado fora do cálculo.");
       continue;
     }
+    // Reimportar valores não autoriza transformar um pagamento direto
+    // confirmado numa segunda obrigação da STAYO.
+    if (
+      savedRow &&
+      hasDirectReceipt(savedRow) &&
+      (!savedRow.missing_amounts?.includes("legacy_unreconciled") ||
+        manual.includes("owner_direct")) &&
+      contract &&
+      (appFlow !== "platform_auto" || contract.ownerReceivedDirect !== savedRow.owner_direct_cents)
+    ) {
+      const review = await updateChanged(savedRow, {
+        missing_amounts: [...new Set([...(savedRow.missing_amounts ?? []), "payout_flow_pending"])],
+      });
+      totals.failed++;
+      totals.preserved++;
+      if (review === "failed")
+        issue("write", "Não foi possível registrar a divergência do pagamento direto.");
+      else
+        issue(
+          "flow",
+          "O App diverge do pagamento direto já confirmado. Concilie antes do fechamento.",
+        );
+      continue;
+    }
     const flow =
       appFlow ??
       existingRow?.payout_flow ??

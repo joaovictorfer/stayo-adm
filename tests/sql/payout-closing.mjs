@@ -79,6 +79,7 @@ set role authenticated;
   const otherBooking = "88888888-8888-4888-8888-888888888888";
   await sql(`insert into payout_reservations(id,implementation_id,channel,payout_flow,reservation_code,guest_name,checkin_date,checkout_date,gross_cents)
    values ('${otherBooking}','${project}','direta','stayo','RES-2','Teste','2026-10-11','2026-10-14',300000)`);
+  await assert.rejects(balance(), /sobrepostas/);
   await add(noShow, 0, otherBooking, "no_show", 25000, { rate: 19.99, code: "RES-2" });
   assert.equal(await balance(), 12000 + 20002);
   await add(noShow, 1, otherBooking, "no_show", 25000, { rate: 19.99, code: "RES-2", void: true });

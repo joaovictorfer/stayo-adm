@@ -63,6 +63,13 @@ export function reservationAdminPercent(
   const markers = [...r.notes.matchAll(/\[admin-pct:([^\]]*)\]/g)];
   return markers.length === 1 ? payoutFee(markers[0]?.[1]) : null;
 }
+export function administrationCents(base: number, pct: number) {
+  // A comissão em centavos deve arredondar do mesmo jeito que numeric no PostgreSQL.
+  const basisPoints = Math.round(pct * 100);
+  return basisPoints / 100 === pct && Number.isSafeInteger(base * basisPoints)
+    ? Math.round((base * basisPoints) / 10000)
+    : Math.round((base * pct) / 100);
+}
 /**
  * Bruto para divisão = só hospedagem (parte STAYO sem limpeza + parte do proprietário).
  * Limpeza e taxa da plataforma saem uma única vez; se o valor já é o repasse líquido, a taxa não é descontada de novo.
@@ -73,12 +80,7 @@ export function reservationSplit(r: StatementReservation, fallbackPercent: numbe
   const fee = feeNetted ? 0 : r.platform_fee_cents;
   const base = Math.max(0, r.gross_cents - r.cleaning_cents - fee);
   if (pct === null) return { base, stayo: null, owner: null, pct, fee };
-  // A comissão em centavos deve arredondar do mesmo jeito que numeric no PostgreSQL.
-  const basisPoints = Math.round(pct * 100);
-  const stayo =
-    basisPoints / 100 === pct && Number.isSafeInteger(base * basisPoints)
-      ? Math.round((base * basisPoints) / 10000)
-      : Math.round((base * pct) / 100);
+  const stayo = administrationCents(base, pct);
   return { base, stayo, owner: base - stayo, pct, fee };
 }
 const REASONS: Record<string, string> = {

@@ -53,6 +53,9 @@ begin
     or p_revision is null or p_item_id is null or p_date is null or p_void is null
     then raise exception 'Confira os valores e a referência'; end if;
   perform pg_advisory_xact_lock(hashtextextended(p_project::text||v_month,0));
+  if p_source is null then
+    perform pg_advisory_xact_lock(hashtextextended('closing-code:'||v_code,0));
+  end if;
   perform 1 from public.implementation_projects where id=p_project and core_property_id is not null for update;
   if not found then raise exception 'Ficha não vinculada'; end if;
   if exists(select 1 from public.payout_transfers where implementation_id=p_project and competence=v_month)
@@ -206,6 +209,13 @@ begin
   for r in select value from jsonb_array_elements(v->'reservations') loop
     if position('[statement-excluded]' in coalesce(r->>'notes',''))>0 and
       not ((r->'missing_amounts') ?| array['central_cancelled_or_blocked','receivable_unavailable']) then continue; end if;
+    if coalesce(r->>'closing_kind','note')='note' and exists(
+      select 1 from jsonb_array_elements(v->'reservations') o where o->>'id'<>r->>'id'
+      and coalesce(o->>'closing_kind','note')='note'
+      and position('[statement-excluded]' in coalesce(o->>'notes',''))=0
+      and (o->>'checkin_date')::date<(r->>'checkout_date')::date
+      and (r->>'checkin_date')::date<(o->>'checkout_date')::date
+    ) then raise exception 'Concilie as reservas sobrepostas'; end if;
     if jsonb_array_length(r->'missing_amounts')>0 or
       lower(btrim(coalesce(r->>'guest_name',''))) in ('','hóspede stays','hospede stays') or
       (r->>'payout_flow'='platform_auto' and (r->>'owner_direct_cents')::bigint<=0) or

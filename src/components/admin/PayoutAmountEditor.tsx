@@ -1,3 +1,4 @@
+import { administrationCents } from "@/lib/payout-statement";
 import { useState } from "react";
 import { Pencil, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
@@ -72,7 +73,7 @@ export function PayoutAmountEditor({
       ? null
       : pg - pc - (row.notes?.includes("[fee-netted]") ? 0 : pf);
   const stayoPart =
-    net === null || feePercent === null ? null : Math.round((net * feePercent) / 100);
+    net === null || feePercent === null ? null : administrationCents(net, feePercent);
   const brl = (c: number | null) =>
     c === null ? "—" : (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   const changed = fields.filter((f) => missing.has(f) || parsed(f) !== row[`${f}_cents` as const]);
