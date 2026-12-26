@@ -44,7 +44,7 @@ async function assertServerPayoutReady(
   if (
     (fee !== null && fee !== payoutFee(data.fee)) ||
     checked.balance !== statement.balance ||
-    checked.balance !== rpcBasis.balance
+    (data.closing_version !== 2 && checked.balance !== rpcBasis.balance)
   ) {
     throw new Error(
       "O valor do Pix diverge do fechamento. Confira a taxa e as exceções por reserva.",

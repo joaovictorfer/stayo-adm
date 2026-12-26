@@ -1,6 +1,8 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import {
+  isClosingItem,
+  countStays,
   computeStatement,
   competenceOf,
   isPayoutUnavailable,
@@ -100,7 +102,11 @@ export function payoutPdfCpf(value: string | null, foreignDocument?: string | nu
   return foreignDocument ? `Doc. estrangeiro ${foreignDocument}` : "Não informado";
 }
 /** A retained document is not proof of the current titular while identity is pending. */
+export function payoutRowLabel(row: PayoutPdfReservation) {
+  return [row.guest_name, row.closing_note].filter(Boolean).join(" · ");
+}
 export function payoutPdfDocument(row: PayoutPdfReservation) {
+  if (isClosingItem(row)) return "—";
   return hasPendingIdentity(row)
     ? "Identidade pendente"
     : payoutPdfCpf(row.guest_cpf, row.guest_document);
@@ -157,7 +163,7 @@ export function payoutPdfBalance(
       : reservations.reduce((sum, r) => sum + r.owner_direct_cents, 0);
   const directReceived = received(direct);
   return {
-    reservationCount: rows.length,
+    reservationCount: countStays(rows),
     totalReservations: rows.reduce(
       (sum, r) => sum + payoutPdfSplit(r, input.adminFeePercent).base,
       0,
@@ -484,9 +490,11 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
       );
       if (miss || split.pct === null) unknown = true;
       const vals = [
-        r.guest_name,
+        payoutRowLabel(r),
         payoutPdfDocument(r),
-        `${date(r.checkin_date)} a ${date(r.checkout_date)}`,
+        isClosingItem(r)
+          ? date(r.checkin_date)
+          : `${date(r.checkin_date)} a ${date(r.checkout_date)}`,
         channels[r.channel] || "Outro",
         miss ? "Não informado" : money(split.base),
         miss || split.stayo === null
@@ -504,7 +512,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
         Math.max(
           ...vals.map((v, k) => {
             const c = cols[k]!;
-            return wrap(v, 8, body, c.w).length * 11;
+            return wrap(v, 8, k === 0 || k >= 4 ? heading : body, c.w).length * 12;
           }),
         ) + 10;
       if (y + h > H - 70) {
@@ -530,7 +538,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
     space(34);
     rounded(M, y + 2, CW, 26, colors.navy, 4);
     text(
-      `TOTAL · ${selected.length} ${selected.length === 1 ? "reserva" : "reservas"}`,
+      `TOTAL · ${selected.length} ${selected.length === 1 ? "lançamento" : "lançamentos"}`,
       M + 6,
       y + 10,
       8,

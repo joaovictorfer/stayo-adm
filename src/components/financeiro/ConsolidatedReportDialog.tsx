@@ -111,8 +111,8 @@ export function ConsolidatedReportDialog({
       const ownerIds = selected.map((p) => p.owner_id).filter((x): x is string => !!x);
       const [res, exp, tr, cond, own] = await Promise.all([
         c
-          .from("payout_reservations")
-          .select("*")
+          .from("payout_statement_rows")
+          .select("*", { count: "exact" })
           .in("implementation_id", ids)
           .gte("checkin_date", from)
           .lte("checkin_date", to)
@@ -134,6 +134,8 @@ export function ConsolidatedReportDialog({
           : Promise.resolve({ data: [] as { id: string; name: string }[], error: null }),
       ]);
       for (const r of [res, exp, tr, cond, own]) if (r.error) throw r.error;
+      if (res.count == null || res.data?.length !== res.count)
+        throw new Error("Leitura incompleta dos lançamentos de repasse.");
       return selected.map((p): ConsolidatedProperty => ({
         id: p.id,
         name: propertyLabel(p),

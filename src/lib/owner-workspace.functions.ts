@@ -53,10 +53,10 @@ export const prepareOwnerWorkspace = createServerFn({ method: "POST" })
     const [rows, expenses, transfers, conditions, updates, inspections, steps, cases] =
       await Promise.all([
         pages((a, b) =>
-          s
-            .from("payout_reservations")
+          (s as SupabaseClient)
+            .from("payout_statement_rows")
             .select(
-              "id,reservation_code,channel,guest_name,guest_cpf,checkin_date,checkout_date,payout_flow,gross_cents,cleaning_cents,platform_fee_cents,owner_direct_cents,missing_amounts,notes,central_reservation_id",
+              "id,reservation_code,channel,closing_kind,checkin_date,checkout_date,payout_flow,gross_cents,cleaning_cents,platform_fee_cents,owner_direct_cents,missing_amounts,notes,central_reservation_id",
             )
             .eq("implementation_id", data.implementationId)
             .order("id")
@@ -164,7 +164,14 @@ export const prepareOwnerWorkspace = createServerFn({ method: "POST" })
         ownerMonthProjection(
           m,
           fee,
-          rows as (PayoutPdfReservation & { id: string })[],
+          rows.map((row) => ({
+            ...row,
+            guest_name:
+              row.closing_kind && row.closing_kind !== "note"
+                ? "Lançamento financeiro"
+                : "Hospedagem",
+            guest_cpf: null,
+          })) as (PayoutPdfReservation & { id: string })[],
           expenses,
           transfers,
         ),

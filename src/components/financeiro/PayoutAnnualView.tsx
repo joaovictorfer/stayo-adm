@@ -59,8 +59,8 @@ export function PayoutAnnualView({
       if (!c) throw new Error("Indisponível");
       const [res, exp, tr, cond] = await Promise.all([
         c
-          .from("payout_reservations")
-          .select("*")
+          .from("payout_statement_rows")
+          .select("*", { count: "exact" })
           .eq("implementation_id", impl)
           .gte("checkin_date", `${year}-01-01`)
           .lte("checkin_date", `${year}-12-31`)
@@ -86,6 +86,8 @@ export function PayoutAnnualView({
           .maybeSingle(),
       ]);
       for (const r of [res, exp, tr, cond]) if (r.error) throw r.error;
+      if (res.count == null || res.data?.length !== res.count)
+        throw new Error("Leitura incompleta dos lançamentos de repasse.");
       return {
         res: (res.data ?? []) as unknown as PayoutPdfReservation[],
         exp: exp.data ?? [],

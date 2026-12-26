@@ -9,6 +9,8 @@ import { IDENTITY_PENDING } from "./payout-identity";
  */
 export type PayoutFlow = "platform_auto" | "stayo";
 export interface StatementReservation {
+  closing_kind?: "extension" | "extra" | "cancellation" | "no_show" | "note" | null;
+  closing_note?: string | null;
   payout_flow: PayoutFlow;
   checkin_date: string;
   gross_cents: number;
@@ -19,6 +21,10 @@ export interface StatementReservation {
   central_reservation_id?: string | null;
   notes?: string | null;
 }
+export const isClosingItem = (r: Pick<StatementReservation, "closing_kind">) =>
+  !!r.closing_kind && r.closing_kind !== "note";
+export const countStays = (rs: StatementReservation[]) =>
+  rs.filter((r) => !isClosingItem(r)).length;
 export interface StatementExpense {
   occurred_on: string;
   amount_cents: number;
@@ -126,10 +132,11 @@ export function statementPendingRecords(
       (/^h[óo]spede stays$/i.test(r.guest_name.trim()) || !r.guest_name.trim())
     )
       reasons.push("nome e documento do hóspede a recuperar");
-    if (r.checkout_date)
+    if (r.checkout_date && !isClosingItem(r))
       for (const [j, o] of rows.entries())
         if (
           j !== i &&
+          !isClosingItem(o) &&
           !isStatementExcluded(o) &&
           o.checkout_date &&
           r.checkin_date < o.checkout_date &&
@@ -250,7 +257,8 @@ export function computeStatement(
     autoOwnerDirect,
     autoAdminFee,
     autoOwnerCalculated,
-    stayoCount: stayo.length,
+    stayoCount: countStays(stayo),
+    itemCount: stayo.length - countStays(stayo),
     stayoGross,
     platformFees,
     cleaning,

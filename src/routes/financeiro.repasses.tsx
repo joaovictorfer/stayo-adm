@@ -38,6 +38,7 @@ import { MoneyInput, MoneyCentsInput } from "@/components/ui/money-input";
 import { formatMoneyText, parseMoneyText } from "@/lib/money-input";
 import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
 import {
+  isClosingItem,
   computeStatement,
   payoutFee,
   competenceOf,
@@ -57,6 +58,7 @@ import { PayoutPropertySelection } from "@/components/financeiro/PayoutPropertyS
 import { readPayoutCatalog } from "@/lib/stayo-central/payout-catalog.functions";
 import { matchesPayoutPropertySearch } from "@/lib/payout-properties";
 import { payoutChannelGroups } from "@/lib/payout-channel-groups";
+import { PayoutItemEditor } from "@/components/financeiro/PayoutItemEditor";
 import { PayoutAmountEditor } from "@/components/admin/PayoutAmountEditor";
 import { PayoutPaymentPanel } from "@/components/admin/PayoutPaymentPanel";
 import { listPayoutReceipts } from "@/lib/api/core-client";
@@ -183,8 +185,8 @@ function Page() {
       const c = db();
       const [res, exp, tr, cond] = await Promise.all([
         c
-          .from("payout_reservations")
-          .select("*")
+          .from("payout_statement_rows")
+          .select("*", { count: "exact" })
           .eq("implementation_id", impl)
           .gte("checkin_date", from)
           .lte("checkin_date", to)
@@ -209,6 +211,8 @@ function Page() {
           .maybeSingle(),
       ]);
       for (const r of [res, exp, tr, cond]) if (r.error) throw r.error;
+      if (res.count == null || res.data?.length !== res.count)
+        throw new Error("Leitura incompleta dos lançamentos de repasse.");
       return {
         res: res.data ?? [],
         exp: exp.data ?? [],
@@ -831,8 +835,18 @@ function Page() {
               Mês com repasse registrado. Os lançamentos estão protegidos.
             </p>
           )}
-          <Section title="Reservas do mês" count={s.autoCount + s.stayoCount}>
+          <Section
+            title="Reservas do mês"
+            count={s.autoCount + s.stayoCount}
+            subtitle={
+              s.itemCount
+                ? s.itemCount + " lançamento(s) financeiro(s) em separado."
+                : "Ajuste valores, inclua extras ou acrescente uma observação antes de emitir o PDF."
+            }
+          >
             <ResTable
+              projectId={impl}
+              month={month}
               rows={(data.data.res as Res[]).filter((r) => !isStatementExcluded(r))}
               feePercent={data.data.fee}
               locked={data.data.tr.length > 0 || syncing}
@@ -841,6 +855,12 @@ function Page() {
             />
             {!data.data.tr.length && (
               <div className="payout-reservation-actions">
+                <PayoutItemEditor
+                  projectId={impl}
+                  month={month}
+                  fee={data.data.fee}
+                  onSaved={refresh}
+                />
                 <ReservationForm impl={impl} flow="stayo" month={month} onSaved={refresh} />
                 <ReservationForm impl={impl} flow="platform_auto" month={month} onSaved={refresh} />
               </div>
@@ -1119,12 +1139,16 @@ const Amount = ({ r, k, v }: { r: Res; k: string; v: number | null }) =>
     <>{brl(v)}</>
   );
 function ResTable({
+  projectId,
+  month,
   rows,
   feePercent,
   locked,
   onDelete,
   onSaved,
 }: {
+  projectId: string;
+  month: string;
   rows: Res[];
   locked: boolean;
   feePercent: number | null;
@@ -1182,7 +1206,7 @@ function ResTable({
                   </span>
                   <span className="payout-group-count">
                     {group.reservations.length}{" "}
-                    {group.reservations.length === 1 ? "reserva" : "reservas"}
+                    {group.reservations.length === 1 ? "lançamento" : "lançamentos"}
                   </span>
                 </span>
               </th>
@@ -1218,6 +1242,11 @@ function ResTable({
                   </td>
                   <td>
                     <span className="font-medium">{r.guest_name}</span>
+                    {r.closing_note && (
+                      <span className="block max-w-64 whitespace-normal break-words text-xs">
+                        {r.closing_note}
+                      </span>
+                    )}
                     <span
                       className="mt-1 block text-xs text-muted-foreground"
                       title={
@@ -1226,15 +1255,19 @@ function ResTable({
                           : "CPF completo no PDF do relatório"
                       }
                     >
-                      {hasPendingIdentity(r)
-                        ? "Identidade pendente"
-                        : !r.guest_cpf && r.guest_document
-                          ? "Documento estrangeiro"
-                          : `CPF ${maskCpf(r.guest_cpf)}`}
+                      {isClosingItem(r)
+                        ? "Lançamento financeiro"
+                        : hasPendingIdentity(r)
+                          ? "Identidade pendente"
+                          : !r.guest_cpf && r.guest_document
+                            ? "Documento estrangeiro"
+                            : `CPF ${maskCpf(r.guest_cpf)}`}
                     </span>
                   </td>
                   <td className="whitespace-nowrap">
-                    {br(r.checkin_date)} – {br(r.checkout_date)}
+                    {isClosingItem(r)
+                      ? br(r.checkin_date)
+                      : br(r.checkin_date) + " – " + br(r.checkout_date)}
                   </td>
                   <td className="text-right font-semibold whitespace-nowrap">
                     <Amount r={r} k={splitKey} v={split.base} />
@@ -1273,9 +1306,21 @@ function ResTable({
                   <td>
                     <span className="payout-reservation-actions inline-flex">
                       {!locked && (
+                        <PayoutItemEditor
+                          key={
+                            r.id + ":" + (r as Res & { closing_revision?: number }).closing_revision
+                          }
+                          projectId={projectId}
+                          month={month}
+                          fee={feePercent}
+                          row={r}
+                          onSaved={onSaved}
+                        />
+                      )}
+                      {!locked && !isClosingItem(r) && (
                         <PayoutAmountEditor row={r} onSaved={onSaved} feePercent={split.pct} />
                       )}
-                      {!locked && !r.central_reservation_id && (
+                      {!locked && !r.closing_kind && !r.central_reservation_id && (
                         <Del onClick={() => onDelete(r.id)} />
                       )}
                     </span>

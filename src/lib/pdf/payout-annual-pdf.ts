@@ -9,6 +9,7 @@ import {
 import {
   payoutDeclarations,
   payoutPdfCpf,
+  payoutRowLabel,
   payoutPdfDocument,
   payoutPdfSplit,
   type PayoutPdfReservation,
@@ -407,7 +408,7 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
     const split = payoutPdfSplit(r, pct);
     const miss = r.missing_amounts?.some((k) => ["gross", "cleaning", "platform_fee"].includes(k));
     const vals = [
-      r.guest_name,
+      payoutRowLabel(r),
       payoutPdfDocument(r),
       `${date(r.checkin_date)} a ${date(r.checkout_date)}`,
       channels[r.channel] || "Outro",
@@ -423,7 +424,10 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
           ? money(split.owner)
           : `${100 - split.pct}% · ${money(split.owner)}`,
     ];
-    const h = Math.max(...vals.map((v, k) => wrap(v, 8, body, rc[k]!.w).length * 11)) + 10;
+    const h =
+      Math.max(
+        ...vals.map((v, k) => wrap(v, 8, k === 0 || k >= 4 ? heading : body, rc[k]!.w).length * 12),
+      ) + 10;
     if (comp !== current) {
       current = comp;
       space(60 + h);
