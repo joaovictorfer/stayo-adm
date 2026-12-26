@@ -45,7 +45,7 @@ set role authenticated;
       rev,
       options.project ?? project,
       source,
-      source ? "RES-1" : "CANCEL-1",
+      options.code ?? (source ? "RES-1" : "CANCEL-1"),
       "2026-10-11",
       kind,
       kind === "extension" ? 2 : 0,
@@ -75,11 +75,21 @@ set role authenticated;
   await add(note, 0, booking, "note", 0, { note: "[statement-excluded] [admin-pct:100]" });
   assert.equal(await count(), 2);
   assert.equal(await balance(), 12000);
+  const noShow = "77777777-7777-4777-8777-777777777777";
+  const otherBooking = "88888888-8888-4888-8888-888888888888";
+  await sql(`insert into payout_reservations(id,implementation_id,channel,payout_flow,reservation_code,guest_name,checkin_date,checkout_date,gross_cents)
+   values ('${otherBooking}','${project}','direta','stayo','RES-2','Teste','2026-10-11','2026-10-14',300000)`);
+  await add(noShow, 0, otherBooking, "no_show", 25000, { rate: 19.99, code: "RES-2" });
+  assert.equal(await balance(), 12000 + 20002);
+  await add(noShow, 1, otherBooking, "no_show", 25000, { rate: 19.99, code: "RES-2", void: true });
+  await sql(
+    `update payout_reservations set notes='[statement-excluded]' where id='${otherBooking}'`,
+  );
   await add(cancel, 0, null, "cancellation", 10001, { rate: 0 });
   assert.equal(await balance(), 22001);
   await add(cancel, 1, null, "cancellation", 10001, { rate: 0, void: true });
   assert.equal(await balance(), 12000);
-  assert.equal((await first("select count(*) n from payout_reservations")).n, 1);
+  assert.equal((await first("select count(*) n from payout_reservations")).n, 2);
   await sql("set app.role='operations'");
   assert.equal(await count(), 0);
   await assert.rejects(add(id, 2, booking, "extension", 15000), /restrito/);
@@ -97,6 +107,22 @@ set role authenticated;
   );
   await assert.rejects(add(id, 2, booking, "extension", 19000), /repasse registrado/);
   await assert.rejects(sql("update payout_reservations set gross_cents=50"), /repasse registrado/);
+  await sql("set app.role='operations'");
+  await assert.rejects(
+    sql(
+      `insert into property_expenses(implementation_id,occurred_on,category,description,amount_cents) values('${project}','2026-10-12','outro','Encerrado',500)`,
+    ),
+    /repasse registrado/,
+  );
+  await sql("set app.role='finance'");
+  await sql(
+    `insert into property_expenses(implementation_id,occurred_on,category,description,amount_cents) values('${project}','2026-11-12','outro','Aberto',500)`,
+  );
+  await assert.rejects(
+    sql("update property_expenses set occurred_on='2026-10-12'"),
+    /repasse registrado/,
+  );
+  await sql("delete from property_expenses where description='Aberto'");
   console.log("OK · synthetic closing, isolation, paid months and payment basis");
 } finally {
   await db.close();

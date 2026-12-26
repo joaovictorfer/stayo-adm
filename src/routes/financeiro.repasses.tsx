@@ -193,14 +193,14 @@ function Page() {
           .order("checkin_date"),
         c
           .from("property_expenses")
-          .select("*")
+          .select("*", { count: "exact" })
           .eq("implementation_id", impl)
           .gte("occurred_on", from)
           .lte("occurred_on", to)
           .order("occurred_on"),
         c
           .from("payout_transfers")
-          .select("*")
+          .select("*", { count: "exact" })
           .eq("implementation_id", impl)
           .eq("competence", month)
           .order("paid_on"),
@@ -211,7 +211,7 @@ function Page() {
           .maybeSingle(),
       ]);
       for (const r of [res, exp, tr, cond]) if (r.error) throw r.error;
-      if (res.count == null || res.data?.length !== res.count)
+      if ([res, exp, tr].some((r) => r.count == null || r.data?.length !== r.count))
         throw new Error("Leitura incompleta dos lançamentos de repasse.");
       return {
         res: res.data ?? [],

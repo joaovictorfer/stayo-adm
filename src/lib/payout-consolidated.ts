@@ -13,6 +13,7 @@ export interface ConsolidatedProperty {
   id: string;
   name: string;
   code: string;
+  ownerId?: string | null;
   ownerName?: string | null;
   adminFeePercent: number | null;
   reservations: ConsolidatedReservation[];

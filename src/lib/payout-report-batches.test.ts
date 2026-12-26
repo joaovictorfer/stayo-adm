@@ -4,6 +4,7 @@ import type { ConsolidatedProperty } from "./payout-consolidated";
 const properties: ConsolidatedProperty[] = ["D306", "A206", "A303"].map((id) => ({
   id,
   name: id,
+  ownerId: "owner-1",
   code: id,
   adminFeePercent: 20,
   reservations: [],
@@ -16,6 +17,21 @@ describe("saída de relatórios", () => {
     expect(batches).toHaveLength(1);
     expect(batches[0]?.properties.map((p) => p.id)).toEqual(["D306", "A206", "A303"]);
   });
+  it.each(["owner-2", null])(
+    "isola lançamentos e impede PDF único com proprietário diferente ou ausente (%s)",
+    (ownerId) => {
+      const people = properties.map((p, i) => (i === 1 ? { ...p, ownerId } : p));
+      for (const format of ["separate", "unified"] as const) {
+        const batches = payoutReportBatches(
+          people,
+          { notes: "Privado", extras: [{ id: "x", label: "Taxa", cents: 50 }] },
+          format,
+        );
+        expect(batches).toHaveLength(3);
+        for (const batch of batches) expect(batch.edits).toEqual({});
+      }
+    },
+  );
   it("separado produz três documentos, um por imóvel", () => {
     expect(
       payoutReportBatches(properties, {}, "separate").map((b) => b.properties.map((p) => p.id)),

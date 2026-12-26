@@ -10,6 +10,13 @@ export function payoutReportBatches(
   edits: ConsolidatedEdits,
   format: "unified" | "separate",
 ) {
+  const owner = properties[0]?.ownerId;
+  if (properties.length > 1 && (!owner || properties.some((p) => p.ownerId !== owner))) {
+    return properties.map((property) => ({
+      properties: [property],
+      edits: {} as ConsolidatedEdits,
+    }));
+  }
   if (format === "unified") return [{ properties, edits }];
   return properties.map((property, index) => ({
     properties: [property],

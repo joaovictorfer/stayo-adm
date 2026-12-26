@@ -76,6 +76,15 @@ describe("complemento de hospedagem", () => {
       autoCount: 0,
     });
   });
+  it("arredonda meio centavo como o banco inclusive com taxa fracionária", () => {
+    const fee = {
+      ...extra,
+      closing_kind: "no_show" as const,
+      notes: "[admin-pct:19.99]",
+      gross_cents: 25000,
+    };
+    expect(computeStatement(month, 20, [fee], [], []).balance).toBe(20002);
+  });
   it("um extra não elimina a pendência de comprovação da plataforma", () => {
     const reservations = [{ ...reservation, missing_amounts: ["payout_pending"] }, extra];
     expect(() =>

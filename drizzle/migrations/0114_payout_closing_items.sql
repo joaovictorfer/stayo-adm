@@ -24,7 +24,7 @@ create index payout_closing_by_property on public.payout_closing_items(implement
 create index payout_closing_by_reservation on public.payout_closing_items(reservation_id);
 alter table public.payout_closing_items enable row level security;
 revoke all on public.payout_closing_items from public,anon,authenticated;
-grant select on public.payout_closing_items to authenticated;
+grant select on public.payout_closing_items to authenticated, service_role;
 create policy closing_finance_read on public.payout_closing_items for select to authenticated
  using(public.has_admin_role('super_admin','admin','finance'));
 
@@ -140,14 +140,16 @@ alter policy "finance admins manage payout reservations" on public.payout_reserv
  using(public.has_admin_role('super_admin','admin','finance'))
  with check(public.has_admin_role('super_admin','admin','finance'));
 
-create function public.guard_paid_payout_rows() returns trigger language plpgsql set search_path='' as $$
-declare x record; m text;
+create function public.guard_paid_payout_rows() returns trigger language plpgsql security definer set search_path='' as $$
+declare
+  x record;
+  day_field text:=case when tg_table_name='property_expenses' then 'occurred_on' else 'checkin_date' end;
 begin
   for x in select distinct project,month_key from (values
     (case when tg_op<>'INSERT' then old.implementation_id end,
-     case when tg_op<>'INSERT' then to_char(old.checkin_date,'YYYY-MM') end),
+     case when tg_op<>'INSERT' then to_char((to_jsonb(old)->>day_field)::date,'YYYY-MM') end),
     (case when tg_op<>'DELETE' then new.implementation_id end,
-     case when tg_op<>'DELETE' then to_char(new.checkin_date,'YYYY-MM') end)
+     case when tg_op<>'DELETE' then to_char((to_jsonb(new)->>day_field)::date,'YYYY-MM') end)
     ) d(project,month_key) where project is not null order by 1,2
   loop
     perform pg_advisory_xact_lock(hashtextextended(x.project::text||x.month_key,0));
@@ -155,11 +157,15 @@ begin
       then raise exception 'Mês com repasse registrado'; end if;
   end loop;
   if tg_op='DELETE' then return old; end if;
+  if tg_table_name='property_expenses' then return new; end if;
   if tg_op='UPDATE' and (old.implementation_id<>new.implementation_id or old.checkin_date<>new.checkin_date)
     and exists(select 1 from public.payout_current_items where reservation_id=old.id)
     then raise exception 'Concilie os lançamentos antes de mover a reserva'; end if;
   return new;
 end $$;
+revoke all on function public.guard_paid_payout_rows() from public, anon, authenticated;
+create trigger expense_paid_guard before insert or update or delete on public.property_expenses
+for each row execute function public.guard_paid_payout_rows();
 create trigger payout_paid_guard before insert or update or delete on public.payout_reservations
 for each row execute function public.guard_paid_payout_rows();
 
@@ -194,12 +200,15 @@ declare
   v jsonb; r jsonb; amount bigint:=0; base bigint; pct numeric; markers text[];
   request public.payout_payment_requests;
 begin
+  perform pg_advisory_xact_lock(hashtextextended(p_implementation_id::text||p_competence,0));
   v:=public.admin_payout_context(p_implementation_id,p_competence);
   if v->'recipient' is null or v->'recipient'='null'::jsonb then raise exception 'Cadastre titular e chave Pix'; end if;
   for r in select value from jsonb_array_elements(v->'reservations') loop
     if position('[statement-excluded]' in coalesce(r->>'notes',''))>0 and
       not ((r->'missing_amounts') ?| array['central_cancelled_or_blocked','receivable_unavailable']) then continue; end if;
     if jsonb_array_length(r->'missing_amounts')>0 or
+      lower(btrim(coalesce(r->>'guest_name',''))) in ('','hóspede stays','hospede stays') or
+      (r->>'payout_flow'='platform_auto' and (r->>'owner_direct_cents')::bigint<=0) or
       (r->>'central_reservation_id' is not null and position('[finance-contract:finance-v1.2.0-2026-12-08]' in coalesce(r->>'notes',''))=0)
       then raise exception 'Complete os valores financeiros e a conciliação'; end if;
     pct:=(v->>'fee')::numeric;

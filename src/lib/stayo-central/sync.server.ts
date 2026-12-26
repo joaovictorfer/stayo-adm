@@ -281,6 +281,21 @@ export async function syncProjectMonth(
       row.checkin_date.startsWith(month) &&
       !active.has(row.central_reservation_id),
   );
+  // Mesmo um item estornado mantém sua referência histórica. Uma reserva
+  // cancelada com histórico precisa de conciliação em vez de exclusão.
+  const adjustedIds = new Set(
+    inactive.length
+      ? (
+          await history<{ reservation_id: string | null }>(
+            (context.supabase as Pick<SupabaseClient, "from">)
+              .from("payout_closing_items")
+              .select("reservation_id", { count: "exact" })
+              .eq("implementation_id", proj.id)
+              .limit(1001),
+          )
+        ).map((ref) => ref.reservation_id)
+      : [],
+  );
   if (inactive.length || readings.some((reading) => reading.st !== null)) {
     const affectedMonths = new Set([month]);
     for (const { r } of readings) {
@@ -590,7 +605,7 @@ export async function syncProjectMonth(
     const remote = byId.get(row.central_reservation_id!);
     const cancelled = remote?.is_block || remote?.status === "cancelled";
     const protectedRow = hasProtectedHistory(row) || startedIds.has(row.id);
-    const adjusted = row.manual_amounts?.length > 0;
+    const adjusted = row.manual_amounts?.length > 0 || adjustedIds.has(row.id);
     if (protectedRow) {
       totals.protected++;
       if (!cancelled) continue;
@@ -648,12 +663,17 @@ export async function runUpcomingSync(
   today: string,
   months: number,
 ) {
-  const { data: projects, error } = await context.supabase
+  const {
+    data: projects,
+    count,
+    error,
+  } = await context.supabase
     .from("implementation_projects")
-    .select("id,core_property_id,nickname,unit,condominium_name")
-    .eq("operational_status", "operacao")
+    .select("id,core_property_id,nickname,unit,condominium_name", { count: "exact" })
+    .or("operational_status.eq.operacao,status.eq.ativo")
     .not("core_property_id", "is", null);
-  if (error) throw new Error("Não foi possível ler os imóveis.");
+  if (error || !projects || count !== projects.length)
+    throw new Error("Não foi possível ler todos os imóveis.");
   const total = { ...emptySyncTotals(), properties: 0, failedProperties: 0 };
   for (const proj of projects ?? []) {
     try {

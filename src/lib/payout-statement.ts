@@ -73,7 +73,12 @@ export function reservationSplit(r: StatementReservation, fallbackPercent: numbe
   const fee = feeNetted ? 0 : r.platform_fee_cents;
   const base = Math.max(0, r.gross_cents - r.cleaning_cents - fee);
   if (pct === null) return { base, stayo: null, owner: null, pct, fee };
-  const stayo = Math.round((base * pct) / 100);
+  // A comissão em centavos deve arredondar do mesmo jeito que numeric no PostgreSQL.
+  const basisPoints = Math.round(pct * 100);
+  const stayo =
+    basisPoints / 100 === pct && Number.isSafeInteger(base * basisPoints)
+      ? Math.round((base * basisPoints) / 10000)
+      : Math.round((base * pct) / 100);
   return { base, stayo, owner: base - stayo, pct, fee };
 }
 const REASONS: Record<string, string> = {
