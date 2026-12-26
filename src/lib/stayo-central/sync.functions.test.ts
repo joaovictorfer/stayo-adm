@@ -154,8 +154,7 @@ async function sync(titular: Record<string, unknown>, existing = true, statement
     data: { implementationId: projectId, month: "2026-10" },
   });
   return (existing ? writes.update : writes.insert).mock.calls[0]?.[0] as
-    | Record<string, unknown>
-    | undefined;
+    Record<string, unknown> | undefined;
 }
 
 describe("Central reservation CPF import", () => {

@@ -134,22 +134,20 @@ export function ConsolidatedReportDialog({
           : Promise.resolve({ data: [] as { id: string; name: string }[], error: null }),
       ]);
       for (const r of [res, exp, tr, cond, own]) if (r.error) throw r.error;
-      return selected.map(
-        (p): ConsolidatedProperty => ({
-          id: p.id,
-          name: propertyLabel(p),
-          code: p.code,
-          ownerName: own.data?.find((o) => o.id === p.owner_id)?.name ?? null,
-          adminFeePercent: payoutFee(
-            cond.data?.find((x) => x.implementation_id === p.id)?.administration_fee,
-          ),
-          reservations: (res.data ?? []).filter(
-            (r) => r.implementation_id === p.id,
-          ) as unknown as ConsolidatedReservation[],
-          expenses: (exp.data ?? []).filter((e) => e.implementation_id === p.id),
-          transfers: (tr.data ?? []).filter((t) => t.implementation_id === p.id),
-        }),
-      );
+      return selected.map((p): ConsolidatedProperty => ({
+        id: p.id,
+        name: propertyLabel(p),
+        code: p.code,
+        ownerName: own.data?.find((o) => o.id === p.owner_id)?.name ?? null,
+        adminFeePercent: payoutFee(
+          cond.data?.find((x) => x.implementation_id === p.id)?.administration_fee,
+        ),
+        reservations: (res.data ?? []).filter(
+          (r) => r.implementation_id === p.id,
+        ) as unknown as ConsolidatedReservation[],
+        expenses: (exp.data ?? []).filter((e) => e.implementation_id === p.id),
+        transfers: (tr.data ?? []).filter((t) => t.implementation_id === p.id),
+      }));
     },
   });
   const result = useMemo(
