@@ -15,6 +15,7 @@ vi.mock("@/integrations/supabase/auth-middleware", () => ({ requireSupabaseAuth:
 vi.mock("@/lib/property-label", () => ({
   propertyLabel: (property: { unit?: string }) => property.unit ?? "Imóvel simulado",
 }));
+vi.mock("./stayo-central/sync.server", () => ({ gate: vi.fn(), checkPayoutLink: vi.fn() }));
 vi.mock("./payout-pix", () => ({
   buildPayoutPix: vi.fn(() => "pix-simulado"),
   payoutPixReference: vi.fn(() => ({ txid: "SIMULADO", description: "SIMULADO" })),
@@ -144,7 +145,7 @@ describe("validação independente da taxa para Pix", () => {
                     amount_cents: amount,
                     created_by: "admin",
                   }
-                : { unit: "Teste" },
+                : { unit: "Teste", owner_id: "synthetic", status: "ativo" },
             error: null,
           }),
         }),

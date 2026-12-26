@@ -54,7 +54,8 @@ import {
 import { listImplementationCoverUrls } from "@/lib/api/implementation-covers";
 import { PayoutPropertyPhoto } from "@/components/admin/PayoutPropertyPicker";
 import { PayoutPropertySelection } from "@/components/financeiro/PayoutPropertySelection";
-import { isPayoutPropertyEligible, matchesPayoutPropertySearch } from "@/lib/payout-properties";
+import { readPayoutCatalog } from "@/lib/stayo-central/payout-catalog.functions";
+import { matchesPayoutPropertySearch } from "@/lib/payout-properties";
 import { payoutChannelGroups } from "@/lib/payout-channel-groups";
 import { PayoutAmountEditor } from "@/components/admin/PayoutAmountEditor";
 import { PayoutPaymentPanel } from "@/components/admin/PayoutPaymentPanel";
@@ -153,17 +154,19 @@ function Page() {
   const [period, setPeriod] = useState<"mes" | "ano">("mes");
   const [year, setYear] = useState(() => Number(previousCompetence().slice(0, 4)));
   const yearOptions = Array.from({ length: 5 }, (_, i) => new Date().getFullYear() + 1 - i);
-  const props = useQuery({
+  const readCatalog = useServerFn(readPayoutCatalog);
+  const catalog = useQuery({
     queryKey: ["payout", "props"],
-    queryFn: async () => {
-      const { data, error } = await db()
-        .from("implementation_projects")
-        .select("id, code, nickname, condominium_name, unit, owner_id, status, core_property_id")
-        .order("code");
-      if (error) throw error;
-      return data.filter(isPayoutPropertyEligible);
-    },
+    queryFn: async () => readCatalog(),
+    staleTime: 60000,
+    retry: 1,
   });
+  // An error invalidates even a cached selection. Never offer a stale beneficiary.
+  const props = {
+    data: catalog.isError ? undefined : catalog.data?.ready,
+    isPending: catalog.isPending,
+    isError: catalog.isError,
+  };
   const impl = props.data?.some((p) => p.id === chosenImpl) ? chosenImpl : "";
   const propertyIds = props.data?.map((p) => p.id) ?? [];
   const covers = useQuery({
@@ -215,7 +218,16 @@ function Page() {
       };
     },
   });
-  const refresh = () => qc.invalidateQueries({ queryKey: ["payout", impl, month] });
+  const refresh = async () => {
+    await Promise.all(
+      [
+        ["payout"],
+        ["payout-annual", impl],
+        ["payout-consolidated"],
+        ["payout-adjustments", impl],
+      ].map((queryKey) => qc.invalidateQueries({ queryKey })),
+    );
+  };
   const s = useMemo(
     () =>
       data.data
@@ -281,6 +293,8 @@ function Page() {
           if (!result.ok) throw new Error("Ficha não vinculada ao STAYO APP.");
           for (const key of [
             ["payout", impl, selectedMonth],
+            ["payout", "closing"],
+            ["payout-consolidated"],
             ["payout-annual", impl],
             ["op-movements"],
             ["op-tasks"],
@@ -360,6 +374,7 @@ function Page() {
     !!s?.unavailableCount;
   const displayAmount = (value: number | null) => (value === null ? "Não informado" : brl(value));
 
+  const syncFailed = visibleResults.some((result) => result.status === "failed");
   const selectedProperty = props.data?.find((p) => p.id === impl);
   const propertyTitle = selectedProperty ? propertyLabel(selectedProperty) : "";
   const monthTitle = new Date(`${month}-01T12:00:00Z`).toLocaleDateString("pt-BR", {
@@ -378,7 +393,7 @@ function Page() {
       reservations: data.data.res as PayoutPdfReservation[],
     });
   const runPdf = async () => {
-    if (!selectedProperty || !data.data) return;
+    if (!selectedProperty || !data.data || syncFailed) return;
     setGenerating(true);
     try {
       const snapshot = data.data;
@@ -511,7 +526,15 @@ function Page() {
               <Button
                 variant="outline"
                 className="h-11"
-                disabled={!impl || data.isFetching || generating || syncing}
+                disabled={
+                  !impl ||
+                  syncFailed ||
+                  !data.data ||
+                  data.isError ||
+                  data.isFetching ||
+                  generating ||
+                  syncing
+                }
                 onClick={runPdf}
                 title={
                   !pdfReady || !s?.isFinalBalance
@@ -531,6 +554,55 @@ function Page() {
         )}
       </div>
 
+      {!impl && !catalog.isError && catalog.data && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted-foreground">
+            {catalog.data.ready.length} de {catalog.data.activeCount} imóveis ativos no App com
+            vínculo conferido
+          </p>
+          <Button
+            variant="outline"
+            disabled={syncing || !propertyIds.length}
+            onClick={() => {
+              setReportIds(propertyIds);
+              setConsolidatedOpen(true);
+            }}
+          >
+            <RefreshCw />
+            Importar reservas de todos os imóveis
+          </Button>
+        </div>
+      )}
+      {!impl && !catalog.isError && !!catalog.data?.review.length && (
+        <details className="rounded-lg border bg-muted p-3 text-sm" open>
+          <summary className="cursor-pointer font-medium">
+            Vínculos que exigem revisão ({catalog.data.review.length})
+          </summary>
+          <ul>
+            {catalog.data.review.map((item, i) => (
+              <li key={i} className="mt-2">
+                <b>{item.label}</b> · {item.reason}{" "}
+                {canOpenProperty && item.id && (
+                  <Link
+                    className="admin-inline-link"
+                    to="/implantacao/$id"
+                    params={{ id: item.id }}
+                    search={{ secao: "imovel" }}
+                  >
+                    Conferir ficha
+                  </Link>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {selectedProperty && (selectedProperty.status !== "ativo" || !selectedProperty.owner_id) && (
+        <p role="status" className="rounded-lg border bg-muted p-3 text-sm">
+          Conferência disponível. Para pagar, confira o vínculo com o proprietário e a ativação da
+          ficha.
+        </p>
+      )}
       {canImportOwners && ownerReviews.length > 0 && (
         <details className="rounded-lg border bg-white p-3 text-sm">
           <summary className="cursor-pointer font-medium">
@@ -631,7 +703,10 @@ function Page() {
           </div>
           {props.isError ? (
             <p role="alert" className="text-sm text-destructive">
-              Não foi possível carregar os imóveis.
+              Não foi possível conferir os imóveis com o STAYO APP.{" "}
+              <Button variant="outline" onClick={() => void catalog.refetch()}>
+                Tentar novamente
+              </Button>
             </p>
           ) : props.isPending ? (
             <div className="payout-property-grid">
@@ -711,6 +786,12 @@ function Page() {
                 automaticamente. Confira a divisão direta no STAYO APP antes do fechamento.
               </p>
             )}
+          {syncFailed && (
+            <p role="alert">
+              Importação incompleta. Confira as pendências e repita a consulta antes de emitir o
+              relatório.
+            </p>
+          )}
           <div className="payout-metrics grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Metric
               tone="navy"
@@ -745,20 +826,25 @@ function Page() {
               value={displayAmount(flowPending ? null : Math.abs(s.balance))}
             />
           </div>
+          {data.data.tr.length > 0 && (
+            <p role="status" className="text-sm text-muted-foreground">
+              Mês com repasse registrado. Os lançamentos estão protegidos.
+            </p>
+          )}
           <Section title="Reservas do mês" count={s.autoCount + s.stayoCount}>
             <ResTable
               rows={(data.data.res as Res[]).filter((r) => !isStatementExcluded(r))}
               feePercent={data.data.fee}
+              locked={data.data.tr.length > 0 || syncing}
               onDelete={(id) => remove("payout_reservations", id)}
-              onSaved={() => {
-                refresh();
-                qc.invalidateQueries({ queryKey: ["payout-adjustments", impl] });
-              }}
+              onSaved={refresh}
             />
-            <div className="payout-reservation-actions">
-              <ReservationForm impl={impl} flow="stayo" month={month} onSaved={refresh} />
-              <ReservationForm impl={impl} flow="platform_auto" month={month} onSaved={refresh} />
-            </div>
+            {!data.data.tr.length && (
+              <div className="payout-reservation-actions">
+                <ReservationForm impl={impl} flow="stayo" month={month} onSaved={refresh} />
+                <ReservationForm impl={impl} flow="platform_auto" month={month} onSaved={refresh} />
+              </div>
+            )}
           </Section>
           <Section title="Despesas do mês">
             {data.data.exp.length === 0 ? (
@@ -773,12 +859,14 @@ function Page() {
                       {!e.charged_to_owner && " (por conta da STAYO)"}
                     </span>
                     <b>{brl(e.amount_cents)}</b>
-                    <Del onClick={() => remove("property_expenses", e.id)} />
+                    {!data.data?.tr.length && (
+                      <Del onClick={() => remove("property_expenses", e.id)} />
+                    )}
                   </li>
                 ))}
               </ul>
             )}
-            <ExpenseForm impl={impl} month={month} onSaved={refresh} />
+            {!data.data.tr.length && <ExpenseForm impl={impl} month={month} onSaved={refresh} />}
           </Section>
           <Section
             title="Balancete"
@@ -913,7 +1001,6 @@ function Page() {
                       Repasse em {br(t.paid_on)} · {t.method.toUpperCase()}
                     </span>
                     <b>{brl(t.amount_cents)}</b>
-                    <Del onClick={() => remove("payout_transfers", t.id)} />
                   </li>
                 ))}
               </ul>
@@ -922,7 +1009,16 @@ function Page() {
               implementationId={impl}
               competence={month}
               balance={s.balance}
-              complete={s.isFinalBalance && pdfReady}
+              key={[impl, month, s.balance, s.transferred].join("-")}
+              complete={
+                s.isFinalBalance &&
+                pdfReady &&
+                selectedProperty?.status === "ativo" &&
+                !!selectedProperty.owner_id &&
+                !syncing &&
+                !syncFailed &&
+                !data.isFetching
+              }
               pendingCount={s.pendingRecords.length}
               generating={generating}
               onDownload={runPdf}
@@ -1025,10 +1121,12 @@ const Amount = ({ r, k, v }: { r: Res; k: string; v: number | null }) =>
 function ResTable({
   rows,
   feePercent,
+  locked,
   onDelete,
   onSaved,
 }: {
   rows: Res[];
+  locked: boolean;
   feePercent: number | null;
   onDelete: (id: string) => void;
   onSaved: () => void;
@@ -1174,11 +1272,12 @@ function ResTable({
                   </td>
                   <td>
                     <span className="payout-reservation-actions inline-flex">
-                      {((r.missing_amounts?.length ?? 0) > 0 ||
-                        (r.manual_amounts?.length ?? 0) > 0) && (
+                      {!locked && (
                         <PayoutAmountEditor row={r} onSaved={onSaved} feePercent={split.pct} />
                       )}
-                      <Del onClick={() => onDelete(r.id)} />
+                      {!locked && !r.central_reservation_id && (
+                        <Del onClick={() => onDelete(r.id)} />
+                      )}
                     </span>
                   </td>
                 </tr>

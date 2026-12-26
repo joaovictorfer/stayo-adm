@@ -26,6 +26,7 @@ type Row = {
   id: string;
   reservation_code?: string | null;
   guest_name: string;
+  notes?: string | null;
   payout_flow: string;
   missing_amounts?: string[] | null;
   manual_amounts?: string[] | null;
@@ -47,11 +48,9 @@ export function PayoutAmountEditor({
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
   const missing = new Set(row.missing_amounts ?? []);
-  const editable = new Set([...(row.missing_amounts ?? []), ...(row.manual_amounts ?? [])]);
-  // Total, limpeza e taxa do canal sempre aparecem para compor o líquido; recebimento direto só quando pendente/manual.
+
   const fields: PayoutAmountField[] = ["gross", "cleaning", "platform_fee"];
-  if (row.payout_flow === "platform_auto" && editable.has("owner_direct"))
-    fields.push("owner_direct");
+  if (row.payout_flow === "platform_auto") fields.push("owner_direct");
   const initial = (): Entry =>
     Object.fromEntries(
       fields.map(
@@ -68,16 +67,25 @@ export function PayoutAmountEditor({
   const pg = parsed("gross"),
     pc = parsed("cleaning"),
     pf = parsed("platform_fee");
-  const net = pg === null || pc === null || pf === null ? null : Math.max(0, pg - pc - pf);
+  const net =
+    pg === null || pc === null || pf === null
+      ? null
+      : pg - pc - (row.notes?.includes("[fee-netted]") ? 0 : pf);
   const stayoPart =
     net === null || feePercent === null ? null : Math.round((net * feePercent) / 100);
   const brl = (c: number | null) =>
     c === null ? "—" : (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-  const step1Ok = fields.every((f) => parsed(f) !== null) && reason.trim().length >= 5;
+  const changed = fields.filter((f) => missing.has(f) || parsed(f) !== row[`${f}_cents` as const]);
+  const step1Ok =
+    changed.length > 0 &&
+    net !== null &&
+    net >= 0 &&
+    fields.every((f) => parsed(f) !== null) &&
+    reason.trim().length >= 5;
   const mismatch = fields.filter(
     (f) => (confirm[f] ?? "") !== "" && confirmParsed(f) !== parsed(f),
   );
-  const step2Ok = fields.every((f) => confirmParsed(f) !== null && confirmParsed(f) === parsed(f));
+  const step2Ok = changed.every((f) => confirmParsed(f) !== null && confirmParsed(f) === parsed(f));
 
   const reset = () => {
     setStep(1);
@@ -89,7 +97,7 @@ export function PayoutAmountEditor({
     if (busy || step !== 2 || !step1Ok || !step2Ok) return;
     const amounts: Partial<Record<PayoutAmountField, number>> = {};
     const confirmation: Partial<Record<PayoutAmountField, number>> = {};
-    for (const field of fields) {
+    for (const field of changed) {
       const amount = parsed(field);
       const repeated = confirmParsed(field);
       if (amount === null || repeated !== amount) return;
@@ -200,6 +208,9 @@ export function PayoutAmountEditor({
                 </p>
               </div>
               <label className="block text-sm">
+                {net !== null && net < 0 && (
+                  <span role="alert">As deduções ultrapassam o valor da reserva.</span>
+                )}
                 <span className="mb-1 block font-medium">Motivo da alteração</span>
                 <Input
                   maxLength={500}
@@ -211,7 +222,7 @@ export function PayoutAmountEditor({
             </div>
           ) : (
             <div className="space-y-3">
-              {fields.map((f) => (
+              {changed.map((f) => (
                 <label key={f} className="block text-sm">
                   <span className="mb-1 block font-medium">Confirme: {PAYOUT_FIELD_LABEL[f]}</span>
                   <Input

@@ -83,7 +83,7 @@ export function ConsolidatedReportDialog({
   const qc = useQueryClient();
   const [month, setMonth] = useState(initialMonth);
   const [ids, setIds] = useState<string[]>(initialIds);
-  const [format, setFormat] = useState<"unified" | "separate">("unified");
+  const [preferredFormat, setFormat] = useState<"unified" | "separate">("separate");
   const [deduction, setDeduction] = useState({ total: 0, desc: "Taxa de implantação" });
   const [saving, setSaving] = useState(false);
   const sync = useServerFn(syncCentralReservations);
@@ -99,6 +99,9 @@ export function ConsolidatedReportDialog({
   const [generating, setGenerating] = useState(false);
   const [edits, setEdits] = useState<ConsolidatedEdits>({ hidden: [], overrides: {}, extras: [] });
   const selected = properties.filter((p) => ids.includes(p.id));
+  const singleOwner =
+    !!selected[0]?.owner_id && selected.every((p) => p.owner_id === selected[0]?.owner_id);
+  const format = singleOwner ? preferredFormat : "separate";
   const data = useQuery({
     enabled: open && ids.length > 0,
     queryKey: ["payout-consolidated", [...ids].sort(), month],
@@ -131,20 +134,22 @@ export function ConsolidatedReportDialog({
           : Promise.resolve({ data: [] as { id: string; name: string }[], error: null }),
       ]);
       for (const r of [res, exp, tr, cond, own]) if (r.error) throw r.error;
-      return selected.map((p): ConsolidatedProperty => ({
-        id: p.id,
-        name: propertyLabel(p),
-        code: p.code,
-        ownerName: own.data?.find((o) => o.id === p.owner_id)?.name ?? null,
-        adminFeePercent: payoutFee(
-          cond.data?.find((x) => x.implementation_id === p.id)?.administration_fee,
-        ),
-        reservations: (res.data ?? []).filter(
-          (r) => r.implementation_id === p.id,
-        ) as unknown as ConsolidatedReservation[],
-        expenses: (exp.data ?? []).filter((e) => e.implementation_id === p.id),
-        transfers: (tr.data ?? []).filter((t) => t.implementation_id === p.id),
-      }));
+      return selected.map(
+        (p): ConsolidatedProperty => ({
+          id: p.id,
+          name: propertyLabel(p),
+          code: p.code,
+          ownerName: own.data?.find((o) => o.id === p.owner_id)?.name ?? null,
+          adminFeePercent: payoutFee(
+            cond.data?.find((x) => x.implementation_id === p.id)?.administration_fee,
+          ),
+          reservations: (res.data ?? []).filter(
+            (r) => r.implementation_id === p.id,
+          ) as unknown as ConsolidatedReservation[],
+          expenses: (exp.data ?? []).filter((e) => e.implementation_id === p.id),
+          transfers: (tr.data ?? []).filter((t) => t.implementation_id === p.id),
+        }),
+      );
     },
   });
   const result = useMemo(
@@ -212,11 +217,11 @@ export function ConsolidatedReportDialog({
     }
   };
   const generate = async () => {
-    if (!data.data) return;
+    if (!data.data || failedImports > 0 || selected.length !== ids.length) return;
     setGenerating(true);
     try {
       const { downloadConsolidatedPayoutPdf } = await import("@/lib/pdf/payout-download");
-      const batches = payoutReportBatches(data.data, edits, format);
+      const batches = payoutReportBatches(data.data, edits, singleOwner ? format : "separate");
       for (const batch of batches)
         await downloadConsolidatedPayoutPdf(
           { competence: month, ...batch },
@@ -290,7 +295,12 @@ export function ConsolidatedReportDialog({
       }
       await qc.invalidateQueries({ queryKey: ["payout-consolidated"] });
       await qc.invalidateQueries({ queryKey: ["payout", "closing"] });
-      for (const p of list) void qc.invalidateQueries({ queryKey: ["payout", p.id] });
+      for (const p of list) {
+        void qc.invalidateQueries({ queryKey: ["payout", p.id] });
+        void qc.invalidateQueries({ queryKey: ["payout-annual", p.id] });
+      }
+      for (const key of ["op-movements", "op-cleaning", "op-tasks"])
+        void qc.invalidateQueries({ queryKey: [key] });
       if (failed.length) toast.error(`Importação incompleta em: ${failed.join(", ")}.`);
       else toast.success(`Reservas importadas: ${imported} novas, ${updated} atualizadas.`);
     } finally {
@@ -685,12 +695,12 @@ export function ConsolidatedReportDialog({
             className="grid gap-2 sm:grid-cols-2"
           >
             <label className="flex items-center gap-3 rounded-md border p-3 text-sm">
-              <RadioGroupItem value="unified" />
+              <RadioGroupItem value="unified" disabled={!singleOwner} />
               <File className="size-4 text-primary" />
               <span>
                 <span className="block font-semibold">PDF unificado</span>
                 <span className="text-xs text-muted-foreground">
-                  Um documento · todos os imóveis · abatimento ao final
+                  Apenas para imóveis do mesmo proprietário confirmado
                 </span>
               </span>
             </label>
@@ -709,7 +719,15 @@ export function ConsolidatedReportDialog({
             Fechar
           </Button>
           <Button
-            disabled={!data.data || data.isFetching || data.isError || busy || !ids.length}
+            disabled={
+              !data.data ||
+              data.isFetching ||
+              data.isError ||
+              busy ||
+              !ids.length ||
+              failedImports > 0 ||
+              selected.length !== ids.length
+            }
             onClick={() => void generate()}
           >
             <FileDown />

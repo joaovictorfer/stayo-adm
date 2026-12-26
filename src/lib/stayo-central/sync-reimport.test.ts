@@ -36,6 +36,10 @@ import { hasCurrentFinanceContract } from "../finance-contract-version";
 
 const projectId = "11111111-1111-4111-8111-111111111111";
 const propertyId = "22222222-2222-4222-8222-222222222222";
+const linkedProperty = {
+  ok: true,
+  data: { data: { id: propertyId, name: "Casa teste", status: "active" } },
+};
 const reservationId = "33333333-3333-4333-8333-333333333333";
 const remote = {
   id: reservationId,
@@ -155,7 +159,13 @@ function createSupabase() {
     rpc: vi.fn(async () => ({ data: true, error: null })),
     from: vi.fn().mockImplementation((table: string) => {
       if (table === "implementation_projects") {
-        const project = { id: projectId, core_property_id: propertyId };
+        const project = {
+          id: projectId,
+          core_property_id: propertyId,
+          nickname: "Casa teste",
+          unit: null,
+          condominium_name: null,
+        };
         return {
           select: () => ({
             eq: () => ({
@@ -229,6 +239,7 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     vi.clearAllMocks();
     vi.stubEnv("STAYO_API_TOKEN", "synthetic-test-token");
     mocks.get.mockImplementation(async (path: string) => {
+      if (path.startsWith("/admin/properties/")) return linkedProperty;
       if (path.endsWith("/statement")) return { ok: statementOk, data: { data: statementBody } };
       if (path.includes("/finance/receivables/") && finance404)
         return { ok: false, kind: "not_found", status: 404 };
@@ -565,7 +576,13 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       syncProjectMonth(
         { supabase },
         { get: mocks.get },
-        { id: projectId, core_property_id: propertyId },
+        {
+          id: projectId,
+          core_property_id: propertyId,
+          nickname: "Casa teste",
+          unit: null,
+          condominium_name: null,
+        },
         "2026-10",
         [{ ...remote, status: "cancelled" }],
       ),
@@ -631,7 +648,13 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
         syncProjectMonth(
           { supabase: createSupabase() },
           { get: mocks.get },
-          { id: projectId, core_property_id: propertyId },
+          {
+            id: projectId,
+            core_property_id: propertyId,
+            nickname: "Casa teste",
+            unit: null,
+            condominium_name: null,
+          },
           "2026-10",
           [item],
         ),
@@ -693,6 +716,25 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       expect(mocks.get).not.toHaveBeenCalled();
     },
   );
+
+  it("recusa um vínculo contraditório antes de consultar reservas", async () => {
+    mocks.get.mockResolvedValueOnce({
+      ok: true,
+      data: { data: { ...linkedProperty.data.data, name: "Outra torre" } },
+    });
+    await expect(runSync()).rejects.toThrow(/vínculo/);
+    expect(rows).toHaveLength(0);
+    expect(mocks.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("não aplica valores de um recebível com property.id divergente", async () => {
+    await runSync();
+    const original = currentRow().gross_cents;
+    financeBody = Object.assign(receivable(88888), { property: { id: projectId } });
+    expect((await runSync()).failed).toBeGreaterThan(0);
+    expect(currentRow().gross_cents).toBe(original);
+    expect(currentRow().missing_amounts).toContain("inconsistent");
+  });
 
   it("importa duas vezes sem duplicar e atualiza a mesma reserva", async () => {
     expect((await runSync()).imported).toBe(1);
@@ -806,19 +848,21 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     const before = currentRow().gross_cents;
     financeOk = false;
     mocks.get.mockImplementation(async (path: string) =>
-      path.endsWith("/statement")
-        ? { ok: true, data: { data: { finance: { status: "unavailable" } } } }
-        : path.includes("/finance/")
-          ? { ok: false, kind: "unavailable" }
-          : {
-              ok: true,
-              data: {
+      path.startsWith("/admin/properties/")
+        ? linkedProperty
+        : path.endsWith("/statement")
+          ? { ok: true, data: { data: { finance: { status: "unavailable" } } } }
+          : path.includes("/finance/")
+            ? { ok: false, kind: "unavailable" }
+            : {
+                ok: true,
                 data: {
-                  items: [remote],
-                  page: { limit: 100, count: 1, next_cursor: null, has_more: false },
+                  data: {
+                    items: [remote],
+                    page: { limit: 100, count: 1, next_cursor: null, has_more: false },
+                  },
                 },
               },
-            },
     );
     await runSync();
     expect(currentRow().gross_cents).toBe(before);

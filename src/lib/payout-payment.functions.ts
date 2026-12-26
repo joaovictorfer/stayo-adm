@@ -50,6 +50,15 @@ async function assertServerPayoutReady(
       "O valor do Pix diverge do fechamento. Confira a taxa e as exceções por reserva.",
     );
   }
+  const link = await supabase
+    .from("implementation_projects")
+    .select("id,nickname,unit,condominium_name,core_property_id,owner_id,status")
+    .eq("id", implementationId)
+    .single();
+  if (link.error || !link.data?.owner_id || link.data.status !== "ativo")
+    throw new Error("Confira a ativação e o titular do imóvel.");
+  const { checkPayoutLink, gate } = await import("./stayo-central/sync.server");
+  await checkPayoutLink(await gate({ supabase }), link.data);
   return { balance: checked.balance, fee };
 }
 

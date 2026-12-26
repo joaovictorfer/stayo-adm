@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { gate, listAll, syncProjectMonth, runUpcomingSync } from "./sync.server";
+import { gate, checkPayoutLink, listAll, syncProjectMonth, runUpcomingSync } from "./sync.server";
 import { addSyncTotals, emptySyncTotals } from "./sync-support";
 import { localISODate } from "../local-date";
 import {
@@ -35,7 +35,7 @@ export const syncCentralReservations = createServerFn({ method: "POST" })
     z
       .object({
         implementationId: z.string().uuid(),
-        month: z.string().regex(/^\d{4}-\d{2}$/),
+        month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
         fresh: z.boolean().optional(),
       })
       .parse(i),
@@ -45,7 +45,7 @@ export const syncCentralReservations = createServerFn({ method: "POST" })
     const http = await gate(context);
     const { data: proj, error } = await context.supabase
       .from("implementation_projects")
-      .select("id, core_property_id")
+      .select("id,core_property_id,nickname,unit,condominium_name")
       .eq("id", data.implementationId)
       .maybeSingle();
     if (error || !proj) throw new Error("Ficha não encontrada.");
@@ -57,6 +57,7 @@ export const syncCentralReservations = createServerFn({ method: "POST" })
         updated: 0,
         found: 0,
       };
+    await checkPayoutLink(http, proj);
     return {
       ok: true as const,
       reason: null,
@@ -79,12 +80,13 @@ export const syncCentralReservationsYear = createServerFn({ method: "POST" })
     const http = await gate(context);
     const { data: proj, error } = await context.supabase
       .from("implementation_projects")
-      .select("id, core_property_id")
+      .select("id,core_property_id,nickname,unit,condominium_name")
       .eq("id", data.implementationId)
       .maybeSingle();
     if (error || !proj) throw new Error("Ficha não encontrada.");
     const total = emptySyncTotals();
     if (!proj.core_property_id) return { ok: false as const, ...total };
+    await checkPayoutLink(http, proj);
     const cache = await listAll(http, "reservations", { property_id: proj.core_property_id });
     for (let m = 1; m <= 12; m++) {
       const r = await syncProjectMonth(

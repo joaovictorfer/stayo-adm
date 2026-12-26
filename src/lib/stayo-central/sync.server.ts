@@ -1,3 +1,4 @@
+import { payoutLinkMatches } from "../payout-catalog";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
@@ -105,6 +106,18 @@ export async function listAll(
   throw new Error(
     "A lista excedeu o limite de páginas; a atualização foi interrompida sem remover registros.",
   );
+}
+
+export async function checkPayoutLink(
+  http: SyncHttp,
+  project: Parameters<typeof payoutLinkMatches>[0],
+) {
+  if (!project.core_property_id) throw new Error("Imóvel sem vínculo.");
+  const result = await http.get("/admin/properties/" + project.core_property_id, loose);
+  if (!result.ok || !payoutLinkMatches(project, result.data.data))
+    throw new Error(
+      "Não foi possível confirmar o vínculo do imóvel no APP. Confira a ficha antes de importar.",
+    );
 }
 
 const channelOf = (c: string | null | undefined) => {
@@ -339,7 +352,9 @@ export async function syncProjectMonth(
     const detail = financeResult.ok ? asFields(financeResult.data.data) : null;
     const matches =
       detail?.["reservation_id"] === r.id &&
-      (detail["property_id"] === undefined || detail["property_id"] === proj.core_property_id);
+      (detail["property_id"] === undefined || detail["property_id"] === proj.core_property_id) &&
+      (detail["property"] === undefined ||
+        asFields(detail["property"])?.["id"] === proj.core_property_id);
     const readingContract = matches ? readFinanceContract(detail) : null;
     const wasUnavailable = savedRow?.missing_amounts?.includes(RECEIVABLE_UNAVAILABLE);
     // Um 404 não distingue ausência do recebível de falha na rota. Uma resposta
@@ -559,7 +574,12 @@ export async function syncProjectMonth(
         totals.imported++;
       } else {
         totals.failed++;
-        issue("write", "Falha ao incluir a reserva; confira este registro.");
+        issue(
+          "write",
+          e.code === "23505"
+            ? "Reserva já vinculada. Confira se houve mudança de imóvel antes de fechar."
+            : "Falha ao incluir a reserva. Confira este registro.",
+        );
       }
     }
   }
@@ -630,7 +650,7 @@ export async function runUpcomingSync(
 ) {
   const { data: projects, error } = await context.supabase
     .from("implementation_projects")
-    .select("id, core_property_id")
+    .select("id,core_property_id,nickname,unit,condominium_name")
     .eq("operational_status", "operacao")
     .not("core_property_id", "is", null);
   if (error) throw new Error("Não foi possível ler os imóveis.");
@@ -638,6 +658,7 @@ export async function runUpcomingSync(
   for (const proj of projects ?? []) {
     try {
       if (!proj.core_property_id) throw new Error("Vínculo do imóvel indisponível.");
+      await checkPayoutLink(http, proj);
       const all = await listAll(http, "reservations", { property_id: proj.core_property_id });
       for (const month of monthsFrom(today, months)) {
         const r = await syncProjectMonth(context, http, proj, month, all);
