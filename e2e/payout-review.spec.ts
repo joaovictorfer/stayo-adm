@@ -1,0 +1,135 @@
+import { test, expect } from "@playwright/test";
+
+const id = "11111111-1111-4111-8111-111111111111";
+const base = {
+  implementation_id: id,
+  payout_flow: "stayo",
+  owner_direct_cents: 0,
+  manual_amounts: [],
+  central_reservation_id: "22222222-2222-4222-8222-222222222222",
+  notes: "[finance-contract:finance-v1.2.0-2026-12-08]",
+  guest_name: "Titular de teste",
+  guest_cpf: null,
+};
+
+test.use({ serviceWorkers: "block" });
+test("Repasses • revisão móvel explica a estimativa e preserva o bloqueio", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(90000);
+  const writes: string[] = [];
+  const tables = {
+    implementation_projects: [
+      {
+        id,
+        code: "IMP-TEST",
+        nickname: "Imóvel demonstração",
+        status: "ativo",
+        owner_id: id,
+        core_property_id: id,
+      },
+    ],
+    implementation_contract_conditions: { administration_fee: 20, payout_mode: "day10_report" },
+    payout_statement_rows: [
+      {
+        ...base,
+        id: "1",
+        reservation_code: "TEST-01",
+        checkin_date: "2026-12-01",
+        checkout_date: "2026-12-04",
+        channel: "direta",
+        gross_cents: 150000,
+        cleaning_cents: 10000,
+        platform_fee_cents: 0,
+        missing_amounts: ["platform_fee", "identity_pending"],
+      },
+      {
+        ...base,
+        id: "2",
+        central_reservation_id: id,
+        reservation_code: "TEST-02",
+        checkin_date: "2026-12-10",
+        checkout_date: "2026-12-14",
+        channel: "airbnb",
+        gross_cents: 320000,
+        cleaning_cents: 30000,
+        platform_fee_cents: 40000,
+        missing_amounts: [],
+      },
+    ],
+    property_expenses: [],
+    payout_transfers: [],
+  };
+  // Only replace the local test adapter. No application route, remote API or financial mutation is mocked as successful.
+  await page.route("**/*", async (route) => {
+    const request = route.request(),
+      url = new URL(request.url());
+    if (url.origin !== baseURL) return route.abort();
+    if (url.pathname === "/src/lib/stayo-central/payout-catalog.functions.ts")
+      return route.fulfill({
+        contentType: "application/javascript",
+        body: `export const readPayoutCatalog=async()=>({ready:${JSON.stringify(tables.implementation_projects)},review:[],activeCount:1});`,
+      });
+    if (url.pathname === "/src/lib/api/supabase-client.ts")
+      return route.fulfill({
+        contentType: "application/javascript",
+        body: `
+      const data=${JSON.stringify(tables)};
+      export const isSupabaseConfigured=()=>false,isLocalAdminSandbox=()=>true,getSupabasePublicBrowserClient=()=>null;
+      export const getSupabaseBrowserClient=()=>({from(table){
+        const rows=data[table]??[];
+        const q={select(){return q},eq(){return q},in(){return q},gte(){return q},lte(){return q},order(){return q},maybeSingle(){return q},
+          then(resolve){ resolve({data:rows,error:null,count:rows.length}); }};
+        return q;
+      }});
+    `,
+      });
+    if (request.method() !== "GET" || /^\/(auth|rest|api|_serverFn)\//.test(url.pathname)) {
+      if (request.method() !== "GET") writes.push(url.pathname);
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await page.setViewportSize({ width: 375, height: 850 });
+  await page.goto("/financeiro/repasses?imovel=" + id + "&mes=2026-12");
+  const monthly = page.locator(".pr-review");
+  await expect(monthly).toBeVisible({ timeout: 30000 });
+  await expect(monthly.locator(".pr-total")).toHaveText("R$ 3.120,00");
+  await expect(monthly.getByText("Em revisão", { exact: true })).toBeVisible();
+  await expect(page.getByText("Gerar Pix")).toHaveCount(0);
+  const direct = monthly.locator(".pr-row").first();
+  await expect(direct.locator("summary")).toContainText("R$ 1.120,00");
+  await expect(direct.locator("summary")).toContainText("Se a taxa for zero");
+  const widths = [320, 375, 390, 430, 768, 1280];
+  for (const expanded of [false, true]) {
+    if (expanded) {
+      await direct.locator("summary").click();
+      await monthly.getByText("Como chegamos ao valor").click();
+      await expect(direct.getByText("A conferir", { exact: true })).toBeVisible();
+      await expect(direct.getByText("Revisar valores")).toBeVisible();
+      await expect(direct.getByText("Extras e observações")).toBeVisible();
+      await expect(direct.getByRole("button", { name: /Excluir lançamento/ })).toHaveCount(0);
+    }
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 900 });
+      const over = await page.evaluate(() =>
+        [
+          document.documentElement,
+          ...document.querySelectorAll(
+            ".pr-workspace, .pr-row, .pr-share, .pr-line,.pr-period,.pr-summary,.payout-filters",
+          ),
+        ]
+          .filter((el) => el.scrollWidth > el.clientWidth + 1)
+          .map((el) => el.className),
+      );
+      expect(over, "largura " + width).toEqual([]);
+    }
+  }
+  await monthly.locator(".pr-row").last().locator("summary").click();
+  await expect(monthly.locator(".pr-row").last().getByText("Revisar valores")).toBeVisible();
+  await direct.getByText("Extras e observações").click();
+  await expect(page.getByRole("dialog").getByText("Ajustar fechamento")).toBeVisible();
+  await page.keyboard.press("Escape");
+  expect(writes).toEqual([]);
+});

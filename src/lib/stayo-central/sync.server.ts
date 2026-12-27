@@ -361,7 +361,12 @@ export async function syncProjectMonth(
         `Consulta financeira falhou (${financeResult.kind}); valores anteriores preservados quando existentes.`,
       );
     if (!st.ok || !financeResult.ok) totals.failed++;
-    const fin = st.ok ? asFields(asFields(st.data.data)?.["finance"]) : null;
+    // An observation from a different stay must never fill an absent fee, even with origin=real.
+    const statement = st.ok ? asFields(st.data.data) : null;
+    const linked =
+      asFields(statement?.["reservation"])?.["id"] === r.id &&
+      asFields(statement?.["property"])?.["id"] === proj.core_property_id;
+    const fin = linked ? asFields(statement?.["finance"]) : null;
     const has = fin && fin["status"] !== "unavailable";
     // Reimportação do zero: com as duas leituras válidas, nenhum valor anterior é reaproveitado (mantém só o id, para não soltar rotinas e checklists).
     const detail = financeResult.ok ? asFields(financeResult.data.data) : null;

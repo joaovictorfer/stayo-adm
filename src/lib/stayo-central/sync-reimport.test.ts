@@ -271,6 +271,36 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     });
   });
 
+  it("preserva a taxa zero confirmada, usa a limpeza financeira e mantém a identidade pendente em separado", async () => {
+    await runSync();
+    Object.assign(currentRow(), {
+      manual_amounts: ["platform_fee"],
+      platform_fee_cents: 0,
+      missing_amounts: ["identity_pending"],
+    });
+    statementBody.titular_guest.cpf = null;
+    statementBody.titular_guest.document = null;
+    statementBody.finance.cleaning.cents = 7500;
+    financeBody = {
+      ...receivable(),
+      field_status: { ...receivable().field_status, channel_commission: "unknown" },
+      values: { ...receivable().values, channel_commission: null },
+      financial_completeness: "incomplete",
+      missing_fields: ["channel_commission"],
+    };
+    await runSync(true);
+    expect(currentRow()).toMatchObject({
+      platform_fee_cents: 0,
+      cleaning_cents: 10000,
+      manual_amounts: ["platform_fee"],
+      missing_amounts: ["identity_pending"],
+    });
+    expect(computeStatement("2026-10", 20, rows, [], [])).toMatchObject({
+      balance: 72000,
+      isFinalBalance: false,
+      complete: true,
+    });
+  });
   it("limpar e reimportar descarta valores e classificação anteriores, mantendo o mesmo registro", async () => {
     await runSync();
     const id = currentRow().id;
@@ -380,6 +410,7 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     for (const body of [
       { ...receivable(999999), reservation_id: projectId },
       { ...receivable(999999), property_id: projectId },
+      { ...receivable(999999), property: { id: projectId } },
       receivable(null),
       {},
     ]) {
@@ -926,6 +957,58 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       expect(currentRow().missing_amounts.includes("gross")).toBe(!accepted);
     },
   );
+
+  it.each(["reservation", "property", "same"] as const)(
+    "taxa zero exige observação real da mesma reserva e imóvel (%s)",
+    async (different) => {
+      await runSync();
+      const body = receivable();
+      financeBody = {
+        ...body,
+        financial_completeness: "incomplete",
+        missing_fields: ["channel_commission"],
+        field_status: { ...body.field_status, channel_commission: "unknown" },
+        values: { ...body.values, channel_commission: null },
+      };
+      const observed = {
+        ...statement,
+        reservation: { id: different === "reservation" ? projectId : reservationId },
+        property: { id: different === "property" ? projectId : propertyId },
+        finance: {
+          ...statement.finance,
+          channel_observation: { platform_fee: { origin: "real", cents: 0 } },
+        },
+      };
+      statementBody = observed;
+      await runSync(true);
+      expect(currentRow().platform_fee_cents).toBe(different === "same" ? 0 : 10000);
+      expect(currentRow().missing_amounts.includes("platform_fee")).toBe(different !== "same");
+    },
+  );
+
+  it("preserva zero manual e mantém a identidade pendente, inclusive ao reimportar", async () => {
+    await runSync();
+    const saved = currentRow();
+    saved.platform_fee_cents = 0;
+    saved.manual_amounts = ["platform_fee"];
+    saved.missing_amounts = ["identity_pending"];
+    delete statementBody.titular_guest.identity;
+    const body = receivable();
+    financeBody = {
+      ...body,
+      financial_completeness: "incomplete",
+      missing_fields: ["channel_commission"],
+      field_status: { ...body.field_status, channel_commission: "unknown" },
+      values: { ...body.values, channel_commission: null },
+    };
+    await runSync(true);
+    expect(currentRow()).toMatchObject({
+      id: saved.id,
+      manual_amounts: ["platform_fee"],
+      platform_fee_cents: 0,
+      missing_amounts: ["identity_pending"],
+    });
+  });
 
   it("adota o pagamento direto informado pelo STAYO APP sem pendência de modalidade", async () => {
     remoteItems = [{ ...remote, channel: "airbnb" }];

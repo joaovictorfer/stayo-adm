@@ -128,6 +128,14 @@ export function statementPendingRecords(
     const reasons: string[] = [];
     if (fee !== undefined && reservationAdminPercent(r, fee) === null)
       reasons.push("taxa de administração a confirmar");
+    if (
+      fee !== undefined &&
+      r.payout_flow === "platform_auto" &&
+      r.owner_direct_cents <= 0 &&
+      (reservationSplit(r, fee).owner ?? 0) > 0 &&
+      !r.missing_amounts?.some((k) => ["payout_pending", "owner_direct"].includes(k))
+    )
+      reasons.push("pagamento direto sem comprovação");
     for (const m of r.missing_amounts ?? [])
       reasons.push(
         m.startsWith("classify:") ? "classificação da estadia a confirmar" : (REASONS[m] ?? m),

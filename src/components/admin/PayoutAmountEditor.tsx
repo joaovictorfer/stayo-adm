@@ -1,4 +1,3 @@
-import { administrationCents } from "@/lib/payout-statement";
 import { useState } from "react";
 import { Pencil, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
@@ -6,6 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { formatMoneyText, parseMoneyText } from "@/lib/money-input";
+import {
+  FEE_NETTED_MARKER,
+  reservationSplit,
+  type StatementReservation,
+} from "@/lib/payout-statement";
 import {
   Dialog,
   DialogContent,
@@ -23,18 +27,10 @@ import {
 const toCents = parseMoneyText;
 type Entry = Partial<Record<PayoutAmountField, string>>;
 
-type Row = {
+type Row = StatementReservation & {
   id: string;
   reservation_code?: string | null;
-  guest_name: string;
-  notes?: string | null;
-  payout_flow: string;
-  missing_amounts?: string[] | null;
   manual_amounts?: string[] | null;
-  gross_cents: number;
-  cleaning_cents: number;
-  platform_fee_cents: number;
-  owner_direct_cents: number;
 };
 
 export function PayoutAmountEditor({
@@ -46,12 +42,28 @@ export function PayoutAmountEditor({
   onSaved: () => void;
   feePercent: number | null;
 }) {
-  const [open, setOpen] = useState(false);
+  const [openedRevision, setOpenedRevision] = useState<string | null>(null);
   const [step, setStep] = useState<1 | 2>(1);
   const missing = new Set(row.missing_amounts ?? []);
 
+  // Total, limpeza e taxa do canal sempre aparecem para compor o líquido; recebimento direto só quando pendente/manual.
   const fields: PayoutAmountField[] = ["gross", "cleaning", "platform_fee"];
   if (row.payout_flow === "platform_auto") fields.push("owner_direct");
+  const feeNetted = row.notes?.includes(FEE_NETTED_MARKER);
+  const label = (field: PayoutAmountField) =>
+    field === "gross" && feeNetted ? "Valor após taxa do canal" : PAYOUT_FIELD_LABEL[field];
+  // Uma atualização em segundo plano não pode transformar valores antigos em ajustes manuais.
+  const revision = JSON.stringify([
+    row.id,
+    row.checkin_date,
+    row.payout_flow,
+    feeNetted,
+    feePercent,
+    row.manual_amounts,
+    row.missing_amounts,
+    fields.map((field) => row[`${field}_cents` as const]),
+  ]);
+  const stale = openedRevision !== null && openedRevision !== revision;
   const initial = (): Entry =>
     Object.fromEntries(
       fields.map(
@@ -68,22 +80,25 @@ export function PayoutAmountEditor({
   const pg = parsed("gross"),
     pc = parsed("cleaning"),
     pf = parsed("platform_fee");
-  const net =
+  const split =
     pg === null || pc === null || pf === null
       ? null
-      : pg - pc - (row.notes?.includes("[fee-netted]") ? 0 : pf);
-  const stayoPart =
-    net === null || feePercent === null ? null : administrationCents(net, feePercent);
+      : reservationSplit(
+          { ...row, gross_cents: pg, cleaning_cents: pc, platform_fee_cents: pf },
+          feePercent,
+        );
+  const exceedsGross = pg !== null && pc !== null && split !== null && pg < pc + split.fee;
   const brl = (c: number | null) =>
     c === null ? "—" : (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  // Um zero pendente também precisa da segunda digitação e de registro no histórico.
   const changed = fields.filter((f) => missing.has(f) || parsed(f) !== row[`${f}_cents` as const]);
   const step1Ok =
+    !stale &&
     changed.length > 0 &&
-    net !== null &&
-    net >= 0 &&
+    !exceedsGross &&
     fields.every((f) => parsed(f) !== null) &&
     reason.trim().length >= 5;
-  const mismatch = fields.filter(
+  const mismatch = changed.filter(
     (f) => (confirm[f] ?? "") !== "" && confirmParsed(f) !== parsed(f),
   );
   const step2Ok = changed.every((f) => confirmParsed(f) !== null && confirmParsed(f) === parsed(f));
@@ -113,7 +128,7 @@ export function PayoutAmountEditor({
           ? "Valores salvos e registrados na ficha do imóvel."
           : "Nenhum valor foi alterado.",
       );
-      setOpen(false);
+      setOpenedRevision(null);
       reset();
       onSaved();
     } catch (e) {
@@ -123,99 +138,100 @@ export function PayoutAmountEditor({
     }
   };
 
-  const isManual = (row.manual_amounts ?? []).length > 0;
   return (
     <>
       <Button
-        variant="ghost"
-        size="icon"
+        variant="outline"
+        size="sm"
         type="button"
-        aria-label="Lançar valores manualmente"
-        title={isManual ? "Valores lançados manualmente — editar" : "Lançar valores manualmente"}
+        aria-haspopup="dialog"
         onClick={() => {
           reset();
-          setOpen(true);
+          setOpenedRevision(revision);
         }}
-        className={
-          missing.size ? "text-destructive hover:text-destructive" : "text-muted-foreground"
-        }
       >
-        <Pencil size={16} />
+        <Pencil size={16} aria-hidden />
+        Revisar valores
       </Button>
       <Dialog
-        open={open}
+        open={openedRevision !== null}
         onOpenChange={(o) => {
-          if (!busy) setOpen(o);
+          if (!busy && !o) setOpenedRevision(null);
         }}
       >
-        <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Lançar valores · {row.reservation_code || "Reserva"}</DialogTitle>
+        <DialogContent className="max-h-[92dvh] w-[calc(100%-1.5rem)] max-w-md grid-cols-1 gap-3 overflow-y-auto rounded-xl p-4 sm:p-5">
+          <DialogHeader className="pr-7 text-left">
+            <DialogTitle className="break-words leading-snug">
+              {step === 1 ? "Revisar valores" : "Confirmar ajuste"} ·{" "}
+              {row.reservation_code || "Reserva"}
+            </DialogTitle>
             <DialogDescription>
-              {row.guest_name}.{" "}
               {step === 1
-                ? "Informe os valores e o motivo da alteração."
-                : "Digite novamente os valores para confirmar o ajuste."}
+                ? "Confira a composição e informe o motivo do ajuste."
+                : "Digite novamente apenas os valores ajustados."}
             </DialogDescription>
           </DialogHeader>
-          {step === 1 ? (
+          {stale ? (
+            <p role="alert" className="text-sm">
+              Os dados da reserva mudaram. Feche e reabra a revisão para conferir os valores atuais.
+            </p>
+          ) : step === 1 ? (
             <div className="space-y-3">
               {fields.map((f) => (
-                <label key={f} className="block text-sm">
-                  <span className="mb-1 flex justify-between font-medium">
-                    {PAYOUT_FIELD_LABEL[f]}
+                <label
+                  key={f}
+                  className="grid grid-cols-[minmax(0,1fr)_minmax(0,48%)] items-center gap-x-2 text-sm"
+                >
+                  <span className="font-medium">
+                    {label(f)}
                     {missing.has(f) && (
-                      <span className="text-xs text-destructive">Não informado</span>
+                      <span className="block text-xs text-muted-foreground">A confirmar</span>
                     )}
                   </span>
                   <MoneyInput
                     value={vals[f] ?? ""}
-                    placeholder="Informe o valor"
+                    placeholder="—"
                     onValueChange={(t) => setVals((v) => ({ ...v, [f]: t }))}
                     aria-invalid={vals[f] !== "" && parsed(f) === null}
                   />
                   {f === "platform_fee" && missing.has(f) && (
-                    <span className="mt-1 block text-xs text-muted-foreground">
+                    <span className="col-span-2 mt-1 text-xs text-muted-foreground">
                       Digite 0 apenas se confirmou que não houve taxa.
                     </span>
                   )}
                 </label>
               ))}
-              <div
-                className="grid grid-cols-3 gap-2 rounded-md bg-muted p-3 text-xs"
-                aria-live="polite"
-              >
-                <div>
-                  <span className="block text-muted-foreground">Valor líquido</span>
-                  <strong className="text-sm tabular-nums">{brl(net)}</strong>
-                </div>
-                <div>
-                  <span className="block text-muted-foreground">
-                    STAYO · {feePercent === null ? "a confirmar" : `${feePercent}%`}
-                  </span>
-                  <strong className="text-sm tabular-nums">{brl(stayoPart)}</strong>
-                </div>
-                <div>
-                  <span className="block text-muted-foreground">
-                    Proprietário · {feePercent === null ? "a confirmar" : `${100 - feePercent}%`}
-                  </span>
-                  <strong className="text-sm tabular-nums">
-                    {brl(net === null || stayoPart === null ? null : net - stayoPart)}
-                  </strong>
-                </div>
-                <p className="col-span-3 text-muted-foreground">
-                  A taxa de limpeza e a taxa do canal ficam só aqui; a tela e o relatório mostram
-                  apenas o valor líquido dividido.
+              {exceedsGross ? (
+                <p className="text-sm text-destructive" role="alert">
+                  As deduções ultrapassam o valor da reserva.
                 </p>
-              </div>
+              ) : (
+                <div
+                  className="space-y-1 rounded-lg bg-muted p-3 text-sm tabular-nums"
+                  aria-live="polite"
+                >
+                  <div className="flex flex-wrap justify-between gap-x-2">
+                    Hospedagem líquida <span>{brl(split?.base ?? null)}</span>
+                  </div>
+                  <div className="flex flex-wrap justify-between gap-x-2">
+                    <span>Stayo · {feePercent === null ? "a confirmar" : `${feePercent}%`}</span>
+                    <span>{brl(split?.stayo ?? null)}</span>
+                  </div>
+                  <div className="flex flex-wrap justify-between gap-x-2 font-semibold">
+                    Proprietário <span>{brl(split?.owner ?? null)}</span>
+                  </div>
+                  <p className="pt-1 text-xs text-muted-foreground">
+                    {feeNetted
+                      ? "A taxa do canal já foi descontada. Só a limpeza é deduzida aqui."
+                      : "O líquido desconta a limpeza e a taxa do canal."}
+                  </p>
+                </div>
+              )}
               <label className="block text-sm">
-                {net !== null && net < 0 && (
-                  <span role="alert">As deduções ultrapassam o valor da reserva.</span>
-                )}
                 <span className="mb-1 block font-medium">Motivo da alteração</span>
                 <Input
                   maxLength={500}
-                  placeholder="Ex.: conforme extrato do Airbnb de 16/10"
+                  placeholder="Informe ao menos 5 caracteres"
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                 />
@@ -225,7 +241,7 @@ export function PayoutAmountEditor({
             <div className="space-y-3">
               {changed.map((f) => (
                 <label key={f} className="block text-sm">
-                  <span className="mb-1 block font-medium">Confirme: {PAYOUT_FIELD_LABEL[f]}</span>
+                  <span className="mb-1 block font-medium">{label(f)}</span>
                   <Input
                     inputMode="decimal"
                     placeholder="Digite novamente"
@@ -243,13 +259,17 @@ export function PayoutAmountEditor({
                 </label>
               ))}
               <p className="flex gap-2 rounded-md bg-muted p-3 text-xs text-muted-foreground">
-                <ShieldCheck size={16} className="shrink-0" />O ajuste fica salvo no banco, aparece
-                no histórico da ficha do imóvel e não é apagado pela sincronização com o Guia STAYO.
+                <ShieldCheck size={16} className="shrink-0" />A ficha do imóvel mantém o histórico
+                do ajuste. A sincronização preserva os valores manuais.
               </p>
             </div>
           )}
           <DialogFooter className="gap-2">
-            {step === 1 ? (
+            {stale ? (
+              <Button type="button" disabled={busy} onClick={() => setOpenedRevision(null)}>
+                Fechar
+              </Button>
+            ) : step === 1 ? (
               <Button
                 type="button"
                 disabled={!step1Ok || busy}
