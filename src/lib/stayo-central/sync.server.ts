@@ -1,3 +1,4 @@
+import { payoutLinkMatches } from "../payout-catalog";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
@@ -105,6 +106,18 @@ export async function listAll(
   throw new Error(
     "A lista excedeu o limite de páginas; a atualização foi interrompida sem remover registros.",
   );
+}
+
+export async function checkPayoutLink(
+  http: SyncHttp,
+  project: Parameters<typeof payoutLinkMatches>[0],
+) {
+  if (!project.core_property_id) throw new Error("Imóvel sem vínculo.");
+  const result = await http.get("/admin/properties/" + project.core_property_id, loose);
+  if (!result.ok || !payoutLinkMatches(project, result.data.data))
+    throw new Error(
+      "Não foi possível confirmar o vínculo do imóvel no APP. Confira a ficha antes de importar.",
+    );
 }
 
 const channelOf = (c: string | null | undefined) => {
@@ -268,6 +281,21 @@ export async function syncProjectMonth(
       row.checkin_date.startsWith(month) &&
       !active.has(row.central_reservation_id),
   );
+  // Mesmo um item estornado mantém sua referência histórica. Uma reserva
+  // cancelada com histórico precisa de conciliação em vez de exclusão.
+  const adjustedIds = new Set(
+    inactive.length
+      ? (
+          await history<{ reservation_id: string | null }>(
+            (context.supabase as Pick<SupabaseClient, "from">)
+              .from("payout_closing_items")
+              .select("reservation_id", { count: "exact" })
+              .eq("implementation_id", proj.id)
+              .limit(1001),
+          )
+        ).map((ref) => ref.reservation_id)
+      : [],
+  );
   if (inactive.length || readings.some((reading) => reading.st !== null)) {
     const affectedMonths = new Set([month]);
     for (const { r } of readings) {
@@ -333,13 +361,20 @@ export async function syncProjectMonth(
         `Consulta financeira falhou (${financeResult.kind}); valores anteriores preservados quando existentes.`,
       );
     if (!st.ok || !financeResult.ok) totals.failed++;
-    const fin = st.ok ? asFields(asFields(st.data.data)?.["finance"]) : null;
+    // An observation from a different stay must never fill an absent fee, even with origin=real.
+    const statement = st.ok ? asFields(st.data.data) : null;
+    const linked =
+      asFields(statement?.["reservation"])?.["id"] === r.id &&
+      asFields(statement?.["property"])?.["id"] === proj.core_property_id;
+    const fin = linked ? asFields(statement?.["finance"]) : null;
     const has = fin && fin["status"] !== "unavailable";
     // Reimportação do zero: com as duas leituras válidas, nenhum valor anterior é reaproveitado (mantém só o id, para não soltar rotinas e checklists).
     const detail = financeResult.ok ? asFields(financeResult.data.data) : null;
     const matches =
       detail?.["reservation_id"] === r.id &&
-      (detail["property_id"] === undefined || detail["property_id"] === proj.core_property_id);
+      (detail["property_id"] === undefined || detail["property_id"] === proj.core_property_id) &&
+      (detail["property"] === undefined ||
+        asFields(detail["property"])?.["id"] === proj.core_property_id);
     const readingContract = matches ? readFinanceContract(detail) : null;
     const wasUnavailable = savedRow?.missing_amounts?.includes(RECEIVABLE_UNAVAILABLE);
     // Um 404 não distingue ausência do recebível de falha na rota. Uma resposta
@@ -401,6 +436,30 @@ export async function syncProjectMonth(
       if (st.ok && financeResult.ok) totals.failed++;
       totals.preserved++;
       issue("finance", "Reativação pendente de conciliação. Histórico preservado fora do cálculo.");
+      continue;
+    }
+    // Reimportar valores não autoriza transformar um pagamento direto
+    // confirmado numa segunda obrigação da STAYO.
+    if (
+      savedRow &&
+      hasDirectReceipt(savedRow) &&
+      (!savedRow.missing_amounts?.includes("legacy_unreconciled") ||
+        manual.includes("owner_direct")) &&
+      contract &&
+      (appFlow !== "platform_auto" || contract.ownerReceivedDirect !== savedRow.owner_direct_cents)
+    ) {
+      const review = await updateChanged(savedRow, {
+        missing_amounts: [...new Set([...(savedRow.missing_amounts ?? []), "payout_flow_pending"])],
+      });
+      totals.failed++;
+      totals.preserved++;
+      if (review === "failed")
+        issue("write", "Não foi possível registrar a divergência do pagamento direto.");
+      else
+        issue(
+          "flow",
+          "O App diverge do pagamento direto já confirmado. Concilie antes do fechamento.",
+        );
       continue;
     }
     const flow =
@@ -559,7 +618,12 @@ export async function syncProjectMonth(
         totals.imported++;
       } else {
         totals.failed++;
-        issue("write", "Falha ao incluir a reserva; confira este registro.");
+        issue(
+          "write",
+          e.code === "23505"
+            ? "Reserva já vinculada. Confira se houve mudança de imóvel antes de fechar."
+            : "Falha ao incluir a reserva. Confira este registro.",
+        );
       }
     }
   }
@@ -570,7 +634,7 @@ export async function syncProjectMonth(
     const remote = byId.get(row.central_reservation_id!);
     const cancelled = remote?.is_block || remote?.status === "cancelled";
     const protectedRow = hasProtectedHistory(row) || startedIds.has(row.id);
-    const adjusted = row.manual_amounts?.length > 0;
+    const adjusted = row.manual_amounts?.length > 0 || adjustedIds.has(row.id);
     if (protectedRow) {
       totals.protected++;
       if (!cancelled) continue;
@@ -628,16 +692,22 @@ export async function runUpcomingSync(
   today: string,
   months: number,
 ) {
-  const { data: projects, error } = await context.supabase
+  const {
+    data: projects,
+    count,
+    error,
+  } = await context.supabase
     .from("implementation_projects")
-    .select("id, core_property_id")
-    .eq("operational_status", "operacao")
+    .select("id,core_property_id,nickname,unit,condominium_name", { count: "exact" })
+    .or("operational_status.eq.operacao,status.eq.ativo")
     .not("core_property_id", "is", null);
-  if (error) throw new Error("Não foi possível ler os imóveis.");
+  if (error || !projects || count !== projects.length)
+    throw new Error("Não foi possível ler todos os imóveis.");
   const total = { ...emptySyncTotals(), properties: 0, failedProperties: 0 };
   for (const proj of projects ?? []) {
     try {
       if (!proj.core_property_id) throw new Error("Vínculo do imóvel indisponível.");
+      await checkPayoutLink(http, proj);
       const all = await listAll(http, "reservations", { property_id: proj.core_property_id });
       for (const month of monthsFrom(today, months)) {
         const r = await syncProjectMonth(context, http, proj, month, all);

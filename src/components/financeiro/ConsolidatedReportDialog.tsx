@@ -83,7 +83,7 @@ export function ConsolidatedReportDialog({
   const qc = useQueryClient();
   const [month, setMonth] = useState(initialMonth);
   const [ids, setIds] = useState<string[]>(initialIds);
-  const [format, setFormat] = useState<"unified" | "separate">("unified");
+  const [preferredFormat, setFormat] = useState<"unified" | "separate">("separate");
   const [deduction, setDeduction] = useState({ total: 0, desc: "Taxa de implantação" });
   const [saving, setSaving] = useState(false);
   const sync = useServerFn(syncCentralReservations);
@@ -99,6 +99,14 @@ export function ConsolidatedReportDialog({
   const [generating, setGenerating] = useState(false);
   const [edits, setEdits] = useState<ConsolidatedEdits>({ hidden: [], overrides: {}, extras: [] });
   const selected = properties.filter((p) => ids.includes(p.id));
+  const singleOwner =
+    !!selected[0]?.owner_id && selected.every((p) => p.owner_id === selected[0]?.owner_id);
+  const resetSelectionDraft = () => {
+    setImportRows([]);
+    setEdits({});
+    setDeduction({ total: 0, desc: "Taxa de implantação" });
+  };
+  const format = singleOwner ? preferredFormat : "separate";
   const data = useQuery({
     enabled: open && ids.length > 0,
     queryKey: ["payout-consolidated", [...ids].sort(), month],
@@ -108,20 +116,24 @@ export function ConsolidatedReportDialog({
       const ownerIds = selected.map((p) => p.owner_id).filter((x): x is string => !!x);
       const [res, exp, tr, cond, own] = await Promise.all([
         c
-          .from("payout_reservations")
-          .select("*")
+          .from("payout_statement_rows")
+          .select("*", { count: "exact" })
           .in("implementation_id", ids)
           .gte("checkin_date", from)
           .lte("checkin_date", to)
           .order("checkin_date"),
         c
           .from("property_expenses")
-          .select("*")
+          .select("*", { count: "exact" })
           .in("implementation_id", ids)
           .gte("occurred_on", from)
           .lte("occurred_on", to)
           .order("occurred_on"),
-        c.from("payout_transfers").select("*").in("implementation_id", ids).eq("competence", month),
+        c
+          .from("payout_transfers")
+          .select("*", { count: "exact" })
+          .in("implementation_id", ids)
+          .eq("competence", month),
         c
           .from("implementation_contract_conditions")
           .select("implementation_id,administration_fee")
@@ -131,10 +143,13 @@ export function ConsolidatedReportDialog({
           : Promise.resolve({ data: [] as { id: string; name: string }[], error: null }),
       ]);
       for (const r of [res, exp, tr, cond, own]) if (r.error) throw r.error;
+      if ([res, exp, tr].some((r) => r.count == null || r.data?.length !== r.count))
+        throw new Error("Leitura incompleta dos lançamentos de repasse.");
       return selected.map((p): ConsolidatedProperty => ({
         id: p.id,
         name: propertyLabel(p),
         code: p.code,
+        ownerId: p.owner_id,
         ownerName: own.data?.find((o) => o.id === p.owner_id)?.name ?? null,
         adminFeePercent: payoutFee(
           cond.data?.find((x) => x.implementation_id === p.id)?.administration_fee,
@@ -147,9 +162,11 @@ export function ConsolidatedReportDialog({
       }));
     },
   });
+  const editable = singleOwner && selected.length === ids.length;
+  const paid = data.data?.some((p) => p.transfers.length > 0);
   const result = useMemo(
-    () => (data.data ? buildConsolidated(month, data.data, edits) : null),
-    [data.data, month, edits],
+    () => (data.data ? buildConsolidated(month, data.data, editable ? edits : {}) : null),
+    [data.data, month, edits, editable],
   );
   const shares = splitDeduction(deduction.total, selected.length);
   const toggle = (id: string) =>
@@ -172,7 +189,15 @@ export function ConsolidatedReportDialog({
     }));
 
   const recordDeduction = async () => {
-    if (!deduction.total || !selected.length) {
+    if (
+      !editable ||
+      paid ||
+      !data.data ||
+      data.isError ||
+      data.isFetching ||
+      !deduction.total ||
+      !selected.length
+    ) {
       toast.error("Informe o valor e os imóveis.");
       return;
     }
@@ -212,11 +237,15 @@ export function ConsolidatedReportDialog({
     }
   };
   const generate = async () => {
-    if (!data.data) return;
+    if (!data.data || failedImports > 0 || selected.length !== ids.length) return;
     setGenerating(true);
     try {
       const { downloadConsolidatedPayoutPdf } = await import("@/lib/pdf/payout-download");
-      const batches = payoutReportBatches(data.data, edits, format);
+      const batches = payoutReportBatches(
+        data.data,
+        editable ? edits : {},
+        singleOwner ? format : "separate",
+      );
       for (const batch of batches)
         await downloadConsolidatedPayoutPdf(
           { competence: month, ...batch },
@@ -290,7 +319,12 @@ export function ConsolidatedReportDialog({
       }
       await qc.invalidateQueries({ queryKey: ["payout-consolidated"] });
       await qc.invalidateQueries({ queryKey: ["payout", "closing"] });
-      for (const p of list) void qc.invalidateQueries({ queryKey: ["payout", p.id] });
+      for (const p of list) {
+        void qc.invalidateQueries({ queryKey: ["payout", p.id] });
+        void qc.invalidateQueries({ queryKey: ["payout-annual", p.id] });
+      }
+      for (const key of ["op-movements", "op-cleaning", "op-tasks"])
+        void qc.invalidateQueries({ queryKey: [key] });
       if (failed.length) toast.error(`Importação incompleta em: ${failed.join(", ")}.`);
       else toast.success(`Reservas importadas: ${imported} novas, ${updated} atualizadas.`);
     } finally {
@@ -327,7 +361,7 @@ export function ConsolidatedReportDialog({
                 disabled={busy}
                 onValueChange={(value) => {
                   setMonth(value);
-                  setImportRows([]);
+                  resetSelectionDraft();
                 }}
               />
             </label>
@@ -343,7 +377,7 @@ export function ConsolidatedReportDialog({
                   disabled={busy}
                   onCheckedChange={() => {
                     toggle(p.id);
-                    setImportRows([]);
+                    resetSelectionDraft();
                   }}
                   aria-label={`Incluir ${propertyLabel(p)}`}
                 />
@@ -358,7 +392,7 @@ export function ConsolidatedReportDialog({
               disabled={busy}
               onClick={() => {
                 setIds(ids.length === properties.length ? [] : properties.map((p) => p.id));
-                setImportRows([]);
+                resetSelectionDraft();
               }}
             >
               {ids.length === properties.length ? "Limpar seleção" : "Selecionar todos"}
@@ -432,7 +466,13 @@ export function ConsolidatedReportDialog({
           )}
         </section>
 
-        {ids.length > 0 && (
+        {ids.length > 0 && !editable && (
+          <p className="text-sm text-muted-foreground" role="status">
+            Os PDFs serão separados por imóvel. Para incluir abatimentos ou observações em conjunto,
+            selecione imóveis de um único proprietário confirmado.
+          </p>
+        )}
+        {editable && (
           <>
             <section className="grid gap-3 border-y py-4">
               <h3 className="text-sm font-semibold">2. Abatimento (reduz o saldo e o Pix)</h3>
@@ -447,7 +487,17 @@ export function ConsolidatedReportDialog({
                   cents={deduction.total}
                   onCentsChange={(c) => setDeduction((d) => ({ ...d, total: c }))}
                 />
-                <Button disabled={busy || !deduction.total} onClick={() => void recordDeduction()}>
+                <Button
+                  disabled={
+                    busy ||
+                    !deduction.total ||
+                    paid ||
+                    !data.data ||
+                    data.isFetching ||
+                    data.isError
+                  }
+                  onClick={() => void recordDeduction()}
+                >
                   {saving ? "Registrando…" : "Registrar abatimento"}
                 </Button>
               </div>
@@ -461,6 +511,10 @@ export function ConsolidatedReportDialog({
 
             <section className="grid gap-3">
               <h3 className="text-sm font-semibold">3. Ajustes do documento</h3>
+              <p className="text-xs text-muted-foreground">
+                Estes ajustes valem só para este PDF e serão limpos ao trocar o mês ou os imóveis.
+                Para atualizar o saldo a repassar, use Extras e observações na reserva.
+              </p>
               <Input
                 aria-label="Título do relatório"
                 placeholder="Título (padrão: Relatório consolidado de repasse)"
@@ -685,12 +739,12 @@ export function ConsolidatedReportDialog({
             className="grid gap-2 sm:grid-cols-2"
           >
             <label className="flex items-center gap-3 rounded-md border p-3 text-sm">
-              <RadioGroupItem value="unified" />
+              <RadioGroupItem value="unified" disabled={!singleOwner} />
               <File className="size-4 text-primary" />
               <span>
                 <span className="block font-semibold">PDF unificado</span>
                 <span className="text-xs text-muted-foreground">
-                  Um documento · todos os imóveis · abatimento ao final
+                  Apenas para imóveis do mesmo proprietário confirmado
                 </span>
               </span>
             </label>
@@ -709,7 +763,15 @@ export function ConsolidatedReportDialog({
             Fechar
           </Button>
           <Button
-            disabled={!data.data || data.isFetching || data.isError || busy || !ids.length}
+            disabled={
+              !data.data ||
+              data.isFetching ||
+              data.isError ||
+              busy ||
+              !ids.length ||
+              failedImports > 0 ||
+              selected.length !== ids.length
+            }
             onClick={() => void generate()}
           >
             <FileDown />

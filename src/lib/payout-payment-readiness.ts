@@ -7,6 +7,7 @@ import {
 } from "./payout-statement";
 
 export interface PayoutPaymentContext {
+  closing_version?: number;
   fee: number | string | null;
   reservations: StatementReservation[];
   expenses: StatementExpense[];

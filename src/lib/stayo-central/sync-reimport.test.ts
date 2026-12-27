@@ -36,6 +36,10 @@ import { hasCurrentFinanceContract } from "../finance-contract-version";
 
 const projectId = "11111111-1111-4111-8111-111111111111";
 const propertyId = "22222222-2222-4222-8222-222222222222";
+const linkedProperty = {
+  ok: true,
+  data: { data: { id: propertyId, name: "Casa teste", status: "active" } },
+};
 const reservationId = "33333333-3333-4333-8333-333333333333";
 const remote = {
   id: reservationId,
@@ -106,6 +110,7 @@ let statementOk: boolean;
 let financeOk: boolean;
 let finance404: boolean;
 let truncated: string | null;
+let adjustmentHistory: { reservation_id: string }[];
 let writeError: boolean;
 let transfers: Pick<Tables<"payout_transfers">, "competence">[];
 let tasks: Array<
@@ -155,13 +160,22 @@ function createSupabase() {
     rpc: vi.fn(async () => ({ data: true, error: null })),
     from: vi.fn().mockImplementation((table: string) => {
       if (table === "implementation_projects") {
-        const project = { id: projectId, core_property_id: propertyId };
+        const project = {
+          id: projectId,
+          core_property_id: propertyId,
+          nickname: "Casa teste",
+          unit: null,
+          condominium_name: null,
+        };
         return {
           select: () => ({
             eq: () => ({
               maybeSingle: async () => ({ data: project, error: null }),
-              not: async () => ({ data: [project], error: null }),
             }),
+            or: (filter: string) => {
+              expect(filter).toBe("operational_status.eq.operacao,status.eq.ativo");
+              return { not: async () => history(table, [project]) };
+            },
           }),
         };
       }
@@ -180,11 +194,13 @@ function createSupabase() {
             eq: (key: string, id: string) => {
               expect([key, id]).toEqual(["implementation_id", projectId]);
               const data =
-                table === "payout_transfers"
-                  ? transfers
-                  : table === "op_tasks"
-                    ? tasks
-                    : rows.filter((r) => r.implementation_id === id);
+                table === "payout_closing_items"
+                  ? adjustmentHistory
+                  : table === "payout_transfers"
+                    ? transfers
+                    : table === "op_tasks"
+                      ? tasks
+                      : rows.filter((r) => r.implementation_id === id);
               return { limit: async () => history(table, data) };
             },
           };
@@ -221,6 +237,7 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     financeOk = true;
     finance404 = false;
     truncated = null;
+    adjustmentHistory = [];
     writeError = false;
     transfers = [];
     tasks = [];
@@ -229,6 +246,7 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     vi.clearAllMocks();
     vi.stubEnv("STAYO_API_TOKEN", "synthetic-test-token");
     mocks.get.mockImplementation(async (path: string) => {
+      if (path.startsWith("/admin/properties/")) return linkedProperty;
       if (path.endsWith("/statement")) return { ok: statementOk, data: { data: statementBody } };
       if (path.includes("/finance/receivables/") && finance404)
         return { ok: false, kind: "not_found", status: 404 };
@@ -253,6 +271,36 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     });
   });
 
+  it("preserva a taxa zero confirmada, usa a limpeza financeira e mantém a identidade pendente em separado", async () => {
+    await runSync();
+    Object.assign(currentRow(), {
+      manual_amounts: ["platform_fee"],
+      platform_fee_cents: 0,
+      missing_amounts: ["identity_pending"],
+    });
+    statementBody.titular_guest.cpf = null;
+    statementBody.titular_guest.document = null;
+    statementBody.finance.cleaning.cents = 7500;
+    financeBody = {
+      ...receivable(),
+      field_status: { ...receivable().field_status, channel_commission: "unknown" },
+      values: { ...receivable().values, channel_commission: null },
+      financial_completeness: "incomplete",
+      missing_fields: ["channel_commission"],
+    };
+    await runSync(true);
+    expect(currentRow()).toMatchObject({
+      platform_fee_cents: 0,
+      cleaning_cents: 10000,
+      manual_amounts: ["platform_fee"],
+      missing_amounts: ["identity_pending"],
+    });
+    expect(computeStatement("2026-10", 20, rows, [], [])).toMatchObject({
+      balance: 72000,
+      isFinalBalance: false,
+      complete: true,
+    });
+  });
   it("limpar e reimportar descarta valores e classificação anteriores, mantendo o mesmo registro", async () => {
     await runSync();
     const id = currentRow().id;
@@ -362,6 +410,7 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     for (const body of [
       { ...receivable(999999), reservation_id: projectId },
       { ...receivable(999999), property_id: projectId },
+      { ...receivable(999999), property: { id: projectId } },
       receivable(null),
       {},
     ]) {
@@ -466,6 +515,23 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     expect(rows).toEqual(before);
   });
 
+  it("preserva o vínculo histórico de extras na reimportação de uma reserva cancelada", async () => {
+    await runSync();
+    const saved = structuredClone(currentRow());
+    adjustmentHistory = [{ reservation_id: saved.id }];
+    remoteItems = [{ ...remote, status: "cancelled" }];
+    expect(await runSync(true)).toMatchObject({ kept: 1, removed: 0, failed: 0 });
+    expect(rows).toMatchObject([{ ...saved, missing_amounts: [CENTRAL_CANCELLED_OR_BLOCKED] }]);
+  });
+
+  it("interrompe a rotina se a lista de imóveis chegou parcial", async () => {
+    truncated = "implementation_projects";
+    await expect(
+      runUpcomingSync({ supabase: createSupabase() }, { get: mocks.get }, "2026-10-01", 1),
+    ).rejects.toThrow(/todos os imóveis/);
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+
   it("sinaliza falha ao registrar um cancelamento protegido", async () => {
     await runSync();
     tasks = [{ payout_reservation_id: currentRow().id, status: "em_andamento" }];
@@ -511,6 +577,23 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       missing_amounts: [],
     });
     expect(isStatementExcluded(currentRow())).toBe(true);
+  });
+
+  it("reimportação integral não cobra de novo o pagamento direto confirmado", async () => {
+    await runSync();
+    currentRow().payout_flow = "platform_auto";
+    currentRow().owner_direct_cents = 70000;
+    const before = structuredClone(currentRow());
+    expect(await runSync(true)).toMatchObject({ failed: 1, preserved: 1 });
+    expect(currentRow()).toMatchObject({
+      payout_flow: "platform_auto",
+      owner_direct_cents: before.owner_direct_cents,
+      missing_amounts: ["payout_flow_pending"],
+    });
+    expect(computeStatement("2026-10", 20, rows, [], [])).toMatchObject({
+      balance: 0,
+      isFinalBalance: false,
+    });
   });
 
   it("não reativa pagamento direto confirmado com modalidade divergente", async () => {
@@ -565,7 +648,10 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       syncProjectMonth(
         { supabase },
         { get: mocks.get },
-        { id: projectId, core_property_id: propertyId },
+        {
+          id: projectId,
+          core_property_id: propertyId,
+        },
         "2026-10",
         [{ ...remote, status: "cancelled" }],
       ),
@@ -631,7 +717,10 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
         syncProjectMonth(
           { supabase: createSupabase() },
           { get: mocks.get },
-          { id: projectId, core_property_id: propertyId },
+          {
+            id: projectId,
+            core_property_id: propertyId,
+          },
           "2026-10",
           [item],
         ),
@@ -693,6 +782,25 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       expect(mocks.get).not.toHaveBeenCalled();
     },
   );
+
+  it("recusa um vínculo contraditório antes de consultar reservas", async () => {
+    mocks.get.mockResolvedValueOnce({
+      ok: true,
+      data: { data: { ...linkedProperty.data.data, name: "Outra torre" } },
+    });
+    await expect(runSync()).rejects.toThrow(/vínculo/);
+    expect(rows).toHaveLength(0);
+    expect(mocks.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("não aplica valores de um recebível com property.id divergente", async () => {
+    await runSync();
+    const original = currentRow().gross_cents;
+    financeBody = Object.assign(receivable(88888), { property: { id: projectId } });
+    expect((await runSync()).failed).toBeGreaterThan(0);
+    expect(currentRow().gross_cents).toBe(original);
+    expect(currentRow().missing_amounts).toContain("inconsistent");
+  });
 
   it("importa duas vezes sem duplicar e atualiza a mesma reserva", async () => {
     expect((await runSync()).imported).toBe(1);
@@ -806,19 +914,21 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     const before = currentRow().gross_cents;
     financeOk = false;
     mocks.get.mockImplementation(async (path: string) =>
-      path.endsWith("/statement")
-        ? { ok: true, data: { data: { finance: { status: "unavailable" } } } }
-        : path.includes("/finance/")
-          ? { ok: false, kind: "unavailable" }
-          : {
-              ok: true,
-              data: {
+      path.startsWith("/admin/properties/")
+        ? linkedProperty
+        : path.endsWith("/statement")
+          ? { ok: true, data: { data: { finance: { status: "unavailable" } } } }
+          : path.includes("/finance/")
+            ? { ok: false, kind: "unavailable" }
+            : {
+                ok: true,
                 data: {
-                  items: [remote],
-                  page: { limit: 100, count: 1, next_cursor: null, has_more: false },
+                  data: {
+                    items: [remote],
+                    page: { limit: 100, count: 1, next_cursor: null, has_more: false },
+                  },
                 },
               },
-            },
     );
     await runSync();
     expect(currentRow().gross_cents).toBe(before);
@@ -847,6 +957,58 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       expect(currentRow().missing_amounts.includes("gross")).toBe(!accepted);
     },
   );
+
+  it.each(["reservation", "property", "same"] as const)(
+    "taxa zero exige observação real da mesma reserva e imóvel (%s)",
+    async (different) => {
+      await runSync();
+      const body = receivable();
+      financeBody = {
+        ...body,
+        financial_completeness: "incomplete",
+        missing_fields: ["channel_commission"],
+        field_status: { ...body.field_status, channel_commission: "unknown" },
+        values: { ...body.values, channel_commission: null },
+      };
+      const observed = {
+        ...statement,
+        reservation: { id: different === "reservation" ? projectId : reservationId },
+        property: { id: different === "property" ? projectId : propertyId },
+        finance: {
+          ...statement.finance,
+          channel_observation: { platform_fee: { origin: "real", cents: 0 } },
+        },
+      };
+      statementBody = observed;
+      await runSync(true);
+      expect(currentRow().platform_fee_cents).toBe(different === "same" ? 0 : 10000);
+      expect(currentRow().missing_amounts.includes("platform_fee")).toBe(different !== "same");
+    },
+  );
+
+  it("preserva zero manual e mantém a identidade pendente, inclusive ao reimportar", async () => {
+    await runSync();
+    const saved = currentRow();
+    saved.platform_fee_cents = 0;
+    saved.manual_amounts = ["platform_fee"];
+    saved.missing_amounts = ["identity_pending"];
+    delete statementBody.titular_guest.identity;
+    const body = receivable();
+    financeBody = {
+      ...body,
+      financial_completeness: "incomplete",
+      missing_fields: ["channel_commission"],
+      field_status: { ...body.field_status, channel_commission: "unknown" },
+      values: { ...body.values, channel_commission: null },
+    };
+    await runSync(true);
+    expect(currentRow()).toMatchObject({
+      id: saved.id,
+      manual_amounts: ["platform_fee"],
+      platform_fee_cents: 0,
+      missing_amounts: ["identity_pending"],
+    });
+  });
 
   it("adota o pagamento direto informado pelo STAYO APP sem pendência de modalidade", async () => {
     remoteItems = [{ ...remote, channel: "airbnb" }];

@@ -1,0 +1,436 @@
+/* The monthly review responds to the available panel width, including an open sidebar. */
+.payout-workspace.pr-workspace {
+  container-type: inline-size;
+  padding: 0;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  max-width: 1120px;
+  margin-inline: auto;
+  background: transparent;
+}
+.pr-workspace.payout-workspace .admin-page-header h1 {
+  border: 0;
+  padding: 0;
+}
+.pr-workspace > * + * {
+  margin-top: 14px;
+}
+.pr-workspace .payout-filters {
+  grid-template-columns: minmax(190px, 1fr) minmax(245px, 0.83fr) auto;
+  border: 0;
+  gap: 12px;
+  padding: 0;
+}
+.pr-workspace .payout-filter-actions {
+  grid-column: auto;
+  padding-bottom: 0;
+  min-width: 0;
+  gap: 8px;
+}
+.pr-workspace .payout-filter-actions button {
+  height: 44px;
+  min-width: 44px;
+}
+.pr-workspace.payout-workspace .payout-primary {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.pr-workspace .payout-property-trigger {
+  min-width: 0;
+  padding-inline: 6px 12px;
+  background: var(--card);
+}
+.pr-workspace .payout-property-photo {
+  width: 38px;
+  height: 32px;
+}
+.pr-period {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(90px, 0.6fr);
+  gap: 10px;
+}
+.pr-period label {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.pr-period select {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  font-size: 14px;
+  color: var(--foreground);
+  background: var(--card);
+  padding-inline: 10px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-control);
+}
+.pr-review {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.3fr);
+  gap: 16px;
+  align-items: start;
+}
+.pr-summary,
+.pr-reservations {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+  padding: 18px 20px 6px;
+  min-width: 0;
+}
+.pr-head,
+.pr-workspace .pr-breakdown > summary,
+.pr-line,
+.pr-workspace .pr-fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pr-head {
+  color: var(--muted-foreground);
+  font-size: 14px;
+  font-weight: 500;
+}
+.pr-head h2 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.pr-total {
+  color: var(--primary);
+  display: block;
+  font-family: var(--stayo-font-display);
+  font-size: 32px;
+  line-height: 1.2;
+  font-weight: 600;
+  margin: 4px 0;
+}
+.pr-badge,
+.pr-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: color-mix(in oklab, var(--stayo-warning) 80%, var(--foreground));
+}
+.pr-badge {
+  padding: 3px 9px;
+  border-radius: 100px;
+  background: var(--stayo-gold-soft);
+}
+.pr-caption,
+.pr-stay > span,
+.pr-share > span {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.pr-workspace summary {
+  list-style: none;
+  cursor: pointer;
+  min-height: 44px;
+}
+.pr-workspace summary::-webkit-details-marker {
+  display: none;
+}
+.pr-workspace summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.pr-breakdown {
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.pr-breakdown > summary,
+.pr-fold > summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--primary);
+}
+.pr-breakdown[open],
+.pr-fold[open] {
+  padding-bottom: 12px;
+}
+.pr-breakdown[open] > summary > svg,
+.pr-row[open] > summary > svg {
+  transform: rotate(180deg);
+}
+.pr-line {
+  padding: 5px 0;
+  font-size: 13px;
+  line-height: 1.45;
+  align-items: baseline;
+}
+.pr-line dt {
+  color: var(--muted-foreground);
+}
+.pr-line dd {
+  text-align: right;
+  max-width: 55%;
+  font-weight: 500;
+}
+.pr-strong {
+  border-top: 1px solid var(--border);
+  margin-top: 4px;
+  padding-top: 9px;
+}
+.pr-strong dt,
+.pr-strong dd {
+  font-weight: 650;
+  color: var(--foreground);
+}
+.pr-breakdown p,
+.pr-body p + p,
+.pr-body dl + p {
+  margin-top: 10px;
+}
+.pr-reservations > .pr-head {
+  padding-bottom: 8px;
+}
+.pr-row > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr) 16px;
+  gap: 6px 10px;
+  padding: 14px 0;
+  align-items: center;
+}
+.pr-row > summary > svg {
+  color: var(--muted-foreground);
+}
+.pr-row + .pr-row {
+  border-top: 1px solid var(--border);
+}
+.pr-row strong {
+  color: var(--foreground);
+  font-size: 15px;
+  font-weight: 600;
+}
+.pr-stay,
+.pr-share {
+  display: grid;
+  gap: 2px;
+}
+.pr-share {
+  text-align: right;
+}
+.pr-flag {
+  grid-column: 1 / -1;
+}
+.pr-flag svg {
+  flex-shrink: 0;
+}
+.pr-body {
+  padding: 12px;
+  background: var(--muted);
+  border-radius: 9px;
+  margin-bottom: 12px;
+}
+.pr-body dl {
+  margin-top: 8px;
+}
+.pr-issues {
+  margin-top: 0;
+}
+.pr-issues > summary {
+  color: color-mix(in oklab, var(--stayo-warning) 80%, var(--foreground));
+}
+.pr-fold {
+  border-bottom: 1px solid var(--border);
+  margin-block: 0;
+}
+.pr-fold > summary::after {
+  content: "+";
+  font-size: 18px;
+  font-weight: 400;
+}
+.pr-fold[open] > summary::after {
+  content: "−";
+}
+.pr-fold > summary > span {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 400;
+  text-align: right;
+  color: var(--muted-foreground);
+}
+.pr-fold > :not(summary) {
+  margin-block: 6px;
+}
+.pr-fold form,
+.pr-fold form *,
+.pr-fold button {
+  min-width: 0;
+  max-width: 100%;
+}
+.pr-fold button {
+  white-space: normal;
+  height: auto;
+  min-height: 42px;
+}
+@container (max-width: 895px) {
+  .pr-workspace .payout-filters {
+    grid-template-columns: minmax(0, 1fr) minmax(230px, 0.85fr);
+  }
+  .pr-workspace .payout-filter-actions {
+    grid-column: 1 / -1;
+  }
+}
+@container (max-width: 730px) {
+  .pr-review {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .pr-summary,
+  .pr-reservations {
+    padding: 14px 15px 2px;
+  }
+  .pr-total {
+    font-size: 29px;
+  }
+  .pr-workspace .payout-filters {
+    gap: 9px;
+  }
+  .pr-workspace
+    .payout-filter-actions
+    button:not([data-slot="dropdown-menu-trigger"]):not([aria-haspopup="menu"]) {
+    flex: 1 1 auto;
+    font-size: 13px;
+    padding-inline: 8px;
+  }
+  .pr-workspace.payout-workspace .admin-page-header h1 {
+    font-size: 21px;
+  }
+  .pr-workspace .payout-filter-actions {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .pr-fold form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 525px) {
+  .pr-workspace .payout-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pr-period label,
+  .pr-workspace .payout-property-field {
+    gap: 4px;
+  }
+  .pr-row > summary {
+    column-gap: 5px;
+  }
+  .pr-row strong {
+    font-size: 14px;
+  }
+}
+@container (max-width: 326px) {
+  .pr-workspace
+    .payout-filter-actions
+    button:not([data-slot="dropdown-menu-trigger"]):not([aria-haspopup="menu"])
+    > svg {
+    display: none;
+  }
+  .pr-head {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .pr-summary,
+  .pr-reservations {
+    padding-inline: 11px;
+  }
+}
+
+/* Conferência da competência */
+.pr-review .pr-summary {
+  background: linear-gradient(
+    150deg,
+    color-mix(in oklab, var(--primary) 5%, var(--card)),
+    var(--card) 72%
+  );
+}
+.pr-total {
+  letter-spacing: -0.035em;
+  margin-block: 10px;
+  font-weight: 700;
+}
+.pr-review .pr-gross {
+  display: none;
+}
+.pr-gross {
+  font-size: 13px;
+  font-weight: 500;
+  text-align: right;
+}
+.pr-gross > span {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.pr-row .pr-share strong {
+  color: var(--primary);
+}
+.pr-row[open] > summary > svg {
+  transform: rotate(180deg);
+}
+.pr-row > summary:hover .pr-stay strong {
+  color: var(--primary);
+}
+.pr-row .pr-body {
+  background: color-mix(in oklab, var(--primary) 4%, var(--card));
+}
+.pr-edit > button {
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 40px;
+  white-space: normal;
+  line-height: 1.35;
+}
+.pr-edit > button:not([aria-label]) {
+  flex: 1 1 auto;
+  padding: 8px 10px;
+}
+.pr-note {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.pr-workspace .pr-head h2 {
+  letter-spacing: -0.015em;
+}
+.pr-workspace .pr-head .pr-badge {
+  text-align: right;
+}
+@container (min-width: 960px) {
+  .pr-review .pr-row > summary {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 1fr) 18px;
+    column-gap: 16px;
+    padding-block: 18px;
+  }
+  .pr-review .pr-gross {
+    display: grid;
+    gap: 2px;
+  }
+  .pr-review .pr-gross span {
+    order: 2;
+  }
+}
+@container (max-width: 390px) {
+  .pr-edit > button {
+    flex-basis: 100%;
+  }
+  .pr-stay,
+  .pr-share {
+    min-width: 0;
+  }
+  .pr-workspace .pr-head {
+    flex-wrap: wrap;
+  }
+}

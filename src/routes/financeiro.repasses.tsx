@@ -3,19 +3,14 @@ import { propertyLabel } from "@/lib/property-label";
 import { MonthPicker } from "@/components/ui/month-picker";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import {
   Plus,
   Trash2,
   RefreshCw,
   RotateCcw,
-  CalendarDays,
-  CreditCard,
-  Coins,
-  Wallet,
-  BedDouble,
-  Globe,
+  Ellipsis,
   FileDown,
   Users,
   ArrowUpRight,
@@ -23,8 +18,6 @@ import {
   X,
   Building2,
   ArrowRight,
-  CircleCheck,
-  CircleDashed,
 } from "lucide-react";
 import { useServerFn } from "@tanstack/react-start";
 import { ownerActionAccess } from "@/config/owner-actions";
@@ -38,7 +31,6 @@ import { MoneyInput, MoneyCentsInput } from "@/components/ui/money-input";
 import { formatMoneyText, parseMoneyText } from "@/lib/money-input";
 import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
 import {
-  computeStatement,
   payoutFee,
   competenceOf,
   isStatementExcluded,
@@ -47,16 +39,22 @@ import {
 } from "@/lib/payout-statement";
 import {
   payoutPdfReadiness,
-  payoutPdfSplit,
   payoutPdfBalance,
   type PayoutPdfReservation,
 } from "@/lib/pdf/payout-pdf";
 import { listImplementationCoverUrls } from "@/lib/api/implementation-covers";
 import { PayoutPropertyPhoto } from "@/components/admin/PayoutPropertyPicker";
 import { PayoutPropertySelection } from "@/components/financeiro/PayoutPropertySelection";
-import { isPayoutPropertyEligible, matchesPayoutPropertySearch } from "@/lib/payout-properties";
-import { payoutChannelGroups } from "@/lib/payout-channel-groups";
-import { PayoutAmountEditor } from "@/components/admin/PayoutAmountEditor";
+import { PayoutItemEditor } from "@/components/financeiro/PayoutItemEditor";
+import { readPayoutCatalog } from "@/lib/stayo-central/payout-catalog.functions";
+import { matchesPayoutPropertySearch } from "@/lib/payout-properties";
+import { PayoutMonthReview, type ReservationRow } from "@/components/financeiro/PayoutMonthReview";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from "@/components/ui/dropdown-menu";
 import { PayoutPaymentPanel } from "@/components/admin/PayoutPaymentPanel";
 import { listPayoutReceipts } from "@/lib/api/core-client";
 
@@ -65,17 +63,7 @@ import { PayoutPeriodPicker } from "@/components/financeiro/PayoutPeriodPicker";
 import { PayoutAnnualView } from "@/components/financeiro/PayoutAnnualView";
 import { PayoutClosingReminder } from "@/components/financeiro/PayoutClosingReminder";
 import { ConsolidatedReportDialog } from "@/components/financeiro/ConsolidatedReportDialog";
-import {
-  payoutPendingLabel,
-  payoutRateLabel,
-  payoutDisplayRate,
-  payoutPresentation,
-  payoutHasUnresolvedFlow,
-} from "@/lib/payout-presentation";
 import { runSyncPeriods, type PeriodResult } from "@/lib/stayo-central/sync-periods";
-import { hasCurrentFinanceContract } from "@/lib/finance-contract-version";
-import { hasPendingIdentity } from "@/lib/payout-identity";
-
 export const Route = createFileRoute("/financeiro/repasses")({
   validateSearch: (
     search: Record<string, unknown>,
@@ -153,17 +141,20 @@ function Page() {
   const [period, setPeriod] = useState<"mes" | "ano">("mes");
   const [year, setYear] = useState(() => Number(previousCompetence().slice(0, 4)));
   const yearOptions = Array.from({ length: 5 }, (_, i) => new Date().getFullYear() + 1 - i);
-  const props = useQuery({
+  const readCatalog = useServerFn(readPayoutCatalog);
+  const catalog = useQuery({
     queryKey: ["payout", "props"],
-    queryFn: async () => {
-      const { data, error } = await db()
-        .from("implementation_projects")
-        .select("id, code, nickname, condominium_name, unit, owner_id, status, core_property_id")
-        .order("code");
-      if (error) throw error;
-      return data.filter(isPayoutPropertyEligible);
-    },
+    queryFn: async () => readCatalog(),
+    staleTime: 60000,
+    retry: 1,
   });
+  // An error invalidates even a cached selection. Never offer a stale beneficiary.
+  const props = {
+    data: catalog.isError ? undefined : catalog.data?.ready,
+    isPending: catalog.isPending,
+    isError: catalog.isError,
+    refetch: catalog.refetch,
+  };
   const impl = props.data?.some((p) => p.id === chosenImpl) ? chosenImpl : "";
   const propertyIds = props.data?.map((p) => p.id) ?? [];
   const covers = useQuery({
@@ -180,22 +171,25 @@ function Page() {
       const c = db();
       const [res, exp, tr, cond] = await Promise.all([
         c
-          .from("payout_reservations")
-          .select("*")
+          .from("payout_statement_rows")
+          .select("*", { count: "exact" })
           .eq("implementation_id", impl)
           .gte("checkin_date", from)
           .lte("checkin_date", to)
-          .order("checkin_date"),
+          .order("checkin_date")
+          .order("reservation_code")
+          .order("closing_kind", { nullsFirst: true })
+          .order("id"),
         c
           .from("property_expenses")
-          .select("*")
+          .select("*", { count: "exact" })
           .eq("implementation_id", impl)
           .gte("occurred_on", from)
           .lte("occurred_on", to)
           .order("occurred_on"),
         c
           .from("payout_transfers")
-          .select("*")
+          .select("*", { count: "exact" })
           .eq("implementation_id", impl)
           .eq("competence", month)
           .order("paid_on"),
@@ -206,6 +200,8 @@ function Page() {
           .maybeSingle(),
       ]);
       for (const r of [res, exp, tr, cond]) if (r.error) throw r.error;
+      if ([res, exp, tr].some((r) => r.count == null || r.data?.length !== r.count))
+        throw new Error("Leitura incompleta dos lançamentos de repasse.");
       return {
         res: res.data ?? [],
         exp: exp.data ?? [],
@@ -215,24 +211,18 @@ function Page() {
       };
     },
   });
-  const refresh = () => qc.invalidateQueries({ queryKey: ["payout", impl, month] });
-  const s = useMemo(
-    () =>
-      data.data
-        ? computeStatement(
-            month,
-            data.data.fee,
-            data.data.res as never,
-            data.data.exp,
-            data.data.tr,
-          )
-        : null,
-    [data.data, month],
-  );
-  const remove = async (
-    table: "payout_reservations" | "property_expenses" | "payout_transfers",
-    id: string,
-  ) => {
+  const refresh = async () => {
+    await Promise.all(
+      [
+        ["payout", impl, month],
+        ["payout-annual", impl],
+        ["payout", "closing"],
+        ["payout-consolidated"],
+        ["payout-adjustments", impl],
+      ].map((queryKey) => qc.invalidateQueries({ queryKey })),
+    );
+  };
+  const remove = async (table: "payout_reservations" | "property_expenses", id: string) => {
     if (!confirm("Excluir este lançamento?")) return;
     const { error } = await db().from(table).delete().eq("id", id);
     if (error) toast.error("Não foi possível excluir.");
@@ -297,7 +287,7 @@ function Page() {
           ),
         (result) => ({
           failed: result.failed > 0,
-          detail: `${result.found} reserva(s) · ${result.imported} nova(s), ${result.updated} atualizada(s)${result.preserved ? ` · ${result.preserved} preservada(s) por falha` : ""}${result.protected ? ` · ${result.protected} protegida(s) por pagamento ou histórico da rotina` : ""}${result.kept ? ` · ${result.kept} ajuste(s) manual(is) preservado(s)` : ""}${result.removed ? ` · ${result.removed} cancelada(s)/bloqueada(s) retirada(s)` : ""}`,
+          detail: `${result.found} reserva(s) · ${result.imported} nova(s), ${result.updated} atualizada(s)${result.preserved ? ` · ${result.preserved} preservada(s) para conferência` : ""}${result.protected ? ` · ${result.protected} protegida(s) por pagamento ou histórico da rotina` : ""}${result.kept ? ` · ${result.kept} ajuste(s) manual(is) preservado(s)` : ""}${result.removed ? ` · ${result.removed} cancelada(s)/bloqueada(s) retirada(s)` : ""}`,
           issues: result.issues.map((i) => `${i.code}: ${i.reason}`),
         }),
       );
@@ -334,8 +324,6 @@ function Page() {
       setSyncing(false);
     }
   };
-  const auto = data.data?.res.filter((r) => r.payout_flow === "platform_auto") ?? [];
-
   const closing = data.data
     ? payoutPdfBalance({
         competence: month,
@@ -346,20 +334,11 @@ function Page() {
       })
     : null;
 
-  const amounts = payoutPresentation(
-    (data.data?.res ?? []) as PayoutPdfReservation[],
-    data.data?.fee ?? null,
-  );
-  const rate = payoutDisplayRate(
-    (data.data?.res ?? []) as PayoutPdfReservation[],
-    data.data?.fee ?? null,
-  );
-  const flowPending =
-    payoutHasUnresolvedFlow((data.data?.res ?? []) as PayoutPdfReservation[]) ||
-    !!s?.missingFeeCount ||
-    !!s?.unavailableCount;
-  const displayAmount = (value: number | null) => (value === null ? "Não informado" : brl(value));
-
+  const s = closing?.statement;
+  const syncFailed = visibleResults.some((result) => result.status === "failed");
+  const [generating, setGenerating] = useState(false);
+  const busy = syncing || data.isFetching || catalog.isFetching || generating;
+  const canExport = !!data.data && !data.isError && !props.isError && !syncFailed && !busy;
   const selectedProperty = props.data?.find((p) => p.id === impl);
   const propertyTitle = selectedProperty ? propertyLabel(selectedProperty) : "";
   const monthTitle = new Date(`${month}-01T12:00:00Z`).toLocaleDateString("pt-BR", {
@@ -367,7 +346,6 @@ function Page() {
     year: "numeric",
     timeZone: "UTC",
   });
-  const [generating, setGenerating] = useState(false);
   const [consolidatedOpen, setConsolidatedOpen] = useState(false);
   const [reportIds, setReportIds] = useState<string[]>([]);
   const pdfReady =
@@ -378,7 +356,7 @@ function Page() {
       reservations: data.data.res as PayoutPdfReservation[],
     });
   const runPdf = async () => {
-    if (!selectedProperty || !data.data) return;
+    if (!selectedProperty || !data.data || !canExport) return false;
     setGenerating(true);
     try {
       const snapshot = data.data;
@@ -410,26 +388,37 @@ function Page() {
         receipts,
       );
       toast.success("PDF gerado com sua assinatura padrão.");
+      return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Não foi possível gerar o PDF.");
+      return false;
     } finally {
       setGenerating(false);
     }
   };
 
   return (
-    <div className="payout-workspace">
+    <div className={impl ? "payout-workspace pr-workspace" : "payout-workspace"}>
       <AdminPageHeader
-        title="Relatório de repasse"
-        description={
-          propertyTitle
-            ? `${propertyTitle} · ${period === "ano" ? `Ano de ${year}` : monthTitle}`
-            : "Reservas, despesas e repasses por imóvel"
+        title={
+          impl ? (period === "ano" ? "Resumo anual" : "Fechamento mensal") : "Relatório de repasse"
         }
+        description={impl ? "" : "Reservas, despesas e repasses por imóvel"}
         actions={
-          <Link to="/financeiro" className="admin-inline-link">
-            Financeiro
-          </Link>
+          canOpenProperty && selectedProperty ? (
+            <Link
+              to="/implantacao/$id"
+              params={{ id: impl }}
+              className="admin-inline-link"
+              aria-label={`Abrir ficha de ${propertyTitle}`}
+            >
+              Ficha do imóvel <ArrowUpRight size={15} />
+            </Link>
+          ) : (
+            <Link to="/financeiro" className="admin-inline-link">
+              Financeiro
+            </Link>
+          )
         }
       />
       <div className={`payout-filters${!impl ? " is-browsing" : ""}`}>
@@ -437,7 +426,7 @@ function Page() {
           properties={props.data ?? []}
           covers={covers.data ?? {}}
           value={impl}
-          disabled={props.isPending || props.isError || syncing}
+          disabled={props.isPending || props.isError || syncing || generating}
           onSelect={(ids) => {
             if (ids.length === 1 && ids[0]) setImpl(ids[0]);
             else {
@@ -448,7 +437,7 @@ function Page() {
         />
         {impl ? (
           <PayoutPeriodPicker
-            disabled={syncing}
+            disabled={syncing || generating}
             period={period}
             month={month}
             year={period === "ano" ? year : Number(month.slice(0, 4))}
@@ -476,61 +465,113 @@ function Page() {
         )}
         {impl && (
           <div className="payout-filter-actions">
-            {canImportOwners && (
-              <Button
-                variant="outline"
-                size="icon"
-                className="h-11 w-11"
-                disabled={syncing}
-                onClick={runOwners}
-                title="Importar proprietários vinculados"
-                aria-label="Importar proprietários vinculados"
-              >
-                <Users />
-              </Button>
-            )}
-            <Button
-              className="payout-primary h-11"
-              disabled={!impl || syncing}
-              onClick={() => void runSync()}
-            >
-              <RefreshCw className={syncing ? "animate-spin" : ""} />
-              {syncing ? "Atualizando reservas…" : "Atualizar reservas"}
-            </Button>
             <Button
               variant="outline"
-              className="h-11"
-              disabled={!impl || syncing}
-              onClick={() => void runSync(false, true)}
-              title="Reimporta os valores do STAYO APP e preserva os ajustes manuais"
+              disabled={busy}
+              onClick={() => void runSync()}
+              aria-label="Atualizar reservas"
             >
-              <RotateCcw />
-              Limpar e reimportar
+              <RefreshCw className={syncing ? "animate-spin" : ""} />
+              {syncing ? "Atualizando…" : "Atualizar"}
             </Button>
-            {period === "mes" && (
-              <Button
-                variant="outline"
-                className="h-11"
-                disabled={!impl || data.isFetching || generating || syncing}
-                onClick={runPdf}
-                title={
-                  !pdfReady || !s?.isFinalBalance
-                    ? "Há pendências: o PDF sai como parcial, com a lista de registros"
-                    : "Baixar relatório mensal definitivo"
-                }
-              >
-                <FileDown />
-                {generating
-                  ? "Gerando PDF…"
-                  : !pdfReady || !s?.isFinalBalance
-                    ? "Gerar PDF parcial"
-                    : "Gerar PDF"}
-              </Button>
-            )}
+            {period === "mes" &&
+              (!pdfReady ||
+                !s?.isFinalBalance ||
+                selectedProperty?.status !== "ativo" ||
+                !selectedProperty.owner_id) && (
+                <Button
+                  className="payout-primary"
+                  disabled={!canExport}
+                  onClick={runPdf}
+                  title={
+                    !pdfReady || !s?.isFinalBalance
+                      ? "Há pendências: o PDF sai como parcial, com a lista de registros"
+                      : "Baixar relatório mensal definitivo"
+                  }
+                >
+                  <FileDown />
+                  {generating
+                    ? "Gerando PDF…"
+                    : !pdfReady || !s?.isFinalBalance
+                      ? "PDF parcial"
+                      : "Gerar PDF"}
+                </Button>
+              )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" aria-label="Mais ações" disabled={busy}>
+                  <Ellipsis />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => void runSync(false, true)}>
+                  <RotateCcw />
+                  Limpar e reimportar
+                </DropdownMenuItem>
+                {canImportOwners && (
+                  <DropdownMenuItem onSelect={() => void runOwners()}>
+                    <Users />
+                    Importar proprietários vinculados
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem asChild>
+                  <Link to="/financeiro">Voltar ao financeiro</Link>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         )}
       </div>
 
+      {!impl && !catalog.isError && catalog.data && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted-foreground">
+            {catalog.data.ready.length} de {catalog.data.activeCount} imóveis ativos no App com
+            vínculo conferido
+          </p>
+          <Button
+            variant="outline"
+            disabled={syncing || !propertyIds.length}
+            onClick={() => {
+              setReportIds(propertyIds);
+              setConsolidatedOpen(true);
+            }}
+          >
+            <RefreshCw />
+            Importar reservas de todos os imóveis
+          </Button>
+        </div>
+      )}
+      {!impl && !catalog.isError && !!catalog.data?.review.length && (
+        <details className="rounded-lg border bg-muted p-3 text-sm" open>
+          <summary className="cursor-pointer font-medium">
+            Vínculos que exigem revisão ({catalog.data.review.length})
+          </summary>
+          <ul>
+            {catalog.data.review.map((item, i) => (
+              <li key={i} className="mt-2">
+                <b>{item.label}</b> · {item.reason}{" "}
+                {canOpenProperty && item.id && (
+                  <Link
+                    className="admin-inline-link"
+                    to="/implantacao/$id"
+                    params={{ id: item.id }}
+                    search={{ secao: "imovel" }}
+                  >
+                    Conferir ficha
+                  </Link>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {selectedProperty && (selectedProperty.status !== "ativo" || !selectedProperty.owner_id) && (
+        <p role="status" className="rounded-lg border bg-muted p-3 text-sm">
+          Conferência disponível. Para pagar, confira o vínculo com o proprietário e a ativação da
+          ficha.
+        </p>
+      )}
       {canImportOwners && ownerReviews.length > 0 && (
         <details className="rounded-lg border bg-white p-3 text-sm">
           <summary className="cursor-pointer font-medium">
@@ -555,36 +596,21 @@ function Page() {
       )}
 
       {visibleResults.length > 0 && (
-        <PayoutSyncProgress
-          results={visibleResults}
-          months={syncMonths}
-          syncing={syncing}
-          onRetry={() => void runSync(true)}
-        />
-      )}
-
-      {selectedProperty && (
-        <div className="payout-selected-property">
-          <PayoutPropertyPhoto url={covers.data?.[impl]} name={propertyTitle} large />
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-medium text-muted-foreground">{selectedProperty.code}</p>
-            <h2 className="mt-1 text-xl font-semibold">{propertyTitle}</h2>
-            <p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
-              <CalendarDays size={14} />
-              {period === "ano" ? `Ano de ${year}` : monthTitle} · competência pela data de check-in
-            </p>
-          </div>
-          {canOpenProperty && (
-            <Link
-              to="/implantacao/$id"
-              params={{ id: impl }}
-              className="admin-inline-link shrink-0"
-              aria-label={`Abrir ficha de ${propertyTitle}`}
-            >
-              Ficha do imóvel <ArrowUpRight size={15} />
-            </Link>
-          )}
-        </div>
+        <details className="pr-fold" open={syncing || syncFailed}>
+          <summary>
+            {syncing
+              ? "Atualizando reservas…"
+              : syncFailed
+                ? "Falha de atualização"
+                : "Última atualização"}
+          </summary>
+          <PayoutSyncProgress
+            results={visibleResults}
+            months={syncMonths}
+            syncing={syncing}
+            onRetry={() => void runSync(true)}
+          />
+        </details>
       )}
 
       {consolidatedOpen && (
@@ -631,7 +657,10 @@ function Page() {
           </div>
           {props.isError ? (
             <p role="alert" className="text-sm text-destructive">
-              Não foi possível carregar os imóveis.
+              Não foi possível carregar os imóveis.{" "}
+              <Button variant="outline" onClick={() => void props.refetch()}>
+                Tentar novamente
+              </Button>
             </p>
           ) : props.isPending ? (
             <div className="payout-property-grid">
@@ -669,7 +698,7 @@ function Page() {
                       />
                       <span className="payout-tile-status">
                         <span />
-                        Em operação
+                        {p.status === "ativo" ? "Ativo" : "Para conferência"}
                       </span>
                     </span>
                     <span className="payout-tile-body">
@@ -695,305 +724,123 @@ function Page() {
           propertyCode={selectedProperty.code}
           ownerId={selectedProperty.owner_id}
         />
-      ) : data.isError ? (
+      ) : data.isError || props.isError ? (
         <p role="alert" className="text-sm text-destructive">
-          Não foi possível carregar. Verifique se você tem acesso ao financeiro.
+          Não foi possível conferir todos os lançamentos.
+          <Button variant="outline" onClick={() => void refresh()}>
+            Tentar novamente
+          </Button>
         </p>
-      ) : !data.data || !s ? (
+      ) : !data.data || !s || !closing ? (
         <p className="text-sm text-muted-foreground">Carregando…</p>
       ) : (
         <>
           {!data.data.payoutMode &&
             data.data.res.some((r) => !isStatementExcluded(r) && r.channel === "airbnb") && (
               <p role="alert" className="border-l-2 border-destructive bg-muted p-3 text-sm">
-                <b>Modalidade de repasse não configurada.</b> As reservas Airbnb mantêm o fluxo
-                anterior; atualizar valores não confirma quem recebeu nem altera a modalidade
-                automaticamente. Confira a divisão direta no STAYO APP antes do fechamento.
+                Confira no Guia quem recebeu as reservas do Airbnb. A modalidade de repasse está em
+                aberto.
               </p>
             )}
-          <div className="payout-metrics grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Metric
-              tone="navy"
-              icon={<CalendarDays />}
-              label="Reservas do mês"
-              value={String(s.autoCount + s.stayoCount)}
-            />
-            <Metric
-              tone="received"
-              icon={<CreditCard />}
-              label="Parte STAYO · calculada"
-              value={displayAmount(amounts.stayo)}
-            />
-            <Metric
-              tone="neutral"
-              icon={<Coins />}
-              label="Proprietário · pagamento direto confirmado"
-              value={displayAmount(amounts.ownerDirectConfirmed)}
-            />
-            <Metric
-              tone={s.status === "a_compensar" ? "danger" : "balance"}
-              icon={<Wallet />}
-              label={
-                !s.isFinalBalance
-                  ? "Saldo residual preliminar"
-                  : s.status === "a_compensar"
-                    ? "Saldo residual a compensar"
-                    : s.status === "zerado"
-                      ? "Saldo residual zerado"
-                      : "Saldo residual a repassar"
-              }
-              value={displayAmount(flowPending ? null : Math.abs(s.balance))}
-            />
-          </div>
-          <Section title="Reservas do mês" count={s.autoCount + s.stayoCount}>
-            <ResTable
-              rows={(data.data.res as Res[]).filter((r) => !isStatementExcluded(r))}
-              feePercent={data.data.fee}
-              onDelete={(id) => remove("payout_reservations", id)}
-              onSaved={() => {
-                refresh();
-                qc.invalidateQueries({ queryKey: ["payout-adjustments", impl] });
-              }}
-            />
-            <div className="payout-reservation-actions">
-              <ReservationForm impl={impl} flow="stayo" month={month} onSaved={refresh} />
-              <ReservationForm impl={impl} flow="platform_auto" month={month} onSaved={refresh} />
-            </div>
-          </Section>
-          <Section title="Despesas do mês">
+          {syncFailed && (
+            <p role="alert" className="text-sm text-destructive">
+              A atualização falhou. Estes são os dados anteriores. Tente novamente antes de emitir o
+              relatório.
+            </p>
+          )}
+          <PayoutMonthReview
+            key={impl + month}
+            projectId={impl}
+            month={month}
+            rows={data.data.res as ReservationRow[]}
+            percent={data.data.fee}
+            closing={closing}
+            locked={data.data.tr.length > 0 || busy}
+            onDelete={(id) => remove("payout_reservations", id)}
+            onSaved={refresh}
+          />
+          {!data.data.tr.length && !busy && (
+            <details className="pr-fold" key={"new" + impl + month}>
+              <summary>Adicionar reserva ou taxa</summary>
+              <div className="payout-reservation-actions flex flex-wrap gap-2">
+                <PayoutItemEditor
+                  projectId={impl}
+                  month={month}
+                  fee={data.data.fee}
+                  onSaved={refresh}
+                />
+                <ReservationForm impl={impl} flow="stayo" month={month} onSaved={refresh} />
+                <ReservationForm impl={impl} flow="platform_auto" month={month} onSaved={refresh} />
+              </div>
+            </details>
+          )}
+          <details className="pr-fold" key={"expenses" + impl + month}>
+            <summary>
+              Despesas ({data.data.exp.length})<span>{brl(s.expenseTotal)} do proprietário</span>
+            </summary>
             {data.data.exp.length === 0 ? (
               <p className="text-sm text-muted-foreground">Nenhuma despesa neste mês.</p>
             ) : (
               <ul className="divide-y text-sm">
                 {data.data.exp.map((e) => (
-                  <li key={e.id} className="flex items-center gap-3 py-2">
-                    <span className="w-20">{br(e.occurred_on)}</span>
-                    <span className="flex-1">
+                  <li key={e.id} className="flex flex-wrap items-center gap-2 py-2">
+                    <span className="text-xs">{br(e.occurred_on)}</span>
+                    <span className="min-w-0 flex-1 break-words">
                       {CATEGORIES[e.category as keyof typeof CATEGORIES]} · {e.description}
                       {!e.charged_to_owner && " (por conta da STAYO)"}
                     </span>
                     <b>{brl(e.amount_cents)}</b>
-                    <Del onClick={() => remove("property_expenses", e.id)} />
+                    {!data.data?.tr.length && (
+                      <Del onClick={() => remove("property_expenses", e.id)} />
+                    )}
                   </li>
                 ))}
               </ul>
             )}
-            <ExpenseForm impl={impl} month={month} onSaved={refresh} />
-          </Section>
-          <Section
-            title="Balancete"
-            subtitle={`Competência por check-in · administração ${rate === null ? "por reserva" : `de ${rate}%`} sobre a base líquida.`}
-          >
-            <dl className="grid gap-1 text-sm">
-              {(
-                [
-                  ["Valor líquido de hospedagem das reservas", amounts.net],
-                  [`Parte STAYO (${payoutRateLabel(rate)}) · calculada`, amounts.stayo],
-                  [
-                    `Parte do proprietário (${payoutRateLabel(rate, true)}) · calculada`,
-                    amounts.owner,
-                  ],
-                ] as const
-              ).map(([label, value]) => (
-                <div key={label} className="flex justify-between gap-4 py-2">
-                  <dt>{label}</dt>
-                  <dd className="shrink-0 tabular-nums">{displayAmount(value)}</dd>
-                </div>
+            {!data.data.tr.length && <ExpenseForm impl={impl} month={month} onSaved={refresh} />}
+          </details>
+          {data.data.tr.length > 0 && (
+            <ul className="mt-3 divide-y text-sm">
+              <li className="text-xs text-muted-foreground">
+                Mês protegido por repasse registrado
+              </li>
+              {data.data.tr.map((t) => (
+                <li key={t.id} className="flex flex-wrap items-center gap-2 py-2">
+                  <span className="flex-1">
+                    Repasse em {br(t.paid_on)} · {t.method.toUpperCase()}
+                  </span>
+                  <b>{brl(t.amount_cents)}</b>
+                </li>
               ))}
-              <Line l="(−) Despesas do proprietário" v={-s.expenseTotal} />
-              <div className="flex justify-between gap-4 border-t py-2">
-                <dt className="flex items-center gap-2">
-                  <CircleCheck size={16} className="text-primary shrink-0" />
-                  Pagamento direto confirmado · Airbnb
-                </dt>
-                <dd className="shrink-0 tabular-nums">
-                  {closing?.airbnbReceived == null ? "Não informado" : brl(closing.airbnbReceived)}
-                </dd>
-              </div>
-              {closing?.hasOtherDirect && (
-                <div className="flex justify-between gap-4 py-2">
-                  <dt>Pagamento direto confirmado · outras plataformas</dt>
-                  <dd className="shrink-0 tabular-nums">
-                    {closing.otherDirectReceived == null
-                      ? "Não informado"
-                      : brl(closing.otherDirectReceived)}
-                  </dd>
-                </div>
-              )}
-              <Line l="Repasses STAYO já realizados" v={s.transferred} />
-              <div className="flex justify-between gap-4 border-t py-2 font-semibold">
-                <dt>Total pago ao proprietário (confirmado)</dt>
-                <dd className="shrink-0 tabular-nums">
-                  {closing?.totalReceived == null ? "Não informado" : brl(closing.totalReceived)}
-                </dd>
-              </div>
-            </dl>
-            {!s.complete && (
-              <p
-                role="alert"
-                className="mt-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm"
-              >
-                <b>Valores pendentes:</b> {s.incompleteCount + s.autoIncompleteCount} reserva(s) têm
-                valor não informado. O último valor conhecido é preservado; o PDF sai parcial e o
-                Pix fica bloqueado.
-              </p>
-            )}
-            {s.pendingRecords.length > 0 && (
-              <div role="status" className="mt-3 rounded-md border p-3 text-sm">
-                <b>Registros que impedem o fechamento ({s.pendingRecords.length}):</b>
-                <ul className="mt-2 list-disc pl-5">
-                  {s.pendingRecords.map((p) => (
-                    <li key={p.code + p.guest}>{payoutPendingLabel(p)}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {s.autoCount > 0 && !s.missingFeeCount && (
-              <dl className="mt-3 grid gap-1 rounded-md border p-3 text-sm">
-                <Line
-                  l="Recebido direto pela plataforma · valor calculado"
-                  v={s.autoOwnerCalculated}
-                />
-                <div className="flex justify-between gap-4 py-2">
-                  <dt>Pagamento confirmado</dt>
-                  <dd>{displayAmount(closing?.autoConfirmed ?? null)}</dd>
-                </div>
-                <Line
-                  l="Pendente de comprovação (não é dívida da STAYO)"
-                  v={s.autoOwnerUnproven}
-                  strong
-                />
-              </dl>
-            )}
-            {s.complete && !s.isFinalBalance && (
-              <p role="status" className="rounded-md border bg-muted p-3 text-sm">
-                <b>Subtotal preliminar, não é fechamento definitivo:</b>{" "}
-                {[
-                  s.unavailableCount > 0 &&
-                    `Reservas fora do cálculo por pendência (${s.unavailableCount})`,
-                  s.missingFeeCount > 0 && "taxa de administração a confirmar",
-                  s.legacyCount > 0 &&
-                    `${s.legacyCount} reserva(s) da integração anterior aguardam conciliação v1.2`,
-                  s.directPayoutPendingCount > 0 &&
-                    `${s.directPayoutPendingCount} pagamento(s) direto(s) sem comprovação (não é dívida da STAYO nem quitação)`,
-                  s.classificationCount > 0 &&
-                    `${s.classificationCount} reserva(s) com valor a classificar`,
-                  s.inconsistentCount > 0 &&
-                    `${s.inconsistentCount} reserva(s) com dados inconsistentes no STAYO APP`,
-                ]
-                  .filter(Boolean)
-                  .join("; ")}
-                .
-              </p>
-            )}
-            <div
-              className={`mt-3 rounded-md p-4 ${s.status === "a_compensar" ? "bg-destructive/10" : "payout-balance-total"}`}
-            >
-              <p className="text-sm">
-                {!s.isFinalBalance
-                  ? "Saldo residual preliminar"
-                  : s.status === "a_repassar"
-                    ? "Saldo residual a repassar ao proprietário (até o dia 10)"
-                    : s.status === "a_compensar"
-                      ? "Saldo residual a compensar pelo proprietário"
-                      : "Saldo residual zerado"}
-              </p>
-              <p className="text-2xl font-semibold">
-                {displayAmount(flowPending ? null : Math.abs(s.balance))}
-              </p>
-              {!s.isFinalBalance && (
-                <p className="mt-1 text-xs">Confira as pendências indicadas antes do repasse.</p>
-              )}
-            </div>
-            {data.data.tr.length > 0 && (
-              <ul className="mt-3 divide-y text-sm">
-                {data.data.tr.map((t) => (
-                  <li key={t.id} className="flex items-center gap-3 py-2">
-                    <span className="flex-1">
-                      Repasse em {br(t.paid_on)} · {t.method.toUpperCase()}
-                    </span>
-                    <b>{brl(t.amount_cents)}</b>
-                    <Del onClick={() => remove("payout_transfers", t.id)} />
-                  </li>
-                ))}
-              </ul>
-            )}
-            <PayoutPaymentPanel
-              implementationId={impl}
-              competence={month}
-              balance={s.balance}
-              complete={s.isFinalBalance && pdfReady}
-              pendingCount={s.pendingRecords.length}
-              generating={generating}
-              onDownload={runPdf}
-              onSaved={refresh}
-              ownerId={selectedProperty?.owner_id ?? null}
-              propertyName={propertyTitle}
-            />
-          </Section>
+            </ul>
+          )}
+          <PayoutPaymentPanel
+            implementationId={impl}
+            competence={month}
+            balance={s.balance}
+            key={[impl, month, data.dataUpdatedAt].join("-")}
+            complete={
+              s.isFinalBalance &&
+              pdfReady &&
+              !syncing &&
+              !syncFailed &&
+              !data.isFetching &&
+              selectedProperty?.status === "ativo" &&
+              !!selectedProperty.owner_id
+            }
+            pendingCount={s.pendingRecords.length}
+            generating={generating}
+            onDownload={runPdf}
+            onSaved={refresh}
+            ownerId={selectedProperty?.owner_id ?? null}
+            propertyName={propertyTitle}
+          />
         </>
       )}
     </div>
   );
 }
 
-function Metric({
-  tone,
-  icon,
-  label,
-  value,
-}: {
-  tone: string;
-  icon: ReactNode;
-  label: string;
-  value: string;
-}) {
-  return (
-    <div className={`payout-metric is-${tone}`}>
-      <span className="payout-metric-icon" aria-hidden="true">
-        {icon}
-      </span>
-      <div className="min-w-0">
-        <p>{label}</p>
-        <strong>{value}</strong>
-      </div>
-    </div>
-  );
-}
-function Section({
-  title,
-  subtitle,
-  count,
-  children,
-}: {
-  title: string;
-  subtitle?: string;
-  count?: number;
-  children: ReactNode;
-}) {
-  return (
-    <section className="payout-section space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div>
-          <h2 className="text-xl font-semibold">{title}</h2>
-          {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
-        </div>
-        {count !== undefined && (
-          <span className="text-sm text-muted-foreground">
-            {count} {count === 1 ? "reserva" : "reservas"}
-          </span>
-        )}
-      </div>
-      {children}
-    </section>
-  );
-}
-const Line = ({ l, v, strong }: { l: string; v: number; strong?: boolean }) => (
-  <div className={`flex justify-between gap-4 py-2 ${strong ? "border-t font-semibold" : ""}`}>
-    <dt>{l}</dt>
-    <dd className="shrink-0 tabular-nums">{brl(v)}</dd>
-  </div>
-);
 const Del = ({ onClick }: { onClick: () => void }) => (
   <Button
     variant="ghost"
@@ -1007,220 +854,6 @@ const Del = ({ onClick }: { onClick: () => void }) => (
     <Trash2 size={16} />
   </Button>
 );
-const maskCpf = (c?: string | null) => (c ? `***.${c.replace(/\D/g, "").slice(3, 6)}.***-**` : "—");
-
-type Res = PayoutPdfReservation & { id: string; manual_amounts?: string[] | null };
-/** Valor que o Guia não informou: nunca exibido como R$ 0,00. */
-const Amount = ({ r, k, v }: { r: Res; k: string; v: number | null }) =>
-  v === null || r.missing_amounts?.includes(k) ? (
-    <span
-      className="rounded bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive"
-      title="Valor ou taxa a confirmar"
-    >
-      Não informado
-    </span>
-  ) : (
-    <>{brl(v)}</>
-  );
-function ResTable({
-  rows,
-  feePercent,
-  onDelete,
-  onSaved,
-}: {
-  rows: Res[];
-  feePercent: number | null;
-  onDelete: (id: string) => void;
-  onSaved: () => void;
-}) {
-  const groups = payoutChannelGroups(rows, feePercent);
-  const rate = payoutDisplayRate(rows, feePercent);
-  return (
-    <div
-      className="payout-grouped-scroll"
-      tabIndex={0}
-      role="region"
-      aria-label="Reservas agrupadas por canal"
-    >
-      <table className="payout-table payout-grouped-table w-full text-sm">
-        <caption className="sr-only">
-          Reservas do mês agrupadas por canal, com subtotais de Valor total, STAYO e Proprietário.
-        </caption>
-        <thead className="text-left text-muted-foreground">
-          <tr>
-            <th scope="col">Reserva</th>
-            <th scope="col">Hóspede titular / CPF</th>
-            <th scope="col">Período</th>
-            <th scope="col" className="text-right whitespace-nowrap">
-              Líquido hospedagem
-            </th>
-            <th scope="col" className="text-right whitespace-nowrap">
-              STAYO · {payoutRateLabel(rate)}
-            </th>
-            <th scope="col" className="text-right whitespace-nowrap">
-              Proprietário · {payoutRateLabel(rate, true)}
-            </th>
-            <th scope="col">
-              <span className="sr-only">Ações</span>
-            </th>
-          </tr>
-        </thead>
-        {groups.map((group) => (
-          <tbody key={group.channel} data-channel={group.channel}>
-            <tr className="payout-group-heading">
-              <th colSpan={7} scope="rowgroup">
-                <span className="payout-group-heading-content">
-                  <span className="inline-flex items-center gap-2">
-                    {group.channel === "airbnb" ? (
-                      <AirbnbMark />
-                    ) : group.channel === "direta" ? (
-                      <BedDouble size={18} />
-                    ) : (
-                      <Globe size={18} />
-                    )}
-                    {group.channel === "direta"
-                      ? "Reservas diretas"
-                      : (CHANNELS[group.channel as keyof typeof CHANNELS] ?? "Outro")}
-                  </span>
-                  <span className="payout-group-count">
-                    {group.reservations.length}{" "}
-                    {group.reservations.length === 1 ? "reserva" : "reservas"}
-                  </span>
-                </span>
-              </th>
-            </tr>
-            {group.reservations.length === 0 && (
-              <tr>
-                <td colSpan={7} className="text-muted-foreground">
-                  Nenhuma reserva neste canal no mês.
-                </td>
-              </tr>
-            )}
-            {group.reservations.map((r) => {
-              const split = payoutPdfSplit(r, feePercent);
-              const splitKey =
-                r.missing_amounts?.find((k) => ["gross", "cleaning", "platform_fee"].includes(k)) ??
-                "gross";
-              const confirmed =
-                !r.missing_amounts?.includes("owner_direct") && r.owner_direct_cents > 0;
-              const direct = r.payout_flow === "platform_auto";
-              const legacy = !!r.central_reservation_id && !hasCurrentFinanceContract(r);
-              return (
-                <tr key={r.id}>
-                  <td>
-                    <span className="font-semibold">{r.reservation_code || "Sem código"}</span>
-                    <span className="mt-1 block text-xs text-muted-foreground">
-                      {direct ? "Pagamento pela plataforma" : "Repasse pela STAYO"}
-                    </span>
-                    {legacy && (
-                      <span className="mt-1 block text-xs font-medium text-destructive">
-                        Integração anterior · conciliação pendente
-                      </span>
-                    )}
-                  </td>
-                  <td>
-                    <span className="font-medium">{r.guest_name}</span>
-                    <span
-                      className="mt-1 block text-xs text-muted-foreground"
-                      title={
-                        hasPendingIdentity(r)
-                          ? "Nome e documento aguardam conferência conjunta"
-                          : "CPF completo no PDF do relatório"
-                      }
-                    >
-                      {hasPendingIdentity(r)
-                        ? "Identidade pendente"
-                        : !r.guest_cpf && r.guest_document
-                          ? "Documento estrangeiro"
-                          : `CPF ${maskCpf(r.guest_cpf)}`}
-                    </span>
-                  </td>
-                  <td className="whitespace-nowrap">
-                    {br(r.checkin_date)} – {br(r.checkout_date)}
-                  </td>
-                  <td className="text-right font-semibold whitespace-nowrap">
-                    <Amount r={r} k={splitKey} v={split.base} />
-                  </td>
-                  <td className="text-right whitespace-nowrap">
-                    <Amount r={r} k={splitKey} v={split.stayo} />
-                  </td>
-                  <td className="text-right font-semibold whitespace-nowrap">
-                    <span className="inline-flex items-center justify-end gap-1.5">
-                      <Amount r={r} k={splitKey} v={split.owner} />
-                      {direct && (
-                        <span
-                          title={
-                            confirmed
-                              ? "Pagamento direto ao proprietário confirmado"
-                              : "Recebimento direto não confirmado"
-                          }
-                        >
-                          {confirmed ? (
-                            <CircleCheck
-                              size={16}
-                              className="payout-receipt-confirmed"
-                              aria-label="Pagamento direto confirmado"
-                            />
-                          ) : (
-                            <CircleDashed
-                              size={16}
-                              className="text-muted-foreground"
-                              aria-label="Recebimento direto não confirmado"
-                            />
-                          )}
-                        </span>
-                      )}
-                    </span>
-                  </td>
-                  <td>
-                    <span className="payout-reservation-actions inline-flex">
-                      {((r.missing_amounts?.length ?? 0) > 0 ||
-                        (r.manual_amounts?.length ?? 0) > 0) && (
-                        <PayoutAmountEditor row={r} onSaved={onSaved} feePercent={split.pct} />
-                      )}
-                      <Del onClick={() => onDelete(r.id)} />
-                    </span>
-                  </td>
-                </tr>
-              );
-            })}
-            <tr className="payout-group-subtotal">
-              <th scope="row" colSpan={3}>
-                Subtotal ·{" "}
-                {group.channel === "direta"
-                  ? "Diretas"
-                  : (CHANNELS[group.channel as keyof typeof CHANNELS] ?? "Outro")}
-              </th>
-              {(["base", "stayo", "owner"] as const).map((key) => (
-                <td key={key} className="text-right whitespace-nowrap">
-                  {group.complete ? brl(group.totals[key]) : "Não informado"}
-                </td>
-              ))}
-              <td />
-            </tr>
-          </tbody>
-        ))}
-      </table>
-    </div>
-  );
-}
-
-function AirbnbMark() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="18"
-      height="18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      aria-hidden="true"
-    >
-      <path d="M12 20c-3-3.4-5.1-6.1-4-8.7 1.4-3 6.6-3 8 0 1.1 2.6-1 5.3-4 8.7Zm0 0c-2.6 2.7-5.5 4.2-8 2.1-2.5-2.2-.7-5.4.4-7.8L9 4.2C9.8 2.5 10.5 1 12 1s2.2 1.5 3 3.2l4.6 10.1c1.1 2.4 2.9 5.6.4 7.8-2.5 2.1-5.4.6-8-2.1Z" />
-    </svg>
-  );
-}
-
 function useSaver(onSaved: () => void) {
   const [busy, setBusy] = useState(false);
   return {

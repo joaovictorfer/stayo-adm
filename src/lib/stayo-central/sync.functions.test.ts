@@ -19,6 +19,10 @@ import { syncCentralReservations } from "./sync.functions";
 
 const projectId = "11111111-1111-4111-8111-111111111111";
 const propertyId = "22222222-2222-4222-8222-222222222222";
+const linkedProperty = {
+  ok: true,
+  data: { data: { id: propertyId, name: "Casa teste", status: "active" } },
+};
 const reservationId = "33333333-3333-4333-8333-333333333333";
 const syntheticCpf = "529.982.247-25";
 let localRows: Record<string, unknown>[] = [];
@@ -57,7 +61,13 @@ async function sync(titular: Record<string, unknown>, existing = true, statement
           select: () => ({
             eq: () => ({
               maybeSingle: async () => ({
-                data: { id: projectId, core_property_id: propertyId },
+                data: {
+                  id: projectId,
+                  core_property_id: propertyId,
+                  nickname: "Casa teste",
+                  unit: null,
+                  condominium_name: null,
+                },
                 error: null,
               }),
             }),
@@ -101,40 +111,42 @@ async function sync(titular: Record<string, unknown>, existing = true, statement
     ...localRows.map((r) => ({ ...active, id: r["central_reservation_id"], status: "cancelled" })),
   ];
   mocks.get.mockImplementation(async (path: string) =>
-    path.endsWith("/statement")
-      ? {
-          ok: statementOk,
-          data: {
-            data: {
-              reservation: { id: reservationId },
-              property: { id: propertyId },
-              titular_guest: {
-                identity: { version: 1, source: "reservation", source_id: reservationId },
-                document_visibility: "sensitive_scope",
-                document_status: "valid_cpf",
-                document: syntheticCpf,
-                ...titular,
-              },
-              finance: {
-                status: "available",
-                gross: { cents: 250000 },
-                cleaning: { cents: 30000 },
-                platform_fee: { cents: 0 },
-              },
-            },
-          },
-        }
-      : path.includes("/finance/receivables/")
-        ? { ok: false, kind: "unavailable", status: 503 }
-        : {
-            ok: true,
+    path.startsWith("/admin/properties/")
+      ? linkedProperty
+      : path.endsWith("/statement")
+        ? {
+            ok: statementOk,
             data: {
               data: {
-                items,
-                page: { has_more: false, next_cursor: null, count: items.length, limit: 100 },
+                reservation: { id: reservationId },
+                property: { id: propertyId },
+                titular_guest: {
+                  identity: { version: 1, source: "reservation", source_id: reservationId },
+                  document_visibility: "sensitive_scope",
+                  document_status: "valid_cpf",
+                  document: syntheticCpf,
+                  ...titular,
+                },
+                finance: {
+                  status: "available",
+                  gross: { cents: 250000 },
+                  cleaning: { cents: 30000 },
+                  platform_fee: { cents: 0 },
+                },
               },
             },
-          },
+          }
+        : path.includes("/finance/receivables/")
+          ? { ok: false, kind: "unavailable", status: 503 }
+          : {
+              ok: true,
+              data: {
+                data: {
+                  items,
+                  page: { has_more: false, next_cursor: null, count: items.length, limit: 100 },
+                },
+              },
+            },
   );
   const handler = syncCentralReservations as unknown as (input: unknown) => Promise<unknown>;
   await handler({

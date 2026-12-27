@@ -9,6 +9,8 @@ import { IDENTITY_PENDING } from "./payout-identity";
  */
 export type PayoutFlow = "platform_auto" | "stayo";
 export interface StatementReservation {
+  closing_kind?: "extension" | "extra" | "cancellation" | "no_show" | "note" | null;
+  closing_note?: string | null;
   payout_flow: PayoutFlow;
   checkin_date: string;
   gross_cents: number;
@@ -19,6 +21,10 @@ export interface StatementReservation {
   central_reservation_id?: string | null;
   notes?: string | null;
 }
+export const isClosingItem = (r: Pick<StatementReservation, "closing_kind">) =>
+  !!r.closing_kind && r.closing_kind !== "note";
+export const countStays = (rs: StatementReservation[]) =>
+  rs.filter((r) => !isClosingItem(r)).length;
 export interface StatementExpense {
   occurred_on: string;
   amount_cents: number;
@@ -57,6 +63,13 @@ export function reservationAdminPercent(
   const markers = [...r.notes.matchAll(/\[admin-pct:([^\]]*)\]/g)];
   return markers.length === 1 ? payoutFee(markers[0]?.[1]) : null;
 }
+export function administrationCents(base: number, pct: number) {
+  // A comissão em centavos deve arredondar do mesmo jeito que numeric no PostgreSQL.
+  const basisPoints = Math.round(pct * 100);
+  return basisPoints / 100 === pct && Number.isSafeInteger(base * basisPoints)
+    ? Math.round((base * basisPoints) / 10000)
+    : Math.round((base * pct) / 100);
+}
 /**
  * Bruto para divisão = só hospedagem (parte STAYO sem limpeza + parte do proprietário).
  * Limpeza e taxa da plataforma saem uma única vez; se o valor já é o repasse líquido, a taxa não é descontada de novo.
@@ -67,7 +80,7 @@ export function reservationSplit(r: StatementReservation, fallbackPercent: numbe
   const fee = feeNetted ? 0 : r.platform_fee_cents;
   const base = Math.max(0, r.gross_cents - r.cleaning_cents - fee);
   if (pct === null) return { base, stayo: null, owner: null, pct, fee };
-  const stayo = Math.round((base * pct) / 100);
+  const stayo = administrationCents(base, pct);
   return { base, stayo, owner: base - stayo, pct, fee };
 }
 const REASONS: Record<string, string> = {
@@ -115,6 +128,14 @@ export function statementPendingRecords(
     const reasons: string[] = [];
     if (fee !== undefined && reservationAdminPercent(r, fee) === null)
       reasons.push("taxa de administração a confirmar");
+    if (
+      fee !== undefined &&
+      r.payout_flow === "platform_auto" &&
+      r.owner_direct_cents <= 0 &&
+      (reservationSplit(r, fee).owner ?? 0) > 0 &&
+      !r.missing_amounts?.some((k) => ["payout_pending", "owner_direct"].includes(k))
+    )
+      reasons.push("pagamento direto sem comprovação");
     for (const m of r.missing_amounts ?? [])
       reasons.push(
         m.startsWith("classify:") ? "classificação da estadia a confirmar" : (REASONS[m] ?? m),
@@ -126,10 +147,11 @@ export function statementPendingRecords(
       (/^h[óo]spede stays$/i.test(r.guest_name.trim()) || !r.guest_name.trim())
     )
       reasons.push("nome e documento do hóspede a recuperar");
-    if (r.checkout_date)
+    if (r.checkout_date && !isClosingItem(r))
       for (const [j, o] of rows.entries())
         if (
           j !== i &&
+          !isClosingItem(o) &&
           !isStatementExcluded(o) &&
           o.checkout_date &&
           r.checkin_date < o.checkout_date &&
@@ -250,7 +272,8 @@ export function computeStatement(
     autoOwnerDirect,
     autoAdminFee,
     autoOwnerCalculated,
-    stayoCount: stayo.length,
+    stayoCount: countStays(stayo),
+    itemCount: stayo.length - countStays(stayo),
     stayoGross,
     platformFees,
     cleaning,

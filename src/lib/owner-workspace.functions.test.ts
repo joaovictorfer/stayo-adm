@@ -60,6 +60,27 @@ describe("permissão para conferir os repasses do proprietário", () => {
     });
   });
 
+  it("desvincula o relatório do identificador de consulta de documentos", async () => {
+    const rpc = vi.fn(async (name: string, args: { p_snapshot?: unknown }) => {
+      if (name === "has_admin_role") return { data: true, error: null };
+      expect(JSON.stringify(args.p_snapshot)).not.toMatch(/original|sintético|•••/);
+      return { data: "simulado", error: null };
+    });
+    await actions[1]!({
+      data: {
+        snapshot: {
+          implementationId: "project",
+          months: [
+            {
+              reservations: [{ id: "original", guestName: "Titular sintético", cpfMasked: "•••" }],
+            },
+          ],
+        },
+      },
+      context: { supabase: { rpc } },
+    });
+    expect(rpc).toHaveBeenCalledTimes(2);
+  });
   it("não apresenta saldo final com uma reserva em revisão de competência", () => {
     const row = {
       id: "test",

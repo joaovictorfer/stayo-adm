@@ -79,6 +79,31 @@ describe("documentos de titular com identidade pendente", () => {
     expect(pending.statement.isFinalBalance).toBe(false);
   });
 
+  it("identifica a hipótese de taxa zero no PDF parcial e não exibe saldo se faltar o bruto", async () => {
+    const draw = vi.spyOn(PDFPage.prototype, "drawText").mockImplementation(() => undefined);
+    const data = {
+      ...input,
+      reservations: [{ ...reservation, missing_amounts: ["platform_fee", "identity_pending"] }],
+    };
+    await generatePayoutPdf(data);
+    const captured = () =>
+      draw.mock.calls
+        .map(([value]) => value)
+        .join(" ")
+        .replace(/\s+/g, " ");
+    expect(captured()).toContain("PARCIAL");
+    expect(captured()).toContain("Estimativa com taxa de canal zero");
+    expect(captured()).toContain("R$ 720,00");
+    expect(captured()).not.toContain("123.456.789-09");
+    draw.mockClear();
+    await generatePayoutPdf({
+      ...input,
+      reservations: [{ ...reservation, missing_amounts: ["gross"] }],
+    });
+    expect(captured()).not.toContain("R$ 720,00");
+    expect(captured()).toContain("VALOR EM APURAÇÃO");
+  });
+
   it.each(["mensal", "anual"] as const)(
     "não entrega documento pendente ao renderizador do PDF %s",
     async (period) => {

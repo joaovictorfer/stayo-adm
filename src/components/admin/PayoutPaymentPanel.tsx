@@ -5,7 +5,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import QRCode from "qrcode";
 import { toast } from "sonner";
 import {
-  Check,
   Copy,
   FileCheck,
   FileDown,
@@ -16,7 +15,6 @@ import {
   ArrowUpRight,
   ArrowRight,
   ClipboardPaste,
-  ShieldCheck,
   Lock,
 } from "lucide-react";
 import {
@@ -43,21 +41,9 @@ import {
 const money = (cents: number) =>
   (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const ACCEPTED = ["application/pdf", "image/jpeg", "image/png"];
-type Stage = "pix" | "receipt" | "done";
+type Stage = "pix" | "receipt";
 
-/** Fechamento guiado: conferência → relatório → Pix → comprovante → arquivo final. Só avança com tudo validado. */
-export function PayoutPaymentPanel({
-  implementationId,
-  competence,
-  balance,
-  complete,
-  pendingCount,
-  generating,
-  onDownload,
-  onSaved,
-  ownerId,
-  propertyName,
-}: {
+type PaymentPanelProps = {
   ownerId?: string | null;
   propertyName?: string;
   implementationId: string;
@@ -66,9 +52,39 @@ export function PayoutPaymentPanel({
   complete: boolean;
   pendingCount: number;
   generating: boolean;
-  onDownload: () => Promise<void> | void;
+  onDownload: () => Promise<boolean>;
   onSaved: () => void;
-}) {
+};
+
+export function PayoutPaymentPanel(props: PaymentPanelProps) {
+  const { complete, pendingCount, implementationId, competence, ownerId, balance } = props;
+  if (!complete || pendingCount > 0) {
+    return (
+      <p
+        role="status"
+        className="payout-payment-panel flex items-center gap-2 text-sm text-muted-foreground"
+      >
+        <Lock size={15} className="shrink-0" />
+        Fechamento bloqueado até a conferência.
+      </p>
+    );
+  }
+  // Um Pix ou PDF preparado para outro saldo ou titular nunca acompanha a seleção.
+  return (
+    <PaymentActions key={[implementationId, competence, ownerId, balance].join(":")} {...props} />
+  );
+}
+
+function PaymentActions({
+  implementationId,
+  competence,
+  balance,
+  generating,
+  onDownload,
+  onSaved,
+  ownerId,
+  propertyName,
+}: PaymentPanelProps) {
   const prepare = useServerFn(preparePayoutPayment),
     finalize = useServerFn(finalizePayoutPayment),
     read = useServerFn(listPayoutReceipts);
@@ -77,6 +93,9 @@ export function PayoutPaymentPanel({
     queryKey: ["payout-receipts", implementationId, competence],
     queryFn: () => read({ data: { implementationId, competence } }),
   });
+  const receiptsReady =
+    receipts.isSuccess && receipts.fetchStatus === "idle" && Array.isArray(receipts.data);
+  const hasReceipt = receiptsReady && receipts.data.length > 0;
   const [payment, setPayment] = useState<{
     request: PayoutPaymentRequest;
     code: string;
@@ -95,7 +114,7 @@ export function PayoutPaymentPanel({
   const [reportDone, setReportDone] = useState(false);
   const owner = useQuery({
     queryKey: ["owner-contact", ownerId, implementationId],
-    enabled: !!ownerId,
+    enabled: hasReceipt && !!ownerId,
     queryFn: async () => {
       const c = getSupabaseBrowserClient();
       if (!c || !ownerId) return null;
@@ -127,7 +146,7 @@ export function PayoutPaymentPanel({
     },
   });
   const email = ownerReportEmail({
-    ownerName: owner.data?.name ?? payment?.request.snapshot.recipient.name ?? "",
+    ownerName: owner.data?.name ?? "",
     propertyName: propertyName ?? "",
     competence,
   });
@@ -139,11 +158,10 @@ export function PayoutPaymentPanel({
       toast.error("Não foi possível copiar.");
     }
   };
-  const hasReceipt = (receipts.data?.length ?? 0) > 0;
-  const nothingToPay = complete && balance <= 0;
+  const canPrepare = receiptsReady && !hasReceipt && balance > 0 && reportDone && !generating;
 
   useEffect(() => {
-    if (!payment) {
+    if (!payment || !canPrepare) {
       setQr("");
       return;
     }
@@ -156,11 +174,7 @@ export function PayoutPaymentPanel({
     return () => {
       active = false;
     };
-  }, [payment]);
-  useEffect(() => {
-    setPayment(null);
-    setReportDone(false);
-  }, [implementationId, competence]);
+  }, [payment, canPrepare]);
   useEffect(() => {
     if (!file || !file.type.startsWith("image/")) {
       setPreview("");
@@ -194,7 +208,7 @@ export function PayoutPaymentPanel({
   };
   // Ctrl+V com um print ou arquivo copiado anexa o comprovante.
   useEffect(() => {
-    if (!payment || stage !== "receipt") return;
+    if (!canPrepare || !payment || stage !== "receipt") return;
     const onPaste = (e: ClipboardEvent) => {
       const f = Array.from(e.clipboardData?.files ?? [])[0];
       if (!f) return;
@@ -203,12 +217,23 @@ export function PayoutPaymentPanel({
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [payment, stage]);
+  }, [payment, stage, canPrepare]);
 
   const open = async () => {
+    if (!canPrepare || busy) return;
     setBusy(true);
     try {
       const result = await prepare({ data: { implementationId, competence } });
+      if (
+        result.request.implementation_id !== implementationId ||
+        result.request.competence !== competence ||
+        Number(result.request.amount_cents) !== balance
+      ) {
+        setReportDone(false);
+        onSaved();
+        toast.error("O fechamento mudou. Confira o saldo e gere o relatório novamente.");
+        return;
+      }
       setPayment(result);
       setStage("pix");
       setAmount(formatMoneyText(Number(result.request.amount_cents)));
@@ -221,7 +246,7 @@ export function PayoutPaymentPanel({
     }
   };
   const save = async () => {
-    if (!payment || !file || !confirmed) return;
+    if (!canPrepare || busy || !payment || !file || !confirmed) return;
     setBusy(true);
     const form = new FormData();
     form.set("requestId", payment.request.id);
@@ -231,10 +256,12 @@ export function PayoutPaymentPanel({
     form.set("file", file);
     try {
       await finalize({ data: form });
+      setPayment(null);
+      setReportDone(false);
+      setFile(null);
       toast.success("Repasse registrado com comprovante.");
       await qc.invalidateQueries({ queryKey: ["payout-receipts", implementationId, competence] });
       onSaved();
-      setStage("done");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Não foi possível finalizar o repasse.");
     } finally {
@@ -242,145 +269,139 @@ export function PayoutPaymentPanel({
     }
   };
   const download = async () => {
-    await onDownload();
-    setReportDone(true);
+    if (!receiptsReady || busy || generating) return;
+    setReportDone(false);
+    try {
+      if ((await onDownload()) === true) setReportDone(true);
+    } catch {
+      toast.error("Não foi possível gerar o relatório. Tente novamente.");
+    }
   };
 
-  const paid = hasReceipt || nothingToPay;
-  const steps = [
-    {
-      key: "check",
-      title: "Conferência",
-      text: complete ? "Tudo validado" : `${pendingCount || "Há"} pendência(s) para resolver acima`,
-      done: complete,
-      active: !complete,
-    },
-    {
-      key: "report",
-      title: "Relatório",
-      text: reportDone ? "Relatório baixado" : "Confira o PDF antes de pagar",
-      done: complete && (reportDone || paid),
-      active: complete && !reportDone && !paid,
-    },
-    {
-      key: "pay",
-      title: "Pagamento Pix",
-      text: nothingToPay ? "Nada a repassar" : hasReceipt ? "Pago" : "Gerar QR Code e pagar",
-      done: paid,
-      active: complete && reportDone && !paid,
-    },
-    {
-      key: "file",
-      title: "Arquivo final",
-      text: "Relatório com comprovante",
-      done: false,
-      active: complete && paid,
-    },
-  ];
+  if (receipts.isError || (receipts.isSuccess && !Array.isArray(receipts.data))) {
+    return (
+      <div className="payout-payment-panel flex flex-wrap items-center gap-2">
+        <p role="alert" className="text-sm text-destructive">
+          Não foi possível conferir os comprovantes.
+        </p>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={receipts.isFetching}
+          onClick={() => void receipts.refetch()}
+        >
+          Tentar novamente
+        </Button>
+      </div>
+    );
+  }
+  if (!receiptsReady) {
+    return (
+      <p role="status" className="payout-payment-panel text-sm text-muted-foreground">
+        Conferindo comprovantes…
+      </p>
+    );
+  }
 
+  const needsPayment = !hasReceipt && balance > 0;
   return (
     <div className="payout-payment-panel">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h3 className="text-base font-semibold">Fechamento do mês</h3>
-        {complete ? (
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-[color:var(--payout-success)]">
-            <ShieldCheck size={14} />
-            Validado
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-destructive">
-            <Lock size={14} />
-            Bloqueado até resolver pendências
-          </span>
-        )}
-      </div>
-      <ol className="grid gap-2 sm:grid-cols-4">
-        {steps.map((st, i) => (
-          <li
-            key={st.key}
-            data-active={st.active}
-            data-done={st.done}
-            className="flex items-start gap-3 rounded-lg border p-3 transition-all duration-300 data-[active=true]:border-[color:var(--payout-cobalt)] data-[active=true]:bg-[color:var(--payout-sky)] data-[active=true]:shadow-sm data-[done=true]:border-[color:var(--payout-success)]/40"
-          >
-            <span
-              className={`grid size-7 shrink-0 place-items-center rounded-full text-xs font-semibold transition-colors ${st.done ? "bg-[color:var(--payout-success)] text-white" : st.active ? "bg-[color:var(--payout-cobalt)] text-white" : "bg-muted text-muted-foreground"}`}
-            >
-              {st.done ? <Check size={14} /> : i + 1}
-            </span>
-            <span className="min-w-0">
-              <strong className="block text-sm">{st.title}</strong>
-              <span className="block text-xs text-muted-foreground">{st.text}</span>
-            </span>
-          </li>
-        ))}
-      </ol>
-      <div className="mt-4 flex flex-wrap gap-2">
-        {!complete && (
-          <p className="text-sm text-muted-foreground">
-            Resolva os registros listados no balancete. Só é possível fechar com tudo validado.
-          </p>
-        )}
-        {complete && !paid && (
-          <>
-            <Button
-              variant={reportDone ? "outline" : "default"}
-              className={reportDone ? "" : "payout-primary"}
-              disabled={generating}
-              onClick={() => void download()}
-            >
-              <FileDown size={17} />
-              {generating
-                ? "Gerando…"
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold">Fechamento do mês</h3>
+          <p className="mt-1 text-xs text-muted-foreground" role="status">
+            {hasReceipt
+              ? balance > 0
+                ? "Há um comprovante e saldo em aberto. Confira o repasse."
+                : "Repasse registrado com comprovante."
+              : balance <= 0
+                ? "Sem saldo a repassar."
                 : reportDone
-                  ? "Baixar relatório de novo"
-                  : "1. Gerar relatório"}
-            </Button>
-            <Button
-              className="payout-primary"
-              disabled={!reportDone || busy || receipts.isError}
-              onClick={open}
-              title={reportDone ? undefined : "Gere e confira o relatório primeiro"}
-            >
-              <QrCode size={17} />
-              {busy ? "Preparando…" : "2. Fazer pagamento Pix"}
-            </Button>
-          </>
-        )}
-        {complete && paid && (
-          <Button className="payout-primary" disabled={generating} onClick={() => void download()}>
+                  ? "Confira o PDF antes de gerar o Pix."
+                  : "Gere o relatório para conferir o repasse."}
+          </p>
+        </div>
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+          <Button
+            variant={needsPayment && reportDone ? "outline" : "default"}
+            className={`h-11 grow sm:grow-0 ${needsPayment && reportDone ? "" : "payout-primary"}`}
+            disabled={generating || busy}
+            onClick={() => void download()}
+          >
             <FileDown size={17} />
             {generating
               ? "Gerando…"
-              : hasReceipt
-                ? "Baixar relatório final com comprovante"
-                : "Baixar relatório final"}
+              : reportDone
+                ? "Baixar novamente"
+                : balance <= 0
+                  ? "Baixar relatório final"
+                  : "Gerar relatório"}
           </Button>
-        )}
+          {needsPayment && reportDone && (
+            <Button
+              className="payout-primary h-11 grow sm:grow-0"
+              disabled={!canPrepare || busy}
+              onClick={open}
+            >
+              <QrCode size={17} />
+              {busy ? "Preparando…" : "Gerar Pix"}
+            </Button>
+          )}
+        </div>
       </div>
-      {receipts.isError && (
-        <p role="alert" className="mt-2 text-sm text-destructive">
-          Acesso financeiro restrito ou comprovantes indisponíveis.
-        </p>
-      )}
       {hasReceipt && (
-        <div className="mt-3 grid gap-2">
-          {receipts.data!.map((receipt) => (
+        <div className="mt-3 grid min-w-0 gap-2">
+          {receipts.data.map((receipt) => (
             <a
               key={receipt.id}
               href={receipt.url}
               target="_blank"
               rel="noreferrer"
-              className="admin-inline-link"
+              className="admin-inline-link min-w-0 [overflow-wrap:anywhere]"
             >
               <FileCheck size={16} />
               {receipt.name}
             </a>
           ))}
+          {balance <= 0 && (
+            <details className="text-sm">
+              <summary className="cursor-pointer font-medium">Texto para o e-mail</summary>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {owner.data?.email && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void copy(owner.data!.email!, "E-mail")}
+                  >
+                    <Copy size={16} />
+                    Copiar e-mail
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void copy(email.subject, "Título")}
+                >
+                  <Copy size={16} />
+                  Copiar título
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!owner.data?.name}
+                  onClick={() => void copy(email.body, "Texto")}
+                >
+                  <Copy size={16} />
+                  Copiar texto
+                </Button>
+              </div>
+            </details>
+          )}
         </div>
       )}
 
       <Dialog
-        open={!!payment}
+        open={canPrepare && !!payment}
         onOpenChange={(o) => {
           if (!o && !busy) setPayment(null);
         }}
@@ -388,28 +409,18 @@ export function PayoutPaymentPanel({
         <DialogContent className="payout-pix-dialog">
           <DialogHeader className="payout-pix-header">
             <span className="payout-pix-heading-icon">
-              {stage === "pix" ? (
-                <QrCode size={23} />
-              ) : stage === "receipt" ? (
-                <Upload size={23} />
-              ) : (
-                <Check size={23} />
-              )}
+              {stage === "pix" ? <QrCode size={23} /> : <Upload size={23} />}
             </span>
             <div className="min-w-0">
               <DialogTitle className="payout-pix-title">
-                {stage === "pix"
-                  ? "Pagamento por Pix"
-                  : stage === "receipt"
-                    ? "Anexar comprovante"
-                    : "Repasse concluído"}
+                {stage === "pix" ? "Pagamento por Pix" : "Anexar comprovante"}
               </DialogTitle>
               <DialogDescription className="payout-pix-recipient">
                 {payment?.request.snapshot.recipient.name}
               </DialogDescription>
             </div>
           </DialogHeader>
-          {payment && (
+          {canPrepare && payment && (
             <div
               className="payout-pix-body animate-in fade-in-0 slide-in-from-bottom-2 duration-300"
               key={stage}
@@ -511,7 +522,7 @@ export function PayoutPaymentPanel({
                         {file ? <FileCheck size={24} /> : <ClipboardPaste size={24} />}
                       </span>
                     )}
-                    <strong className="text-sm">
+                    <strong className="min-w-0 text-sm [overflow-wrap:anywhere]">
                       {file ? file.name : "Cole o comprovante com Ctrl+V"}
                     </strong>
                     <span className="text-xs text-muted-foreground">
@@ -542,7 +553,7 @@ export function PayoutPaymentPanel({
                     />
                     <span>Confirmo que o pagamento foi realizado ao titular acima.</span>
                   </label>
-                  <div className="mt-5 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 border-t pt-5">
+                  <div className="mt-5 grid gap-3 border-t pt-5 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
                     <Button
                       variant="outline"
                       className="h-[46px] rounded-[10px] px-5"
@@ -567,58 +578,6 @@ export function PayoutPaymentPanel({
                       {busy ? "Salvando…" : "Concluir repasse"}
                     </Button>
                   </div>
-                </div>
-              )}
-              {stage === "done" && (
-                <div className="payout-pix-finalize grid justify-items-center gap-3 text-center">
-                  <span className="grid size-16 place-items-center rounded-full bg-[color:var(--payout-success)] text-white animate-in zoom-in-50 duration-500">
-                    <Check size={32} />
-                  </span>
-                  <p className="text-sm">
-                    Repasse de <b>{money(parseMoneyText(amount) ?? 0)}</b> registrado com
-                    comprovante.
-                  </p>
-                  <Button
-                    className="payout-pix-submit"
-                    disabled={generating}
-                    onClick={() => void download()}
-                  >
-                    <FileDown size={18} />
-                    {generating ? "Gerando…" : "Baixar relatório final com comprovante"}
-                  </Button>
-                  <div className="mt-2 grid w-full gap-2 border-t pt-4">
-                    <p className="text-xs text-muted-foreground">
-                      Enviar por e-mail
-                      {owner.data?.email ? (
-                        <>
-                          {" "}
-                          para{" "}
-                          <button
-                            type="button"
-                            className="font-semibold text-foreground underline-offset-2 hover:underline"
-                            onClick={() => void copy(owner.data!.email!, "E-mail")}
-                          >
-                            {owner.data.email}
-                          </button>
-                        </>
-                      ) : (
-                        " · proprietário sem e-mail cadastrado"
-                      )}
-                    </p>
-                    <div className="grid grid-cols-2 gap-2">
-                      <Button variant="outline" onClick={() => void copy(email.subject, "Título")}>
-                        <Copy size={16} />
-                        Copiar título
-                      </Button>
-                      <Button variant="outline" onClick={() => void copy(email.body, "Texto")}>
-                        <Copy size={16} />
-                        Copiar texto
-                      </Button>
-                    </div>
-                  </div>
-                  <Button variant="ghost" onClick={() => setPayment(null)}>
-                    Fechar
-                  </Button>
                 </div>
               )}
             </div>
