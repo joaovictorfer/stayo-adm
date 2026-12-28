@@ -3475,6 +3475,76 @@ export type Database = {
         }
         Relationships: []
       }
+      payout_closing_items: {
+        Row: {
+          admin_pct: number
+          amount_cents: number
+          created_at: string
+          created_by: string
+          implementation_id: string
+          item_id: string
+          kind: string
+          nights: number
+          occurred_on: string
+          reason: string
+          report_note: string
+          reservation_code: string
+          reservation_id: string | null
+          revision: number
+          voided: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          admin_pct: number
+          amount_cents: number
+          created_at?: string
+          created_by: string
+          implementation_id: string
+          item_id: string
+          kind: string
+          nights: number
+          occurred_on: string
+          reason: string
+          report_note: string
+          reservation_code: string
+          reservation_id?: string | null
+          revision: number
+          voided?: boolean
+        }
+        Update: {
+          admin_pct?: number
+          amount_cents?: number
+          created_at?: string
+          created_by?: string
+          implementation_id?: string
+          item_id?: string
+          kind?: string
+          nights?: number
+          occurred_on?: string
+          reason?: string
+          report_note?: string
+          reservation_code?: string
+          reservation_id?: string | null
+          revision?: number
+          voided?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "payout_closing_items_implementation_id_fkey"
+            columns: ["implementation_id"]
+            isOneToOne: false
+            referencedRelation: "implementation_projects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "payout_closing_items_reservation_id_fkey"
+            columns: ["reservation_id"]
+            isOneToOne: false
+            referencedRelation: "payout_reservations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       payout_payment_requests: {
         Row: {
           amount_cents: number
@@ -4711,7 +4781,75 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      payout_current_items: {
+        Row: {
+          admin_pct: number | null
+          amount_cents: number | null
+          created_at: string | null
+          created_by: string | null
+          implementation_id: string | null
+          item_id: string | null
+          kind: string | null
+          nights: number | null
+          occurred_on: string | null
+          reason: string | null
+          report_note: string | null
+          reservation_code: string | null
+          reservation_id: string | null
+          revision: number | null
+          voided: boolean | null
+        }
+        ComputedFields: never
+        Relationships: [
+          {
+            foreignKeyName: "payout_closing_items_implementation_id_fkey"
+            columns: ["implementation_id"]
+            isOneToOne: false
+            referencedRelation: "implementation_projects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "payout_closing_items_reservation_id_fkey"
+            columns: ["reservation_id"]
+            isOneToOne: false
+            referencedRelation: "payout_reservations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      payout_statement_rows: {
+        Row: {
+          central_reservation_id: string | null
+          channel: string | null
+          checkin_date: string | null
+          checkout_date: string | null
+          cleaning_cents: number | null
+          closing_id: string | null
+          closing_kind: string | null
+          closing_nights: number | null
+          closing_note: string | null
+          closing_revision: number | null
+          closing_source: string | null
+          created_at: string | null
+          created_by: string | null
+          gross_cents: number | null
+          guest_cpf: string | null
+          guest_document: string | null
+          guest_name: string | null
+          id: string | null
+          implementation_id: string | null
+          manual_amounts: string[] | null
+          missing_amounts: string[] | null
+          notes: string | null
+          owner_direct_cents: number | null
+          payout_flow: string | null
+          platform_fee_cents: number | null
+          reservation_code: string | null
+          updated_at: string | null
+        }
+        ComputedFields: never
+        Relationships: []
+      }
     }
     Functions: {
       admin_action_stayo_charge: {
@@ -5102,6 +5240,25 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      admin_save_payout_item: {
+        Args: {
+          p_cents: number
+          p_code: string
+          p_confirm_cents: number
+          p_date: string
+          p_item_id: string
+          p_kind: string
+          p_nights: number
+          p_note: string
+          p_pct: number
+          p_project: string
+          p_reason: string
+          p_revision: number
+          p_source: string
+          p_void: boolean
+        }
+        Returns: number
       }
       admin_save_proposal_draft: { Args: { p_data: Json }; Returns: Json }
       admin_save_stayo_charge: { Args: { p_data: Json }; Returns: Json }
