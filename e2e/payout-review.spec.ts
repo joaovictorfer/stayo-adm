@@ -105,12 +105,12 @@ test("Repasses • revisão móvel explica a estimativa e preserva o bloqueio", 
   await expect(monthly.getByText("Em revisão", { exact: true })).toBeVisible();
   await expect(page.getByText("Gerar Pix")).toHaveCount(0);
   const direct = monthly.locator(".pr-row").first();
-  await expect(direct.locator("summary")).toContainText("R$ 1.120,00");
-  await expect(direct.locator("summary")).toContainText("Se a taxa for zero");
+  await expect(direct.locator(":scope > summary")).toContainText("R$ 1.120,00");
+  await expect(direct.locator(":scope > summary")).toContainText("Se a taxa for zero");
   const widths = [320, 375, 390, 430, 768, 1280];
   for (const expanded of [false, true]) {
     if (expanded) {
-      await direct.locator("summary").click();
+      await direct.locator(":scope > summary").click();
       await monthly.getByText("Como chegamos ao valor").click();
       await expect(direct.getByText("A conferir", { exact: true })).toBeVisible();
       await expect(direct.getByText("Revisar valores")).toBeVisible();
@@ -132,10 +132,10 @@ test("Repasses • revisão móvel explica a estimativa e preserva o bloqueio", 
       expect(over, "largura " + width).toEqual([]);
     }
   }
-  await monthly.locator(".pr-row").last().locator("summary").click();
+  await monthly.locator(".pr-row").last().locator(":scope > summary").click();
   await expect(monthly.locator(".pr-row").last().getByText("Revisar valores")).toBeVisible();
   const received = monthly.locator(".pr-receipt").last();
-  await received.locator("summary").click();
+  await received.locator(":scope > summary").click();
   await received.getByRole("button", { name: "Plataforma pagou parte" }).click();
   await received.getByLabel("Já recebido pelo proprietário", { exact: true }).fill("650,00");
   await expect(received.locator(".pr-receipt-total")).toContainText("1.350,00");
