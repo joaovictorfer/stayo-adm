@@ -66,6 +66,11 @@ test("Repasses • revisão móvel explica a estimativa e preserva o bloqueio", 
     const request = route.request(),
       url = new URL(request.url());
     if (url.origin !== baseURL) return route.abort();
+    if (url.pathname === "/src/lib/stayo-central/payout-audit.functions.ts")
+      return route.fulfill({
+        contentType: "application/javascript",
+        body: `export const readPayoutAudit=async()=>[{implementationId:"${id}",state:"review",expected:2,matched:2,missing:0,balance:312000,issues:["Conferir titular"],flowPending:true,sourceMismatch:false,manual:0,reportReady:false,dueDay10:true,toConfirm:[]}];export const confirmPayoutFlow=async()=>{throw Error("unexpected mutation")};`,
+      });
     if (url.pathname === "/src/lib/stayo-central/payout-catalog.functions.ts")
       return route.fulfill({
         contentType: "application/javascript",
@@ -131,5 +136,25 @@ test("Repasses • revisão móvel explica a estimativa e preserva o bloqueio", 
   await direct.getByText("Extras e observações").click();
   await expect(page.getByRole("dialog").getByText("Ajustar fechamento")).toBeVisible();
   await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Todos os imóveis", exact: true }).click();
+  const list = page.getByRole("region", { name: "Fechamento por imóvel" });
+  await expect(list.locator(".pa-row")).toContainText("2 de 2 no ADM");
+  await expect(list.locator(".pa-row")).toContainText("Estimativa");
+  await expect(list.getByText(/Preparar relatórios/)).toHaveCount(0);
+  await list.getByRole("button", { name: /Prontos/ }).click();
+  await expect(list.locator(".pa-row")).toHaveCount(0);
+  await list.getByRole("button", { name: /Conferir 1/ }).click();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    const over = await list.evaluate((el) =>
+      [document.documentElement, el, ...el.querySelectorAll(".pa-row,.pa-tabs,.pa-tools,.pa-head")]
+        .filter((e) => e.scrollWidth > e.clientWidth + 1)
+        .map((e) => e.className),
+    );
+    expect(over, "lista " + width).toEqual([]);
+  }
+  await list.locator(".pa-row").click();
+  await expect(monthly).toBeVisible();
+  await expect(page).toHaveURL(/mes=2026-12/);
   expect(writes).toEqual([]);
 });

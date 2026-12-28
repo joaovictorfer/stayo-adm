@@ -249,6 +249,8 @@ export function PayoutMonthReview({
   rows,
   percent,
   closing,
+  sourcePending = false,
+  withhold = false,
   projectId,
   month,
   locked,
@@ -258,6 +260,8 @@ export function PayoutMonthReview({
   rows: ReservationRow[];
   percent: number | null;
   closing: Closing;
+  sourcePending?: boolean;
+  withhold?: boolean;
   projectId: string;
   month: string;
   locked: boolean;
@@ -265,12 +269,16 @@ export function PayoutMonthReview({
   onSaved: () => void;
 }) {
   const s = closing.statement;
-  const review = reviewMonth(rows, percent);
+  const calculated = reviewMonth(rows, percent);
+  const review = withhold
+    ? { ...calculated, unavailable: true, net: null, stayo: null, owner: null, directPending: true }
+    : calculated;
   const rate = payoutDisplayRate(rows, percent);
   const active = rows.filter((r) => !isStatementExcluded(r));
   const simulations = active.filter((r) => reviewSplit(r, percent).scenario).length;
   const identityRows = active.filter((r) => hasPendingIdentity(r));
   const onlyIdentity =
+    !sourcePending &&
     identityRows.length > 0 &&
     !review.unavailable &&
     !review.scenario &&
@@ -282,16 +290,18 @@ export function PayoutMonthReview({
         identityRows.some((r) => (r.reservation_code || "Sem código") === p.code),
     );
   const stays = countStays(active);
-  const pending = !s.isFinalBalance || review.unavailable || review.directPending;
+  const pending = sourcePending || !s.isFinalBalance || review.unavailable || review.directPending;
   const title = review.unavailable
     ? "Saldo do mês"
-    : s.balance < 0
-      ? "A compensar"
-      : s.balance === 0
-        ? "Saldo do mês"
-        : pending && !onlyIdentity
-          ? "Repasse estimado"
-          : "A repassar";
+    : sourcePending
+      ? "Saldo estimado"
+      : s.balance < 0
+        ? "A compensar"
+        : s.balance === 0
+          ? "Saldo do mês"
+          : pending && !onlyIdentity
+            ? "Repasse estimado"
+            : "A repassar";
   return (
     <div className="pr-review">
       <section className="pr-summary" aria-label="Resumo do mês">

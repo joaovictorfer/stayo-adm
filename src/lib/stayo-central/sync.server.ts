@@ -1,3 +1,4 @@
+import { channelOf } from "./payout-channel";
 import { payoutLinkMatches } from "../payout-catalog";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -80,7 +81,7 @@ export async function gate(
 
 export async function listAll(
   http: ListHttp,
-  resource: "reservations" | "owners" | "properties",
+  resource: "reservations" | "owners" | "properties" | "receivables",
   extra: Record<string, string> = {},
 ) {
   const items: ReturnType<typeof validateSyncPage>["items"] = [];
@@ -88,12 +89,16 @@ export async function listAll(
   const seenCursors = new Set<string>();
   let cursor: string | null = null;
   for (let page = 0; page < 20; page++) {
-    const res = await http.get(`/admin/${resource}`, loose, {
-      limit: "100",
-      ...(resource === "reservations" ? { include_blocks: "true" } : {}),
-      ...extra,
-      ...(cursor ? { cursor } : {}),
-    });
+    const res = await http.get(
+      resource === "receivables" ? FINANCE_RECEIVABLE_PATH : `/admin/${resource}`,
+      loose,
+      {
+        limit: "100",
+        ...(resource === "reservations" ? { include_blocks: "true" } : {}),
+        ...extra,
+        ...(cursor ? { cursor } : {}),
+      },
+    );
     if (!res.ok)
       throw new Error(
         "Não foi possível consultar a lista do STAYO APP. Os registros anteriores foram preservados.",
@@ -120,18 +125,6 @@ export async function checkPayoutLink(
     );
 }
 
-const channelOf = (c: string | null | undefined) => {
-  const v = (c || "").toLowerCase();
-  return v.includes("airbnb")
-    ? "airbnb"
-    : v.includes("booking")
-      ? "booking"
-      : v.includes("decolar")
-        ? "decolar"
-        : v.includes("diret")
-          ? "direta"
-          : "outro";
-};
 const cents = (amount: unknown) => {
   const value = asFields(amount)?.["cents"];
   return typeof value === "number" && value >= 0 ? value : null;

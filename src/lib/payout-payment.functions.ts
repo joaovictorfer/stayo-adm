@@ -59,6 +59,16 @@ async function assertServerPayoutReady(
     throw new Error("Confira a ativação e o titular do imóvel.");
   const { checkPayoutLink, gate } = await import("./stayo-central/sync.server");
   await checkPayoutLink(await gate({ supabase }), link.data);
+  // A conferência da tela pode estar desatualizada, inclusive entre o preparo e a baixa.
+  const { readMonthlyAudit } = await import("./stayo-central/payout-audit.server");
+  const audit = await readMonthlyAudit(supabase, competence).catch(() => {
+    throw new Error("Não foi possível conferir o mês no ADM e no Guia. Tente novamente.");
+  });
+  const matches = audit.filter((item) => item.implementationId === implementationId);
+  if (matches.length !== 1 || matches[0]?.state !== "ready")
+    throw new Error("Confira as pendências deste imóvel no fechamento do mês antes de continuar.");
+  if (matches[0].balance !== checked.balance)
+    throw new Error("O saldo diverge da conferência do mês. Atualize o fechamento.");
   return { balance: checked.balance, fee };
 }
 
