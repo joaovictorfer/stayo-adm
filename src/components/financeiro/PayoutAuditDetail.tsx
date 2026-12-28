@@ -6,6 +6,8 @@ import { Input } from "@/components/ui/input";
 import { confirmPayoutFlow } from "@/lib/stayo-central/payout-audit.functions";
 import type { PropertyAudit } from "@/lib/payout-audit";
 
+const day = (iso: string) => iso.slice(5).split("-").reverse().join("/");
+
 export function PayoutAuditDetail({
   audit,
   month,
@@ -77,7 +79,7 @@ export function PayoutAuditDetail({
       </details>
       {choices.length > 0 && (
         <details className="mt-2">
-          <summary>Confirmar repasse pela Stayo ({choices.length})</summary>
+          <summary>Stayo vai repassar a parte integral ({choices.length})</summary>
           <fieldset disabled={saving || disabled} className="mt-3 grid gap-3">
             <p>
               Selecione apenas reservas em que o proprietário ainda não recebeu nada, nem pela
@@ -103,7 +105,7 @@ export function PayoutAuditDetail({
                       setIds(e.target.checked ? [...ids, c.id] : ids.filter((id) => id !== c.id))
                     }
                   />{" "}
-                  {c.code}
+                  {c.code} · {day(c.arrival)} a {day(c.departure)}
                 </label>
               ))}
             </div>

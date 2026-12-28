@@ -73,7 +73,7 @@ export type PropertyAudit = {
   flowPending: boolean;
   manual: number;
   reportReady: boolean;
-  toConfirm: { id: string; updated_at: string; code: string }[];
+  toConfirm: { id: string; updated_at: string; code: string; arrival: string; departure: string }[];
 };
 const source = z.object({
   id: z.string(),
@@ -181,10 +181,20 @@ export function auditPortfolio(input: AuditInput): PropertyAudit[] {
         f.reservation_status !== b.status ||
         f.financial_status === "cancelled" ||
         (f.channel && channelOf(f.channel) !== r.channel) ||
-        !contract ||
-        contract.inconsistencies.length
+        !contract
       ) {
         fail(label + " · conferir recebível no App");
+        continue;
+      }
+      if (contract.inconsistencies.length) {
+        const key = (["gross", "cleaning", "platform_fee"] as const).find(
+          (k) => contract.markers.includes(k) || contract.markers.includes("classify:" + k),
+        );
+        fail(
+          label +
+            " · " +
+            (key ? fields[key] + " a conferir no App" : "recebível inconsistente no App"),
+        );
         continue;
       }
       for (const key of ["gross", "cleaning", "platform_fee"] as const) {
@@ -238,7 +248,13 @@ export function auditPortfolio(input: AuditInput): PropertyAudit[] {
         );
         if (!confirmed) {
           flowPending = true;
-          toConfirm.push({ id: r.id, updated_at: r.updated_at, code: label });
+          toConfirm.push({
+            id: r.id,
+            updated_at: r.updated_at,
+            code: label,
+            arrival: r.checkin_date,
+            departure: r.checkout_date,
+          });
         }
       }
     }
@@ -258,7 +274,14 @@ export function auditPortfolio(input: AuditInput): PropertyAudit[] {
         fail("Reserva fora da leitura do ADM");
       if (r.missing_amounts?.includes(IDENTITY_PENDING))
         issues.add(code(r.reservation_code) + " · conferir titular");
-      if (r.missing_amounts?.some((k) => k !== IDENTITY_PENDING))
+      if (
+        r.missing_amounts?.some((k) => k !== IDENTITY_PENDING) &&
+        ![...issues].some(
+          (issue) =>
+            issue.startsWith(code(r.reservation_code) + " · ") &&
+            !issue.endsWith("conferir titular"),
+        )
+      )
         fail(code(r.reservation_code) + " · revisar dados da reserva");
     }
     const movement = !!(

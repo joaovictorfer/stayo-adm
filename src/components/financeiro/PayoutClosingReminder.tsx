@@ -138,7 +138,7 @@ export function PayoutClosingReminder({
           )}
         </div>
       )}
-      {!loading && !visible.length && (
+      {valid && !loading && !visible.length && (
         <p className="p-5 text-center text-sm text-muted-foreground">
           {properties.length ? "Nenhum imóvel neste filtro" : "Nenhum imóvel com vínculo conferido"}
         </p>

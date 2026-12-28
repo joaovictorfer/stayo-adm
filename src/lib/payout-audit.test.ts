@@ -246,4 +246,40 @@ describe("conferência da carteira", () => {
       reportReady: false,
     });
   });
+  it("aponta a limpeza divergente em vez de inferir zero a partir do canal", () => {
+    const mismatch = {
+      ...rec,
+      values: {
+        gross: { cents: 220000 },
+        cleaning: { cents: 0 },
+        channel_commission: { cents: 5000 },
+      },
+      field_status: {
+        gross: "known",
+        cleaning: "needs_classification",
+        channel_commission: "known",
+      },
+      missing_fields: ["cleaning"],
+      financial_completeness: "complete",
+    };
+    expect(audit({ finance: [mismatch] })).toMatchObject({
+      state: "review",
+      balance: null,
+      issues: ["RSV-00001 · Limpeza a conferir no App"],
+    });
+  });
+  it("não permite declarar em lote para ficha inativa ou contrato de repasse automático", () => {
+    const a = audit({ finance: [unknown], projects: [{ ...p, status: "prospect" }] });
+    expect(a.toConfirm).toHaveLength(0);
+    const r = { ...row, channel: "airbnb" };
+    expect(
+      audit({
+        stored: [r],
+        rows: [r],
+        bookings: [{ ...b, channel: r.channel }],
+        finance: [{ ...unknown, channel: r.channel }],
+        conditions: [{ ...ref, administration_fee: 20, payout_mode: "platform_auto" }],
+      }),
+    ).toMatchObject({ sourceMismatch: true, toConfirm: [], state: "review" });
+  });
 });
