@@ -282,4 +282,47 @@ describe("conferência da carteira", () => {
       }),
     ).toMatchObject({ sourceMismatch: true, toConfirm: [], state: "review" });
   });
+
+  it.each([
+    [0, 156000],
+    [60000, 96000],
+    [156000, 0],
+  ])("recebimento de %i abate uma única vez", (received, balance) => {
+    const revised = { ...row, closing_receipt_revision: 1, closing_received_cents: received };
+    const result = audit({ rows: [revised], finance: [unknown], confirmations: [evidence] });
+    expect(result).toMatchObject({
+      state: "ready",
+      balance,
+      flowPending: false,
+      toConfirm: [],
+      receipts: [{ revision: 1, limit: 156000 }],
+    });
+  });
+  it("reabre recebimento obsoleto para correção individual sem reutilizar lote", () => {
+    const revised = {
+      ...row,
+      closing_receipt_revision: 2,
+      closing_received_cents: null,
+      closing_receipt_stale: true,
+    };
+    const result = audit({ rows: [revised], finance: [unknown], confirmations: [evidence] });
+    expect(result).toMatchObject({
+      state: "review",
+      balance: null,
+      reportReady: false,
+      toConfirm: [],
+      receipts: [{ revision: 2 }],
+    });
+  });
+  it("protege a revisão e o PDF se houver crédito maior que a cota ou mudança de origem", () => {
+    const revised = { ...row, closing_receipt_revision: 1, closing_received_cents: 156001 };
+    expect(audit({ rows: [revised], finance: [unknown] }).reportReady).toBe(false);
+    expect(audit({ rows: [{ ...revised, closing_received_cents: 1 }] }).reportReady).toBe(false);
+  });
+  it("distingue extratos do mesmo saldo e versões diferentes", () => {
+    const x = audit(),
+      y = audit({ rows: [{ ...row, updated_at: "v2" }], stored: [{ ...row, updated_at: "v2" }] });
+    expect(y.balance).toBe(x.balance);
+    expect(y.snapshot).not.toBe(x.snapshot);
+  });
 });

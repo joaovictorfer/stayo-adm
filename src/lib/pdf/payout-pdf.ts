@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import {
+  closingReceivedCents,
   isClosingItem,
   countStays,
   computeStatement,
@@ -87,7 +88,7 @@ const airbnbPath =
 export function payoutDeclarations(opts: { hasAirbnbDirect: boolean; partial: boolean }) {
   return [
     opts.hasAirbnbDirect
-      ? "Nas reservas Airbnb com divisão direta, a plataforma transfere a parte STAYO à STAYO e a parte do proprietário diretamente à conta dele. A participação do proprietário não é valor recebido nem dívida da STAYO; pagamentos confirmados e pendências de comprovação são apresentados separadamente."
+      ? "Nos repasses diretos do Airbnb, o valor confirmado na conta do proprietário já está considerado no saldo. A divisão contratual, por si só, não comprova o pagamento."
       : "",
     "A STAYO Gramado declara que as informações deste demonstrativo correspondem às reservas registradas no período, com competência pela data de entrada (check-in).",
     "O valor líquido das reservas considera somente a hospedagem, com taxas e deduções excluídas uma única vez. As partes STAYO e proprietário são calculadas por reserva e não comprovam recebimento.",
@@ -123,7 +124,8 @@ export function payoutPdfReadiness(
       (r) =>
         !isPayoutUnavailable(r) &&
         (isStatementExcluded(r) ||
-          (reservationAdminPercent(r, input.adminFeePercent) !== null &&
+          (closingReceivedCents(r, input.adminFeePercent) !== null &&
+            reservationAdminPercent(r, input.adminFeePercent) !== null &&
             (r.missing_amounts?.length ?? 0) === 0 &&
             (!r.central_reservation_id || hasCurrentFinanceContract(r)))),
     );
@@ -132,6 +134,20 @@ export function payoutPdfReadiness(
 export function payoutPdfSplit(r: PayoutPdfReservation, adminFeePercent: number | null) {
   const { base, stayo, owner, pct } = reservationSplit(r, adminFeePercent);
   return { base, stayo, owner, pct };
+}
+
+/** Mesma legenda nos três relatórios. A coluna do proprietário continua sendo contratual. */
+export function payoutReceiptLabel(r: PayoutPdfReservation, percent: number | null) {
+  const outside = closingReceivedCents(r, percent);
+  if (outside === null) return "Recebimento direto a conferir. Saldo da reserva em apuração.";
+  if (!outside) return "";
+  const { owner } = reservationSplit(r, percent);
+  return (
+    "Já recebido pelo proprietário via plataforma " +
+    money(outside) +
+    " · Saldo da reserva pela STAYO " +
+    money((owner ?? 0) - outside)
+  );
 }
 
 /** Presentation totals reuse the selected statement; receipts are never inferred from a contractual split. */
@@ -152,7 +168,11 @@ export function payoutPdfBalance(
     input.transfers,
   );
   const direct = rows.filter((r) => r.payout_flow === "platform_auto");
+  const receipts = rows.filter(
+    (r) => r.payout_flow === "platform_auto" || (r.closing_received_cents ?? 0) > 0,
+  );
   const received = (reservations: PayoutPdfReservation[]) =>
+    statement.invalidReceiptCount > 0 ||
     payoutHasUnresolvedFlow(rows) ||
     reservations.some(
       (r) =>
@@ -160,7 +180,14 @@ export function payoutPdfBalance(
         r.missing_amounts?.includes("payout_pending"),
     )
       ? null
-      : reservations.reduce((sum, r) => sum + r.owner_direct_cents, 0);
+      : reservations.reduce(
+          (sum, r) =>
+            sum +
+            (r.payout_flow === "platform_auto"
+              ? r.owner_direct_cents
+              : (closingReceivedCents(r, input.adminFeePercent) ?? 0)),
+          0,
+        );
   const directReceived = received(direct);
   return {
     reservationCount: countStays(rows),
@@ -168,17 +195,20 @@ export function payoutPdfBalance(
       (sum, r) => sum + payoutPdfSplit(r, input.adminFeePercent).base,
       0,
     ),
-    airbnbReceived: received(direct.filter((r) => r.channel === "airbnb")),
+    airbnbReceived: received(receipts.filter((r) => r.channel === "airbnb")),
     autoConfirmed: directReceived,
-    totalReceived: directReceived === null ? null : directReceived + statement.transferred,
-    closingAmount: statement.ownerShare - statement.expenseTotal,
+    totalReceived:
+      directReceived === null
+        ? null
+        : directReceived + statement.receivedOutside + statement.transferred,
+    closingAmount: statement.ownerShare - statement.receivedOutside - statement.expenseTotal,
     // Automatic flows are settled outside STAYO; use documented receipts, not an estimated contractual entitlement.
     totalOwner:
       directReceived === null || statement.missingFeeCount || statement.unavailableCount
         ? null
         : statement.ownerShare + directReceived,
-    otherDirectReceived: received(direct.filter((r) => r.channel !== "airbnb")),
-    hasOtherDirect: direct.some((r) => r.channel !== "airbnb"),
+    otherDirectReceived: received(receipts.filter((r) => r.channel !== "airbnb")),
+    hasOtherDirect: receipts.some((r) => r.channel !== "airbnb"),
     statement,
   };
 }
@@ -224,7 +254,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   const balance = payoutPdfBalance(input);
   const s = balance.statement;
   const amounts = reviewMonth(rows, input.adminFeePercent);
-  const flowPending = amounts.unavailable || s.unavailableCount > 0;
+  const flowPending = amounts.unavailable || s.unavailableCount > 0 || s.invalidReceiptCount > 0;
   const displayRate = payoutDisplayRate(rows, input.adminFeePercent);
   const W = 595.28,
     H = 841.89,
@@ -516,13 +546,15 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
             ? money(split.owner)
             : `${100 - split.pct}% · ${money(split.owner)}`,
       ];
-      const h =
+      const receipt = payoutReceiptLabel(r, pct);
+      const rowHeight =
         Math.max(
           ...vals.map((v, k) => {
             const c = cols[k]!;
             return wrap(v, 8, k === 0 || k >= 4 ? heading : body, c.w).length * 12;
           }),
         ) + 10;
+      const h = rowHeight + (receipt ? wrap(receipt, 8, body, CW - 16).length * 12 + 5 : 0);
       if (y + h > H - 70) {
         newPage();
         tableHead();
@@ -538,6 +570,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
           k === 6 ? colors.cobalt : colors.ink,
         ),
       );
+      if (receipt) text(receipt, M + 6, y + rowHeight, 8, body, colors.navy, CW - 16);
       y += h;
       sb += split.base ?? 0;
       ss += split.stayo ?? 0;
@@ -568,7 +601,7 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
 
   if (s.autoCount > 0) {
     space(70);
-    section("Pagamentos diretos ao proprietário");
+    section("Reservas com repasse automático da plataforma");
     line(
       "Valor calculado do proprietário",
       amounts.unavailable ? "Não informado" : money(s.autoOwnerCalculated),
@@ -752,7 +785,9 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
     CW - 190,
   );
   text(
-    "Participação do proprietário menos despesas",
+    s.receivedOutside
+      ? "Após recebimentos diretos e despesas"
+      : "Participação do proprietário menos despesas",
     M + 15,
     y + 39,
     8,
@@ -783,7 +818,11 @@ export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Arr
   );
 
   const decl = payoutDeclarations({
-    hasAirbnbDirect: rows.some((r) => r.payout_flow === "platform_auto" && r.channel === "airbnb"),
+    hasAirbnbDirect: rows.some(
+      (r) =>
+        r.channel === "airbnb" &&
+        (r.payout_flow === "platform_auto" || (closingReceivedCents(r, pct) ?? 0) > 0),
+    ),
     partial,
   });
   space(decl.reduce((a, d) => a + wrap(d, 9, body, CW).length * 13 + 6, 190));

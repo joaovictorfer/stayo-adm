@@ -16,13 +16,18 @@ export const Route = createFileRoute("/api/public/jobs/sync-reservations")({
         const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(
           new Date(),
         );
-        const r = await runUpcomingSync(
-          { supabase: supabaseAdmin },
-          createCentralHttp({ token }),
-          today,
-          3,
-        );
-        return Response.json({ ok: r.failed === 0, partial: r.failed > 0, ...r });
+        const { trackJob } = await import("@/lib/stayo-central/payout-tracking.server");
+        try {
+          const summary = await trackJob(supabaseAdmin, () =>
+            runUpcomingSync({ supabase: supabaseAdmin }, createCentralHttp({ token }), today, 3),
+          );
+          return Response.json(summary, { headers: { "Cache-Control": "no-store" } });
+        } catch {
+          return Response.json(
+            { ok: false },
+            { status: 503, headers: { "Cache-Control": "no-store" } },
+          );
+        }
       },
     },
   },

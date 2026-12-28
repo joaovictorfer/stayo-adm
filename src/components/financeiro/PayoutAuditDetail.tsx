@@ -72,8 +72,8 @@ export function PayoutAuditDetail({
         )}
         {audit.flowPending && (
           <p>
-            Confira no extrato se o proprietário recebeu pela plataforma. Em caso de recebimento
-            parcial, confirme a divisão no App antes do fechamento.
+            Confira o extrato. Se a plataforma pagou parte ou a totalidade, abra a reserva e
+            registre quanto o proprietário recebeu.
           </p>
         )}
       </details>

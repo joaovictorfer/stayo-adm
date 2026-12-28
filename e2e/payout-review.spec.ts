@@ -6,6 +6,7 @@ const base = {
   payout_flow: "stayo",
   owner_direct_cents: 0,
   manual_amounts: [],
+  updated_at: "2026-12-01T00:00:00.000Z",
   central_reservation_id: "22222222-2222-4222-8222-222222222222",
   notes: "[finance-contract:finance-v1.2.0-2026-12-08]",
   guest_name: "Titular de teste",
@@ -69,7 +70,7 @@ test("Repasses • revisão móvel explica a estimativa e preserva o bloqueio", 
     if (url.pathname === "/src/lib/stayo-central/payout-audit.functions.ts")
       return route.fulfill({
         contentType: "application/javascript",
-        body: `export const readPayoutAudit=async()=>[{implementationId:"${id}",state:"review",expected:2,matched:2,missing:0,balance:312000,issues:["Conferir titular"],flowPending:true,sourceMismatch:false,manual:0,reportReady:false,dueDay10:true,toConfirm:[]}];export const confirmPayoutFlow=async()=>{throw Error("unexpected mutation")};`,
+        body: `export const readPayoutAudit=async()=>[{implementationId:"${id}",state:"review",expected:2,matched:2,missing:0,balance:312000,issues:["Conferir titular"],flowPending:true,sourceMismatch:false,manual:0,reportReady:false,dueDay10:true,toConfirm:[],receipts:[{id:"2",updated_at:"2026-12-01T00:00:00.000Z",revision:0,limit:200000,allowCredit:true}],unknownIds:["2"]}];export const confirmPayoutFlow=async()=>{throw Error("unexpected mutation")};export const recordPayoutReceipt=confirmPayoutFlow,setPayoutTracking=confirmPayoutFlow,readPayoutTracking=async()=>({latest:null,previous:null,enrolled:[]});`,
       });
     if (url.pathname === "/src/lib/stayo-central/payout-catalog.functions.ts")
       return route.fulfill({
@@ -133,6 +134,29 @@ test("Repasses • revisão móvel explica a estimativa e preserva o bloqueio", 
   }
   await monthly.locator(".pr-row").last().locator("summary").click();
   await expect(monthly.locator(".pr-row").last().getByText("Revisar valores")).toBeVisible();
+  const received = monthly.locator(".pr-receipt").last();
+  await received.locator("summary").click();
+  await received.getByRole("button", { name: "Plataforma pagou parte" }).click();
+  await received.getByLabel("Já recebido pelo proprietário", { exact: true }).fill("650,00");
+  await expect(received.locator(".pr-receipt-total")).toContainText("1.350,00");
+  await received.getByLabel("Confirmar valor recebido", { exact: true }).fill("650,01");
+  await received
+    .getByPlaceholder("Fonte da conferência, sem dados pessoais")
+    .fill("Extrato simulado");
+  await expect(received.getByRole("button", { name: "Salvar sem pagar" })).toBeDisabled();
+  await received.getByLabel("Confirmar valor recebido", { exact: true }).fill("650,00");
+  await expect(received.getByRole("button", { name: "Salvar sem pagar" })).toBeEnabled();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(
+      await received.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      "recebimento " + width,
+    ).toBe(true);
+  }
+  await received.getByRole("button", { name: "Plataforma pagou tudo" }).click();
+  await expect(received.locator(".pr-receipt-total")).toContainText("R$ 0,00");
+  await received.getByRole("button", { name: "Stayo repassa tudo" }).click();
+  await expect(received.locator(".pr-receipt-total")).toContainText("R$ 2.000,00");
   await direct.getByText("Extras e observações").click();
   await expect(page.getByRole("dialog").getByText("Ajustar fechamento")).toBeVisible();
   await page.keyboard.press("Escape");

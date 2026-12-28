@@ -1,3 +1,5 @@
+import { PayoutTracking } from "@/components/financeiro/PayoutTracking";
+import { payoutSnapshot } from "@/lib/payout-snapshot";
 import { localISODate } from "@/lib/local-date";
 import { propertyLabel } from "@/lib/property-label";
 import { MonthPicker } from "@/components/ui/month-picker";
@@ -405,6 +407,16 @@ function Page() {
       if (
         !s ||
         !auditMatches(checked, s.balance) ||
+        !checked?.snapshot ||
+        checked.snapshot !==
+          payoutSnapshot(
+            month,
+            selectedProperty.owner_id,
+            data.data.fee,
+            data.data.res,
+            data.data.exp,
+            data.data.tr,
+          ) ||
         (!checked?.reportReady && s.isFinalBalance && checked?.state !== "paid")
       ) {
         await refresh();
@@ -605,6 +617,9 @@ function Page() {
         )}
       </div>
 
+      {period === "mes" && catalog.data && !catalog.isError && (
+        <PayoutTracking project={selectedProperty} />
+      )}
       {!impl && !catalog.isError && !!catalog.data?.review.length && (
         <details className="rounded-lg border bg-muted p-3 text-sm">
           <summary className="cursor-pointer font-medium">
@@ -763,6 +778,7 @@ function Page() {
             rows={data.data.res as ReservationRow[]}
             percent={data.data.fee}
             closing={closing}
+            audit={current}
             sourcePending={!verified || syncFailed}
             withhold={
               !current ||

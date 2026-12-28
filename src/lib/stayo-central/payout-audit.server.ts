@@ -21,6 +21,19 @@ type FlowSchema = {
     };
     Views: Record<never, never>;
     Functions: {
+      admin_record_payout_receipt: {
+        Args: {
+          _implementation_id: string;
+          _competence: string;
+          _reservation_id: string;
+          _updated_at: string;
+          _revision: number;
+          _amount_cents: number;
+          _confirm_cents: number;
+          _reason: string;
+        };
+        Returns: number;
+      };
       admin_confirm_payout_flow: {
         Args: {
           _implementation_id: string;
@@ -58,6 +71,10 @@ const storedRow = z.object({
   missing_amounts: z.array(z.string()),
 });
 const statementRow = storedRow.extend({
+  closing_revision: z.number().int().nullable(),
+  closing_received_cents: cents.nullable(),
+  closing_receipt_revision: z.number().int().nonnegative().nullable(),
+  closing_receipt_stale: z.boolean().nullable(),
   guest_name: z.string(),
   closing_kind: z.enum(["extension", "extra", "cancellation", "no_show", "note"]).nullable(),
   closing_source: z.string().uuid().nullable(),
@@ -137,7 +154,10 @@ export async function readMonthlyAudit(supabase: SupabaseClient<Database>, month
     readPortfolioPages(async (start, end) => {
       const { data, count, error } = await supabase
         .from("payout_statement_rows")
-        .select(`${fields},closing_kind,closing_source,guest_name`, { count: "exact" })
+        .select(
+          `${fields},closing_kind,closing_source,guest_name,closing_revision,closing_received_cents,closing_receipt_revision,closing_receipt_stale`,
+          { count: "exact" },
+        )
         .gte("checkin_date", from)
         .lte("checkin_date", to)
         .order("id")
@@ -263,5 +283,59 @@ export async function confirmMonthlyFlow(
   });
   if (error || data !== input.snapshot.length)
     throw new Error("Releia o fechamento e confira a seleção.");
+  return data;
+}
+
+export type ReceiptInput = {
+  month: string;
+  implementationId: string;
+  id: string;
+  updated_at: string;
+  revision: number;
+  amount: number;
+  confirmation: number;
+  reason: string;
+  limit: number;
+};
+export function canRecordReceipt(
+  current: Awaited<ReturnType<typeof readMonthlyAudit>>[number] | undefined,
+  input: ReceiptInput,
+) {
+  return (
+    !!current &&
+    current.implementationId === input.implementationId &&
+    current.state !== "paid" &&
+    Number.isSafeInteger(input.amount) &&
+    input.amount >= 0 &&
+    input.amount === input.confirmation &&
+    input.amount <= input.limit &&
+    current.receipts.some(
+      (r) =>
+        r.id === input.id &&
+        r.updated_at === input.updated_at &&
+        r.revision === input.revision &&
+        r.limit === input.limit &&
+        (r.allowCredit || input.amount === 0),
+    )
+  );
+}
+
+export async function recordReceipt(supabase: SupabaseClient<Database>, input: ReceiptInput) {
+  const current = (await readMonthlyAudit(supabase, input.month)).find(
+    (a) => a.implementationId === input.implementationId,
+  );
+  if (!canRecordReceipt(current, input))
+    throw new Error("A reserva mudou ou há valores a conferir.");
+  const { data, error } = await flowDb(supabase).rpc("admin_record_payout_receipt", {
+    _implementation_id: input.implementationId,
+    _competence: input.month,
+    _reservation_id: input.id,
+    _updated_at: input.updated_at,
+    _revision: input.revision,
+    _amount_cents: input.amount,
+    _confirm_cents: input.confirmation,
+    _reason: input.reason,
+  });
+  if (error || data !== input.revision + 1) throw new Error("A revisão não foi confirmada.");
   return data;
 }

@@ -139,3 +139,106 @@ describe("informe anual", () => {
     expect(a.totals.reservationCount).toBe(1);
   });
 });
+
+describe("recebimento do proprietário em reserva administrada", () => {
+  const reservation = r({
+    central_reservation_id: "11111111-1111-4111-8111-111111111111",
+    notes: "[finance-contract:finance-v1.2.0-2026-12-08]",
+    gross_cents: 250000,
+    cleaning_cents: 30000,
+    platform_fee_cents: 20000,
+    closing_receipt_revision: 1,
+    closing_received_cents: 65000,
+  });
+  const close = (changes: Partial<typeof reservation> = {}) =>
+    computeStatement("2026-10", 20, [{ ...reservation, ...changes }], [], []);
+
+  it("deduz o recebimento uma vez sem alterar o contrato, a comissão nem as baixas", () => {
+    const s = close();
+    expect(s).toMatchObject({
+      isFinalBalance: true,
+      ownerShare: 160000,
+      adminFee: 40000,
+      receivedOutside: 65000,
+      autoOwnerDirect: 0,
+      transferred: 0,
+      balance: 95000,
+    });
+    for (const cents of [0, null, 160000])
+      expect(close({ closing_received_cents: cents })).toMatchObject({
+        isFinalBalance: true,
+        receivedOutside: cents ?? 0,
+        balance: 160000 - (cents ?? 0),
+      });
+    expect(close({ missing_amounts: ["identity_pending"] })).toMatchObject({
+      isFinalBalance: false,
+      receivedOutside: 65000,
+      balance: 95000,
+    });
+    expect(close({ closing_kind: "note" }).balance).toBe(95000);
+  });
+  it("mantém a competência, o arredondamento e os demais lançamentos independentes", () => {
+    const rows = [
+      { ...reservation, notes: reservation.notes + " [admin-pct:15]" },
+      r({ closing_kind: "extension", gross_cents: 30000 }),
+      r({ payout_flow: "platform_auto", gross_cents: 100000, owner_direct_cents: 80000 }),
+      { ...reservation, checkin_date: "2026-11-02" },
+    ];
+    const before = structuredClone(rows);
+    const annual = computeAnnualStatement(
+      2026,
+      20,
+      rows,
+      [{ occurred_on: "2026-10-04", amount_cents: 4000, charged_to_owner: true }],
+      [{ competence: "2026-10", amount_cents: 30000 }],
+      { includeFuture: false, lastClosed: "2026-10" },
+    );
+    expect(annual.totals).toMatchObject({
+      ownerShare: 194000,
+      receivedOutside: 65000,
+      autoOwnerDirect: 80000,
+      transferred: 30000,
+      balance: 95000,
+    });
+    expect(annual.isFinalBalance).toBe(true);
+    expect(rows).toEqual(before);
+    expect(close({ gross_cents: 50001, closing_received_cents: 1 }).balance).toBe(0);
+  });
+  it("recusa valor inválido, sobreposição com fluxo automático e declaração em ajuste", () => {
+    const invalid: Partial<typeof reservation>[] = [
+      { closing_received_cents: -1 },
+      { closing_received_cents: 160001 },
+      { closing_received_cents: 0.5 },
+      { owner_direct_cents: 1 },
+      { central_reservation_id: null },
+      { payout_flow: "platform_auto", owner_direct_cents: 160000 },
+      { closing_kind: "extension" },
+      { closing_kind: "extra", closing_received_cents: 0 },
+      { closing_kind: "no_show" },
+      { closing_kind: "cancellation" },
+      { missing_amounts: ["gross"] },
+    ];
+    for (const changes of invalid) {
+      const s = close(changes);
+      expect(s).toMatchObject({
+        isFinalBalance: false,
+        invalidReceiptCount: 1,
+        receivedOutside: 0,
+      });
+      expect(s.pendingRecords[0]?.reasons.join(" ")).toContain(
+        "recebimento declarado incompatível",
+      );
+    }
+  });
+  it("exige reconferência quando a declaração perde validade, inclusive se o valor já foi retirado da projeção", () => {
+    for (const amount of [null, 0, 65000]) {
+      const s = close({ closing_received_cents: amount, closing_receipt_stale: true });
+      expect(s).toMatchObject({
+        invalidReceiptCount: 1,
+        isFinalBalance: false,
+        receivedOutside: 0,
+      });
+      expect(s.pendingRecords[0]?.reasons.join(" ")).toContain("confira novamente");
+    }
+  });
+});

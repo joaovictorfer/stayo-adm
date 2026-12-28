@@ -62,3 +62,25 @@ describe("líquido das reservas e parcelas dos recebedores", () => {
     expect(payoutPresentation([row, excluded], 20).ownerDirectConfirmed).toBe(48000);
   });
 });
+
+it("apresenta apenas valores confirmados ao proprietário e separa a comissão contratual", () => {
+  const mixed = {
+    ...row,
+    payout_flow: "stayo" as const,
+    owner_direct_cents: 0,
+    central_reservation_id: "11111111-1111-4111-8111-111111111111",
+    closing_received_cents: 36000,
+  };
+  expect(payoutPresentation([mixed, row], 20)).toEqual({
+    net: 120000,
+    stayo: 24000,
+    owner: 96000,
+    ownerDirectConfirmed: 84000,
+  });
+  expect(
+    payoutPresentation([{ ...mixed, closing_receipt_stale: true }], 20).ownerDirectConfirmed,
+  ).toBeNull();
+  expect(
+    payoutPresentation([{ ...mixed, closing_received_cents: 48001 }], 20).ownerDirectConfirmed,
+  ).toBeNull();
+});

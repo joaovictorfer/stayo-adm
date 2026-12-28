@@ -1,3 +1,7 @@
+import { useServerFn } from "@tanstack/react-start";
+import { payoutSnapshot } from "@/lib/payout-snapshot";
+import { readPayoutAudit } from "@/lib/stayo-central/payout-audit.functions";
+import { auditMatches } from "@/lib/payout-audit";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -50,6 +54,7 @@ export function PayoutAnnualView({
   propertyCode: string;
   ownerId: string | null;
 }) {
+  const readAudit = useServerFn(readPayoutAudit);
   const [includeFuture, setIncludeFuture] = useState(false);
   const [generating, setGenerating] = useState(false);
   const data = useQuery({
@@ -67,14 +72,14 @@ export function PayoutAnnualView({
           .order("checkin_date"),
         c
           .from("property_expenses")
-          .select("*")
+          .select("*", { count: "exact" })
           .eq("implementation_id", impl)
           .gte("occurred_on", `${year}-01-01`)
           .lte("occurred_on", `${year}-12-31`)
           .order("occurred_on"),
         c
           .from("payout_transfers")
-          .select("*")
+          .select("*", { count: "exact" })
           .eq("implementation_id", impl)
           .gte("competence", `${year}-01`)
           .lte("competence", `${year}-12`)
@@ -86,7 +91,7 @@ export function PayoutAnnualView({
           .maybeSingle(),
       ]);
       for (const r of [res, exp, tr, cond]) if (r.error) throw r.error;
-      if (res.count == null || res.data?.length !== res.count)
+      if ([res, exp, tr].some((r) => r.count == null || r.data?.length !== r.count))
         throw new Error("Leitura incompleta dos lançamentos de repasse.");
       return {
         res: (res.data ?? []) as unknown as PayoutPdfReservation[],
@@ -122,6 +127,32 @@ export function PayoutAnnualView({
     if (!data.data || !a) return;
     setGenerating(true);
     try {
+      for (const m of a.months) {
+        const checked = (await readAudit({ data: { month: m.competence } })).find(
+          (row) => row.implementationId === impl,
+        );
+        const version = payoutSnapshot(
+          m.competence,
+          ownerId,
+          data.data.fee,
+          data.data.res,
+          data.data.exp,
+          data.data.tr,
+        );
+        if (
+          !checked?.snapshot ||
+          checked.snapshot !== version ||
+          (checked.state !== "empty" &&
+            (!auditMatches(checked, m.statement.balance) ||
+              (!checked.reportReady && checked.state !== "paid")))
+        ) {
+          throw new Error(
+            "Confira o fechamento de " +
+              monthName(m.competence) +
+              " antes de emitir o informe anual.",
+          );
+        }
+      }
       const c = getSupabaseBrowserClient();
       const owner =
         ownerId && c

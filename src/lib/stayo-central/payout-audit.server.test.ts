@@ -57,3 +57,70 @@ describe("leitura financeira por competência", () => {
     });
   });
 });
+
+import { canRecordReceipt } from "./payout-audit.server";
+import { trackJob } from "./payout-tracking.server";
+describe("decisões do financeiro", () => {
+  it("só permite a versão conferida da mesma reserva e ficha", () => {
+    const req = {
+      month: "2026-12",
+      implementationId: "a",
+      id: "x",
+      updated_at: "v1",
+      revision: 2,
+      amount: 500,
+      confirmation: 500,
+      reason: "Extrato mensal",
+      limit: 900,
+    };
+    const row = {
+      implementationId: "a",
+      state: "review",
+      receipts: [{ id: "x", updated_at: "v1", revision: 2, limit: 900, allowCredit: true }],
+    } as NonNullable<Parameters<typeof canRecordReceipt>[0]>;
+    expect(canRecordReceipt(row, req)).toBe(true);
+    for (const change of [
+      { id: "y" },
+      { implementationId: "b" },
+      { revision: 1 },
+      { updated_at: "v2" },
+      { limit: 1000 },
+      { amount: 901, confirmation: 901 },
+      { confirmation: 501 },
+      { amount: -1, confirmation: -1 },
+    ]) {
+      expect(canRecordReceipt(row, { ...req, ...change })).toBe(false);
+    }
+    expect(canRecordReceipt({ ...row, state: "paid" }, req)).toBe(false);
+    expect(canRecordReceipt(undefined, req)).toBe(false);
+  });
+  it.each(["success", "partial", "failed"])(
+    "registra resultado %s sem salvar dados da API",
+    async (status) => {
+      const update = vi.fn(() => ({ eq: async () => ({ error: null }) }));
+      const db = {
+        from: () => ({
+          insert: () => ({
+            select: () => ({ single: async () => ({ data: { id: "job" }, error: null }) }),
+          }),
+          update,
+        }),
+      } as unknown as Parameters<typeof trackJob>[0];
+      const task = trackJob(db, async () => {
+        if (status === "failed") throw Error("conteúdo privado");
+        return {
+          properties: 2,
+          failedProperties: status === "partial" ? 1 : 0,
+          imported: 1,
+          updated: 0,
+          failed: 0,
+          issues: ["conteúdo privado"],
+        };
+      });
+      if (status === "failed") await expect(task).rejects.toThrow("Falha na sincronização");
+      else expect(JSON.stringify(await task)).not.toContain("privado");
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ status }));
+      expect(JSON.stringify(update.mock.calls)).not.toContain("privado");
+    },
+  );
+});

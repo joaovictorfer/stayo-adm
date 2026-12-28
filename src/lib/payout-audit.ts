@@ -1,7 +1,10 @@
+import { payoutSnapshot } from "./payout-snapshot";
 import { z } from "zod";
 import { IDENTITY_PENDING } from "./payout-identity";
 import {
   computeStatement,
+  reservationSplit,
+  closingReceivedCents,
   isClosingItem,
   isStatementExcluded,
   payoutFee,
@@ -62,6 +65,15 @@ export type AuditInput = {
 export type AuditState = "import" | "review" | "ready" | "paid" | "empty";
 export type PropertyAudit = {
   implementationId: string;
+  snapshot: string | null;
+  receipts: {
+    id: string;
+    updated_at: string;
+    revision: number;
+    limit: number;
+    allowCredit: boolean;
+  }[];
+  unknownIds: string[];
   state: AuditState;
   expected: number;
   matched: number;
@@ -127,6 +139,8 @@ export function auditPortfolio(input: AuditInput): PropertyAudit[] {
     const s = computeStatement(month, fee, rows, expenses, transfers);
     const issues = new Set<string>();
     const toConfirm: PropertyAudit["toConfirm"] = [];
+    const receipts: PropertyAudit["receipts"] = [];
+    const unknownIds: string[] = [];
     let missing = 0,
       matched = 0,
       sourceMismatch = false,
@@ -197,6 +211,7 @@ export function auditPortfolio(input: AuditInput): PropertyAudit[] {
         );
         continue;
       }
+      let amountsValid = true;
       for (const key of ["gross", "cleaning", "platform_fee"] as const) {
         if (r.manual_amounts.includes(key)) continue;
         const obs = z
@@ -209,17 +224,27 @@ export function auditPortfolio(input: AuditInput): PropertyAudit[] {
           .safeParse(f.channel_observation);
         const amount = contract.values[key] ?? obs.data?.[key]?.cents;
         if (amount == null || contract.markers.includes("classify:" + key)) {
+          amountsValid = false;
           fail(label + " · " + fields[key] + " a confirmar");
         } else if (r[amountKeys[key]] !== amount) {
+          amountsValid = false;
           fail(label + " · " + fields[key] + " divergente");
         }
+      }
+      const projected = rows.find((x) => x.id === r.id);
+      const limit = reservationSplit(r, fee).owner;
+      if (!projected || projected.updated_at !== r.updated_at) {
+        fail(label + " · atualizar leitura");
+        continue;
       }
       if (f.payout_mode === "direct_from_channel") {
         if (
           contract.payoutStatus !== "confirmed" ||
           r.payout_flow !== "platform_auto" ||
           contract.ownerReceivedDirect === null ||
-          contract.ownerReceivedDirect !== r.owner_direct_cents
+          contract.ownerReceivedDirect !== r.owner_direct_cents ||
+          contract.ownerReceivedDirect !== limit ||
+          (projected.closing_receipt_revision ?? 0) > 0
         )
           fail(label + " · conferir recebimento pela plataforma");
       } else if (
@@ -229,12 +254,45 @@ export function auditPortfolio(input: AuditInput): PropertyAudit[] {
         !["stayo_transfer", "unknown"].includes(f.payout_mode)
       ) {
         fail(label + " · conferir quem recebeu");
-      } else if (f.payout_mode === "unknown") {
+      } else if (f.payout_mode === "unknown" || (projected.closing_receipt_revision ?? 0) > 0) {
         if (
           r.manual_amounts.includes("owner_direct") ||
           (r.channel === "airbnb" && conditions?.payout_mode === "platform_auto")
         ) {
           fail(label + " · conferir repasse automático");
+          continue;
+        }
+        const revision = projected.closing_receipt_revision ?? 0;
+        const canEdit =
+          amountsValid &&
+          b.status !== "pending" &&
+          !transfers.length &&
+          p.status === "ativo" &&
+          p.owner_id &&
+          fee !== null &&
+          limit !== null &&
+          !r.missing_amounts?.some((key) => key !== IDENTITY_PENDING);
+        if (canEdit && limit !== null)
+          receipts.push({
+            id: r.id,
+            updated_at: r.updated_at,
+            revision,
+            limit,
+            allowCredit: f.payout_mode === "unknown",
+          });
+        if (revision > 0 || projected.closing_receipt_stale) {
+          if (
+            projected.closing_received_cents == null ||
+            closingReceivedCents(projected, fee) === null ||
+            (f.payout_mode !== "unknown" && projected.closing_received_cents > 0)
+          ) {
+            fail(label + " · reconferir recebimento direto");
+            unknownIds.push(r.id);
+          }
+          continue;
+        }
+        if (projected.closing_received_cents != null) {
+          fail(label + " · confirmação sem histórico");
           continue;
         }
         const confirmed = input.confirmations.some(
@@ -248,6 +306,8 @@ export function auditPortfolio(input: AuditInput): PropertyAudit[] {
         );
         if (!confirmed) {
           flowPending = true;
+          unknownIds.push(r.id);
+          if (!canEdit) continue;
           toConfirm.push({
             id: r.id,
             updated_at: r.updated_at,
@@ -302,7 +362,7 @@ export function auditPortfolio(input: AuditInput): PropertyAudit[] {
     }
     if (movement && !p.owner_id) issues.add("Vincular proprietário");
     if (movement && p.status !== "ativo") issues.add("Conferir ativação da ficha");
-    if (flowPending) issues.add("Confirmar quem recebeu • " + toConfirm.length);
+    if (flowPending) issues.add("Confirmar quem recebeu • " + unknownIds.length);
     const reportReady = movement && !issues.size && s.isFinalBalance;
     if (movement && s.balance > 0 && !input.accountIds.includes(p.id)) issues.add("Cadastrar Pix");
     const state = !movement
@@ -316,6 +376,9 @@ export function auditPortfolio(input: AuditInput): PropertyAudit[] {
             : "ready";
     return {
       implementationId: p.id,
+      receipts,
+      unknownIds,
+      snapshot: payoutSnapshot(month, p.owner_id, fee, rows, expenses, transfers),
       state,
       expected: expected.length,
       matched,

@@ -1,3 +1,4 @@
+import { payoutSnapshot } from "@/lib/payout-snapshot";
 import { auditMatches } from "@/lib/payout-audit";
 import { readPayoutAudit } from "@/lib/stayo-central/payout-audit.functions";
 import { computeStatement, isStatementExcluded, payoutFee } from "@/lib/payout-statement";
@@ -254,7 +255,20 @@ export function ConsolidatedReportDialog({
           p.expenses,
           p.transfers,
         );
-        if (!auditMatches(a, s.balance) || (!a?.reportReady && a?.state !== "paid")) {
+        if (
+          !auditMatches(a, s.balance) ||
+          !a?.snapshot ||
+          a.snapshot !==
+            payoutSnapshot(
+              month,
+              p.ownerId,
+              p.adminFeePercent,
+              p.reservations,
+              p.expenses,
+              p.transfers,
+            ) ||
+          (!a?.reportReady && a?.state !== "paid")
+        ) {
           await qc.invalidateQueries({ queryKey: ["payout", "closing"] });
           throw new Error(p.name + " • Confira as pendências antes de gerar os relatórios.");
         }

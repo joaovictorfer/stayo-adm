@@ -91,3 +91,28 @@ describe("PDF conjunto", () => {
     expect(pdf.byteLength).toBeGreaterThan(1000);
   });
 });
+
+it("separa recebimentos externos do saldo consolidado e suspende o total com declaração vencida", () => {
+  const a = prop("A", 100000);
+  const b = prop("B", 100000, 10000);
+  const mixed = {
+    ...a.reservations[0]!,
+    central_reservation_id: "11111111-1111-4111-8111-111111111111",
+    notes: "[finance-contract:finance-v1.2.0-2026-12-08]",
+    closing_received_cents: 55000,
+  };
+  const result = buildConsolidated("2026-11", [{ ...a, reservations: [mixed] }, b]);
+  expect(result.totals).toMatchObject({
+    owner: 160000,
+    receivedOutside: 55000,
+    realBalance: 95000,
+    documentBalance: 95000,
+  });
+  expect(result.unresolved).toBe(false);
+  expect(
+    buildConsolidated("2026-11", [
+      { ...a, reservations: [{ ...mixed, closing_receipt_stale: true }] },
+      b,
+    ]),
+  ).toMatchObject({ unresolved: true, partial: true });
+});

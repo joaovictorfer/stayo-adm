@@ -614,3 +614,66 @@
     height: auto;
   }
 }
+.pr-receipt {
+  margin: 14px 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  min-width: 0;
+  padding: 12px;
+  font-size: 13px;
+}
+.pr-workspace .pr-row .pr-receipt > summary {
+  display: list-item;
+  padding: 0;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--payout-navy);
+}
+.pr-receipt fieldset,
+.pr-receipt label {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+.pr-receipt fieldset {
+  margin-top: 12px;
+  max-width: 620px;
+}
+.pr-receipt legend {
+  padding-bottom: 10px;
+}
+.pr-receipt label {
+  gap: 4px;
+}
+.pr-options,
+.pr-receipt-total {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pr-options button {
+  cursor: pointer;
+  flex: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  padding: 10px;
+}
+.pr-options button[aria-pressed="true"] {
+  background: var(--payout-navy);
+  color: var(--payout-on-solid);
+}
+.pr-receipt-total {
+  justify-content: space-between;
+  background: var(--muted);
+  border-radius: 8px;
+  padding: 12px;
+}
+.pr-receipt-total span {
+  display: grid;
+  gap: 5px;
+}
+.pr-receipt-total b {
+  font-size: 17px;
+}

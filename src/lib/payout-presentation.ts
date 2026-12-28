@@ -1,4 +1,5 @@
 import {
+  closingReceivedCents,
   isStatementExcluded,
   reservationAdminPercent,
   reservationSplit,
@@ -8,7 +9,9 @@ import {
 
 export function payoutHasUnresolvedFlow(reservations: StatementReservation[]) {
   return reservations.some(
-    (r) => !isStatementExcluded(r) && r.missing_amounts?.includes("payout_flow_pending"),
+    (r) =>
+      !isStatementExcluded(r) &&
+      (r.closing_receipt_stale || r.missing_amounts?.includes("payout_flow_pending")),
   );
 }
 
@@ -21,7 +24,9 @@ export function payoutPresentation(reservations: StatementReservation[], percent
   const splits = rows.map((r) => reservationSplit(r, percent));
   const unknownSplit = unknown || splits.some((r) => r.pct === null);
   const direct = rows.filter((r) => r.payout_flow === "platform_auto");
+  const outside = rows.map((r) => closingReceivedCents(r, percent));
   const unconfirmed =
+    outside.some((value) => value === null) ||
     payoutHasUnresolvedFlow(rows) ||
     direct.some((r) =>
       r.missing_amounts?.some((k) => ["owner_direct", "payout_pending"].includes(k)),
@@ -32,7 +37,8 @@ export function payoutPresentation(reservations: StatementReservation[], percent
     owner: unknownSplit ? null : splits.reduce((sum, r) => sum + (r.owner ?? 0), 0),
     ownerDirectConfirmed: unconfirmed
       ? null
-      : direct.reduce((sum, r) => sum + r.owner_direct_cents, 0),
+      : direct.reduce((sum, r) => sum + r.owner_direct_cents, 0) +
+        outside.reduce<number>((sum, cents) => sum + (cents ?? 0), 0),
   };
 }
 
