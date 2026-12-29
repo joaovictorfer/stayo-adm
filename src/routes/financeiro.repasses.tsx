@@ -398,7 +398,7 @@ function Page() {
       adminFeePercent: data.data.fee,
       reservations: data.data.res as PayoutPdfReservation[],
     });
-  const runPdf = async () => {
+  const runPdf = async (internal = false) => {
     if (!selectedProperty || !data.data || !canExport) return false;
     setGenerating(true);
     try {
@@ -431,11 +431,11 @@ function Page() {
             .maybeSingle()
         : null;
       if (owner?.error) throw owner.error;
-      const covers = await listImplementationCoverUrls([selectedProperty.id]).catch(
-        () => ({}) as Record<string, string>,
-      );
       const { downloadPayoutPdf } = await import("@/lib/pdf/payout-download");
-      const receipts = await receiptsFn({ data: { implementationId: impl, competence: month } });
+      const receipts = internal
+        ? await receiptsFn({ data: { implementationId: impl, competence: month } })
+        : [];
+      if (internal && !receipts.length) throw new Error("Nenhum comprovante disponível neste mês.");
       await downloadPayoutPdf(
         {
           property: propertyTitle,
@@ -447,10 +447,14 @@ function Page() {
           expenses: snapshot.exp,
           transfers: snapshot.tr,
         },
-        covers[selectedProperty.id],
+        undefined,
         receipts,
       );
-      toast.success("PDF gerado com sua assinatura padrão.");
+      toast.success(
+        internal
+          ? "Cópia interna com comprovantes gerada."
+          : "Demonstrativo do proprietário gerado.",
+      );
       return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Não foi possível gerar o PDF.");
@@ -576,10 +580,10 @@ function Page() {
                     !canExport ||
                     !!(s?.isFinalBalance && !current?.reportReady && current?.state !== "paid")
                   }
-                  onClick={runPdf}
+                  onClick={() => void runPdf()}
                   title={
                     !pdfReady || !s?.isFinalBalance
-                      ? "Há pendências: o PDF sai como parcial, com a lista de registros"
+                      ? "O demonstrativo é parcial até a conferência das pendências."
                       : "Baixar relatório mensal definitivo"
                   }
                 >
@@ -598,6 +602,18 @@ function Page() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {period === "mes" && !!data.data?.tr.length && (
+                  <DropdownMenuItem
+                    disabled={
+                      !canExport ||
+                      !!(s?.isFinalBalance && !current?.reportReady && current?.state !== "paid")
+                    }
+                    onSelect={() => void runPdf(true)}
+                  >
+                    <FileDown />
+                    Cópia interna com comprovantes
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onSelect={() => void runSync(false, true)}>
                   <RotateCcw />
                   Limpar e reimportar
@@ -863,7 +879,7 @@ function Page() {
             }
             pendingCount={s.pendingRecords.length}
             generating={generating}
-            onDownload={runPdf}
+            onDownload={() => runPdf()}
             onSaved={refresh}
             ownerId={selectedProperty?.owner_id ?? null}
             propertyName={propertyTitle}
@@ -1024,6 +1040,14 @@ function ReservationForm({
           </F>
         </>
       )}
+      <details className="sm:col-span-3">
+        <summary className="py-2 text-sm font-medium">
+          Limpeza e enxoval {f.cleaning && "· Informado"}
+        </summary>
+        <F label="Taxa de limpeza (R$)">
+          <MoneyInput value={f.cleaning} onValueChange={(t) => setF({ ...f, cleaning: t })} />
+        </F>
+      </details>
       <div className="flex items-end gap-2 sm:col-span-3">
         <Button disabled={busy}>Salvar reserva</Button>
         <Button type="button" variant="ghost" onClick={() => setOpen(false)}>

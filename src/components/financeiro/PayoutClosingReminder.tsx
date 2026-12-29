@@ -63,6 +63,7 @@ export function PayoutClosingReminder({
         propertyLabel(x.p).localeCompare(propertyLabel(y.p), "pt-BR", { numeric: true }),
     );
   const batch = visible.filter(({ a }) => a?.state === "import");
+  const missing = batch.reduce((n, { a }) => n + (a?.missing ?? 0), 0);
   const ready = visible.filter(({ a }) => a?.reportReady && a.state !== "paid");
   const count = (state: AuditState) => list.filter(({ a }) => a?.state === state).length;
   const due = list.filter(({ a }) => a?.dueDay10 && a.state !== "paid").length;
@@ -124,7 +125,8 @@ export function PayoutClosingReminder({
               disabled={loading}
               onClick={() => onBatch(batch.map(({ p }) => p.id))}
             >
-              Revisar importação ({batch.reduce((n, { a }) => n + (a?.missing ?? 0), 0)})
+              Revisar importação · {missing} {missing === 1 ? "reserva" : "reservas"} em{" "}
+              {batch.length} {batch.length === 1 ? "imóvel" : "imóveis"}
             </Button>
           )}
           {!!ready.length && (

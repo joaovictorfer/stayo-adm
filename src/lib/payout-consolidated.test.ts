@@ -23,6 +23,7 @@ const res = (id: string, gross: number) => ({
 const prop = (id: string, gross: number, expense = 0): ConsolidatedProperty => ({
   id,
   name: id,
+  ownerId: "titular-comum",
   code: id,
   adminFeePercent: 20,
   reservations: [res(`${id}-r`, gross)],

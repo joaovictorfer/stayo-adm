@@ -6,7 +6,12 @@ import { PayoutItemEditor } from "./PayoutItemEditor";
 import { PayoutAmountEditor } from "@/components/admin/PayoutAmountEditor";
 import { hasPendingIdentity } from "@/lib/payout-identity";
 import { hasCurrentFinanceContract } from "@/lib/finance-contract-version";
-import { isClosingItem, countStays, isStatementExcluded } from "@/lib/payout-statement";
+import {
+  closingReceivedCents,
+  isClosingItem,
+  countStays,
+  isStatementExcluded,
+} from "@/lib/payout-statement";
 import { payoutDisplayRate, payoutRateLabel } from "@/lib/payout-presentation";
 import { reviewMonth, reviewSplit } from "@/lib/payout-review";
 import type { payoutPdfBalance, PayoutPdfReservation } from "@/lib/pdf/payout-pdf";
@@ -62,6 +67,8 @@ function Reservation({
   row: r,
   choice,
   unknown,
+  showPlatform,
+  rate,
   percent,
   projectId,
   month,
@@ -72,6 +79,8 @@ function Reservation({
   row: ReservationRow;
   choice: ReceiptChoice | undefined;
   unknown: boolean;
+  showPlatform: boolean;
+  rate: number | null;
   percent: number | null;
   projectId: string;
   month: string;
@@ -85,11 +94,11 @@ function Reservation({
   const adjustment = isClosingItem(r);
   const itemLabel =
     r.closing_kind === "extension"
-      ? "Prorrogação · " + (r.closing_nights ?? 0) + " diária(s)"
+      ? "Prorrogação"
       : r.closing_kind === "no_show"
         ? "Não comparecimento"
         : r.closing_kind === "cancellation"
-          ? "Cancelamento"
+          ? "Multa de cancelamento"
           : "Extra";
   const direct = r.payout_flow === "platform_auto";
   const legacy = r.central_reservation_id && !hasCurrentFinanceContract(r);
@@ -98,9 +107,22 @@ function Reservation({
   const value = (key: string, cents: number) => (missing.includes(key) ? null : cents);
   const identity = hasPendingIdentity(r);
   const code = r.reservation_code || "Sem código";
-  const outside = r.closing_received_cents;
+  const outside = closingReceivedCents(r, percent);
+  const flowUnknown = unknown || r.closing_receipt_stale || missing.includes("payout_flow_pending");
+  const platform = flowUnknown
+    ? null
+    : direct
+      ? split.directConfirmed
+        ? r.owner_direct_cents
+        : null
+      : outside;
+  const period = adjustment
+    ? r.closing_kind === "extension"
+      ? (r.closing_nights ?? 0) + (r.closing_nights === 1 ? " diária extra" : " diárias extras")
+      : date(r.checkin_date, false)
+    : date(r.checkin_date, !sameYear) + " – " + date(r.checkout_date, !sameYear);
   const receipt =
-    unknown || r.closing_receipt_stale || missing.includes("payout_flow_pending")
+    flowUnknown || outside === null
       ? "Fluxo a conferir"
       : direct
         ? split.directConfirmed
@@ -116,6 +138,9 @@ function Reservation({
       .filter((k) => missing.includes(k))
       .map((k) => fields[k]),
     identity && "titular",
+    (flowUnknown || (direct && platform === null) || outside === null) &&
+      !missing.includes("owner_direct") &&
+      "recebimento",
     legacy && "origem",
     split.pct === null && "administração",
     missing.some((k) => k.startsWith("classify:")) && "classificação",
@@ -132,23 +157,29 @@ function Reservation({
     <details className="pr-row">
       <summary>
         <span className="pr-stay">
-          <strong>
-            {adjustment
-              ? itemLabel
-              : date(r.checkin_date, !sameYear) + " – " + date(r.checkout_date, !sameYear)}
-          </strong>
-          <span>
-            {adjustment ? "Financeiro" : channelNames[r.channel] || "Outro"} · {code}
-          </span>
+          <strong>{adjustment ? itemLabel : channelNames[r.channel] || "Outro"}</strong>
+          <span>{code}</span>
         </span>
-        <span className="pr-gross">
-          <span>{adjustment || split.netted ? "Líquido" : "Bruto"}</span>
-          {brl(value("gross", r.gross_cents))}
+        <span className="pr-dates">{period}</span>
+        <span className="pr-share">
+          <span className={rate === null ? "" : "pr-mobile"}>
+            Stayo {payoutRateLabel(split.pct)}
+          </span>
+          {brl(split.stayo)}
         </span>
         <span className="pr-share">
+          <span className={rate === null ? "" : "pr-mobile"}>
+            Proprietário {payoutRateLabel(split.pct, true)}
+          </span>
           <strong>{brl(split.owner)}</strong>
-          <span>{split.scenario ? "Se a taxa for zero" : receipt}</span>
+          {split.scenario && <span>Se a taxa for zero</span>}
         </span>
+        {showPlatform && (
+          <span className="pr-share pr-platform">
+            <span className="pr-mobile">Via plataforma</span>
+            {platform === null ? "Pendente" : brl(platform)}
+          </span>
+        )}
         <ChevronDown size={17} aria-hidden />
         {tags.length > 0 && (
           <span className="pr-flag">
@@ -205,21 +236,20 @@ function Reservation({
             value={split.owner}
             strong
           />
-          {!direct && outside != null && !r.closing_receipt_stale && (
+          {!direct && r.closing_received_cents != null && platform !== null && (
             <>
-              <Item label="Recebido direto pelo proprietário" value={-outside} />
+              <Item label="Recebido direto pelo proprietário" value={-platform} />
               <Item
                 label="Falta a Stayo repassar"
-                value={split.owner == null || outside > split.owner ? null : split.owner - outside}
+                value={
+                  split.owner == null || platform > split.owner ? null : split.owner - platform
+                }
                 strong
               />
             </>
           )}
           {direct && (
-            <Item
-              label={"Recebimento direto" + source("owner_direct")}
-              value={split.directConfirmed ? r.owner_direct_cents : null}
-            />
+            <Item label={"Recebimento direto" + source("owner_direct")} value={platform} />
           )}
         </dl>
         {direct && (
@@ -309,6 +339,18 @@ export function PayoutMonthReview({
   const rate = payoutDisplayRate(rows, percent);
   const active = rows.filter((r) => !isStatementExcluded(r));
   const simulations = active.filter((r) => reviewSplit(r, percent).scenario).length;
+  const showPlatform = active.some(
+    (r) =>
+      r.payout_flow === "platform_auto" ||
+      (r.closing_received_cents ?? 0) > 0 ||
+      r.closing_receipt_stale ||
+      r.missing_amounts?.includes("payout_flow_pending") ||
+      audit?.unknownIds?.includes(r.id),
+  );
+  const received =
+    review.directPending || review.unavailable || audit?.flowPending || !!audit?.unknownIds?.length
+      ? null
+      : closing.totalReceived;
   const identityRows = active.filter((r) => hasPendingIdentity(r));
   const onlyIdentity =
     !sourcePending &&
@@ -332,21 +374,35 @@ export function PayoutMonthReview({
         ? "A compensar"
         : s.balance === 0
           ? "Saldo do mês"
-          : pending && !onlyIdentity
+          : pending
             ? "Repasse estimado"
             : "A repassar";
   return (
     <div className="pr-review">
       <section className="pr-summary" aria-label="Resumo do mês">
-        <div className="pr-head">
-          <span>{title}</span>
-          <span className={pending ? "pr-badge" : "pr-caption"}>
-            {onlyIdentity ? "Conferir titular" : pending ? "Em revisão" : "Apurado"}
-          </span>
+        <div className="pr-totals">
+          <div>
+            <span>Stayo {payoutRateLabel(rate)}</span>
+            <strong>{brl(review.stayo)}</strong>
+          </div>
+          <div>
+            <span>Proprietário {payoutRateLabel(rate, true)}</span>
+            <strong>{brl(review.owner)}</strong>
+          </div>
+          <div>
+            <span>Já recebido</span>
+            <strong>{brl(received)}</strong>
+            {s.transferred > 0 && showPlatform && received !== null && (
+              <small>Inclui {brl(s.transferred)} da Stayo</small>
+            )}
+          </div>
+          <div>
+            <span>{title}</span>
+            <strong className="pr-total">
+              {review.unavailable ? "Em apuração" : brl(Math.abs(s.balance))}
+            </strong>
+          </div>
         </div>
-        <strong className="pr-total">
-          {review.unavailable ? "Em apuração" : brl(Math.abs(s.balance))}
-        </strong>
         {review.scenario && (
           <p className="pr-caption">
             {simulations === 1
@@ -356,9 +412,6 @@ export function PayoutMonthReview({
         )}
         {review.unavailable && (
           <p className="pr-caption">Faltam dados para calcular o total do mês.</p>
-        )}
-        {onlyIdentity && (
-          <p className="pr-caption">Valor calculado. Falta validar o titular para fechar o mês.</p>
         )}
         <details className="pr-breakdown">
           <summary>
@@ -414,7 +467,7 @@ export function PayoutMonthReview({
               <Item
                 label="Pago pela plataforma"
                 value={
-                  review.directPending || closing.autoConfirmed == null
+                  received === null || closing.autoConfirmed == null
                     ? null
                     : closing.autoConfirmed + s.receivedOutside
                 }
@@ -423,11 +476,7 @@ export function PayoutMonthReview({
                 label="Direto sem comprovação"
                 value={review.unavailable ? null : s.autoOwnerUnproven}
               />
-              <Item
-                label="Total pago ao proprietário"
-                value={review.directPending ? null : closing.totalReceived}
-                strong
-              />
+              <Item label="Total pago ao proprietário" value={received} strong />
             </dl>
           )}
           <p className="pr-caption">
@@ -435,7 +484,11 @@ export function PayoutMonthReview({
           </p>
         </details>
       </section>
-      <section className="pr-reservations" aria-label="Reservas do mês">
+      <section
+        className="pr-reservations"
+        data-platform={showPlatform}
+        aria-label="Reservas do mês"
+      >
         <div className="pr-head">
           <h2>
             Reservas do mês ({stays})
@@ -443,7 +496,16 @@ export function PayoutMonthReview({
               ? " · " + s.itemCount + (s.itemCount === 1 ? " ajuste" : " ajustes")
               : ""}
           </h2>
-          <span className="pr-caption">Proprietário</span>
+          <span className={pending ? "pr-badge" : "pr-caption"}>
+            {pending ? "Em revisão" : "Apurado"}
+          </span>
+        </div>
+        <div className="pr-columns">
+          <span>Canal ou extra</span>
+          <span>Período</span>
+          <span>Stayo {payoutRateLabel(rate)}</span>
+          <span>Proprietário {payoutRateLabel(rate, true)}</span>
+          {showPlatform && <span>Via plataforma</span>}
         </div>
         {active.map((r) => (
           <Reservation
@@ -454,7 +516,9 @@ export function PayoutMonthReview({
                 c.updated_at === (r as { updated_at?: string }).updated_at &&
                 c.revision === (r.closing_receipt_revision ?? 0),
             )}
-            unknown={!!audit?.unknownIds?.includes(r.id)}
+            unknown={withhold || !!audit?.unknownIds?.includes(r.id)}
+            showPlatform={showPlatform}
+            rate={rate}
             projectId={projectId}
             month={month}
             row={r}

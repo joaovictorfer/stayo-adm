@@ -49,7 +49,7 @@ async function bytes(url: string) {
 }
 export async function downloadPayoutPdf(
   input: Omit<PayoutPdfInput, "palette" | "assets">,
-  coverUrl?: string | null,
+  _coverUrl?: string | null,
   receipts: { name: string; mime: string; url: string }[] = [],
 ) {
   const [logo, body, heading, signature] = await Promise.all([
@@ -58,32 +58,12 @@ export async function downloadPayoutPdf(
     bytes(headingFont.url),
     loadDefaultPayoutSignature(),
   ]);
-  let cover: Uint8Array | undefined;
-  if (coverUrl) {
-    try {
-      const bitmap = await createImageBitmap(new Blob([await bytes(coverUrl)]));
-      const canvas = document.createElement("canvas");
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      const context = canvas.getContext("2d");
-      if (context) {
-        context.drawImage(bitmap, 0, 0);
-        bitmap.close();
-        const blob = await new Promise<Blob | null>((resolve) =>
-          canvas.toBlob(resolve, "image/jpeg", 0.85),
-        );
-        if (blob) cover = new Uint8Array(await blob.arrayBuffer());
-      }
-    } catch {
-      /* An unavailable real cover is omitted, never replaced by another property's photo. */
-    }
-  }
   const palette = printPalette();
   const report = await generatePayoutPdf({
     ...input,
     signature,
     palette,
-    assets: { logo, bodyFont: body, headingFont: heading, ...(cover ? { cover } : {}) },
+    assets: { logo, bodyFont: body, headingFont: heading },
   });
   const attachments = await Promise.all(
     receipts.map(async (receipt) => ({ ...receipt, bytes: await bytes(receipt.url) })),
@@ -94,7 +74,7 @@ export async function downloadPayoutPdf(
   const url = URL.createObjectURL(new Blob([new Uint8Array(pdf)], { type: "application/pdf" }));
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `STAYO-Repasse-${input.property.replace(/[^\p{L}\p{N}]+/gu, "-")}-${input.competence}.pdf`;
+  anchor.download = `STAYO-Repasse-${receipts.length ? "INTERNO-" : ""}${input.property.replace(/[^\p{L}\p{N}]+/gu, "-")}-${input.competence}.pdf`;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }

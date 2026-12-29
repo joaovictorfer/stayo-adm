@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pencil, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -33,6 +33,33 @@ type Row = StatementReservation & {
   manual_amounts?: string[] | null;
 };
 
+function AmountField({
+  field,
+  pending,
+  changed,
+  children,
+}: {
+  field: PayoutAmountField;
+  pending: boolean;
+  changed: boolean;
+  children: ReactNode;
+}) {
+  const input = (
+    <label className="grid grid-cols-[minmax(0,1fr)_minmax(0,48%)] items-center gap-x-2 text-sm">
+      {children}
+    </label>
+  );
+  if (field !== "cleaning") return input;
+  return (
+    <details className="rounded-lg border px-3 pb-2 text-sm">
+      <summary className="cursor-pointer pt-2 font-medium">
+        Limpeza e enxoval {pending ? "· A confirmar" : changed ? "· Alterado" : ""}
+      </summary>
+      <div className="pt-2">{input}</div>
+    </details>
+  );
+}
+
 export function PayoutAmountEditor({
   row,
   onSaved,
@@ -46,7 +73,7 @@ export function PayoutAmountEditor({
   const [step, setStep] = useState<1 | 2>(1);
   const missing = new Set(row.missing_amounts ?? []);
 
-  // Total, limpeza e taxa do canal sempre aparecem para compor o líquido; recebimento direto só quando pendente/manual.
+  // A limpeza continua no cálculo e na validação, mesmo quando o campo está recolhido.
   const fields: PayoutAmountField[] = ["gross", "cleaning", "platform_fee"];
   if (row.payout_flow === "platform_auto") fields.push("owner_direct");
   const feeNetted = row.notes?.includes(FEE_NETTED_MARKER);
@@ -178,9 +205,11 @@ export function PayoutAmountEditor({
           ) : step === 1 ? (
             <div className="space-y-3">
               {fields.map((f) => (
-                <label
+                <AmountField
                   key={f}
-                  className="grid grid-cols-[minmax(0,1fr)_minmax(0,48%)] items-center gap-x-2 text-sm"
+                  field={f}
+                  pending={missing.has(f) || missing.has("classify:" + f)}
+                  changed={changed.includes(f)}
                 >
                   <span className="font-medium">
                     {label(f)}
@@ -199,7 +228,7 @@ export function PayoutAmountEditor({
                       Digite 0 apenas se confirmou que não houve taxa.
                     </span>
                   )}
-                </label>
+                </AmountField>
               ))}
               {exceedsGross ? (
                 <p className="text-sm text-destructive" role="alert">
@@ -222,8 +251,8 @@ export function PayoutAmountEditor({
                   </div>
                   <p className="pt-1 text-xs text-muted-foreground">
                     {feeNetted
-                      ? "A taxa do canal já foi descontada. Só a limpeza é deduzida aqui."
-                      : "O líquido desconta a limpeza e a taxa do canal."}
+                      ? "A taxa do canal já foi descontada."
+                      : "A divisão usa o líquido da hospedagem."}
                   </p>
                 </div>
               )}

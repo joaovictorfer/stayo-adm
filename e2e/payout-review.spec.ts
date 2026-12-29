@@ -107,6 +107,17 @@ test("Repasses • revisão móvel explica a estimativa e preserva o bloqueio", 
   const direct = monthly.locator(".pr-row").first();
   await expect(direct.locator(":scope > summary")).toContainText("R$ 1.120,00");
   await expect(direct.locator(":scope > summary")).toContainText("Se a taxa for zero");
+  await expect(direct.locator(":scope > summary")).toContainText("Direta");
+  await expect(direct.locator(":scope > summary")).toContainText("R$ 280,00");
+  await expect(direct.locator(":scope > summary")).not.toContainText("Bruto");
+  await expect(monthly.locator(".pr-row").last().locator(":scope > summary")).toContainText(
+    "Airbnb",
+  );
+  await expect(monthly.locator(".pr-row").last().locator(".pr-platform")).toContainText("Pendente");
+  await expect(
+    monthly.locator(".pr-totals > div").filter({ hasText: "Já recebido" }),
+  ).toContainText("A conferir");
+  await expect(direct.getByText("Limpeza e enxoval", { exact: true })).toBeHidden();
   const widths = [320, 375, 390, 430, 768, 1280];
   for (const expanded of [false, true]) {
     if (expanded) {
@@ -115,6 +126,15 @@ test("Repasses • revisão móvel explica a estimativa e preserva o bloqueio", 
       await expect(direct.getByText("A conferir", { exact: true })).toBeVisible();
       await expect(direct.getByText("Revisar valores")).toBeVisible();
       await expect(direct.getByText("Extras e observações")).toBeVisible();
+      await expect(direct.getByText("Limpeza e enxoval", { exact: true })).toBeVisible();
+      await direct.getByRole("button", { name: "Revisar valores" }).click();
+      const editor = page.getByRole("dialog");
+      const cleaning = editor.locator("details input");
+      await expect(cleaning).toBeHidden();
+      await editor.getByText("Limpeza e enxoval", { exact: true }).click();
+      await expect(cleaning).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(editor).toHaveCount(0);
       await expect(direct.getByRole("button", { name: /Excluir lançamento/ })).toHaveCount(0);
     }
     for (const width of widths) {
