@@ -118,7 +118,13 @@ let statementOk: boolean;
 let financeOk: boolean;
 let finance404: boolean;
 let truncated: string | null;
-let adjustmentHistory: { reservation_id: string }[];
+let adjustmentHistory: {
+  reservation_id: string;
+  item_id?: string;
+  revision?: number;
+  kind?: string;
+  voided?: boolean;
+}[];
 let receiptHistory: { reservation_id: string }[];
 let enrolled: { implementation_id: string; core_property_id: string }[];
 let projectStatus: string;
@@ -615,6 +621,87 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     remoteItems = [{ ...remote, status: "cancelled" }];
     expect(await runSync(true)).toMatchObject({ kept: 1, removed: 0, failed: 0 });
     expect(rows).toMatchObject([{ ...saved, missing_amounts: [CENTRAL_CANCELLED_OR_BLOCKED] }]);
+  });
+
+  it.each(["extension", "extra"])(
+    "preserva a base com %s até estorno da última revisão, inclusive no job e na reimportação forçada",
+    async (kind) => {
+      await runSync();
+      const saved = structuredClone(currentRow());
+      const item = {
+        reservation_id: saved.id,
+        kind,
+        item_id: "item-1",
+        revision: 1,
+        voided: false,
+      };
+      adjustmentHistory = [item];
+      expect(await runJob()).toMatchObject({ failed: 0, updated: 0 });
+      financeBody = receivable(115000);
+      expect(await runJob()).toMatchObject({ failed: 1, preserved: 1, updated: 0 });
+      expect(currentRow()).toMatchObject({ ...saved, missing_amounts: ["inconsistent"] });
+      expect(computeStatement("2026-10", 20, rows, [], []).isFinalBalance).toBe(false);
+      const previous = structuredClone(rows);
+      expect(await runSync(true)).toMatchObject({ failed: 1, updated: 0 });
+      expect(rows).toEqual(previous);
+      adjustmentHistory = [
+        { ...item, revision: 2, voided: true },
+        { ...item, item_id: "item-2", kind: "note" },
+        item,
+      ];
+      expect(await runSync()).toMatchObject({ failed: 0, updated: 1 });
+      expect(currentRow()).toMatchObject({
+        id: saved.id,
+        gross_cents: 115000,
+        missing_amounts: [],
+      });
+    },
+  );
+
+  it.each(["checkout", "cleaning", "channel_commission", "flow"])(
+    "exige conferir extra vigente mesmo sem aumento do bruto ao alterar %s",
+    async (change) => {
+      remoteItems = [{ ...remote, channel: "airbnb" }];
+      const original = { ...receivable(), channel: "airbnb" };
+      financeBody = original;
+      await runSync();
+      const saved = structuredClone(currentRow());
+      const item = {
+        reservation_id: saved.id,
+        kind: "extra",
+        item_id: "x",
+        revision: 1,
+        voided: false,
+      };
+      adjustmentHistory = [item, { ...item, item_id: "y", revision: 2, voided: true }];
+      if (change === "checkout") {
+        const checkout_date = "2026-10-12";
+        remoteItems = [{ ...remote, channel: "airbnb", checkout_date }];
+        financeBody = { ...original, stay: { ...original.stay, checkout_date } };
+      } else if (change === "flow")
+        financeBody = {
+          ...original,
+          payout_mode: "direct_from_channel",
+          direct_payout: {
+            payout_status: "confirmed",
+            proven: true,
+            owner_received_direct: { cents: 64000 },
+          },
+        };
+      else financeBody = { ...original, values: { ...original.values, [change]: { cents: 5000 } } };
+      expect(await runSync()).toMatchObject({ failed: 1, updated: 0, preserved: 1 });
+      expect(currentRow()).toMatchObject({ ...saved, missing_amounts: ["inconsistent"] });
+      expect(updates).toHaveLength(1);
+      expect(Object.keys(updates[0]!).sort()).toEqual(["missing_amounts", "updated_at"]);
+    },
+  );
+  it("não altera a hospedagem quando a leitura das revisões está incompleta", async () => {
+    await runSync();
+    const before = structuredClone(rows);
+    financeBody = receivable(115000);
+    truncated = "payout_closing_items";
+    await expect(runSync()).rejects.toThrow(/histórico completo/);
+    expect(rows).toEqual(before);
   });
 
   it("interrompe a rotina se a lista de imóveis chegou parcial", async () => {

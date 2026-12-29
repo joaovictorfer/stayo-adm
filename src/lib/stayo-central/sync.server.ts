@@ -546,13 +546,49 @@ export async function syncProjectMonth(
       }
     }
   }
+  // A 0114 concede explicitamente ao serviço acesso à tabela para
+  // ler as revisões. Traga só os metadados, sem observações ou valores, e
+  // decida pelo último estado de cada item, inclusive se tiver sido anulado.
+  const readComplements = async () => {
+    const ids = readings.flatMap(({ r, protected: locked }) => {
+      const saved = known.get(r.id);
+      return !locked && saved ? [saved.id] : [];
+    });
+    type Revision = {
+      reservation_id: string | null;
+      item_id: string;
+      revision: number;
+      kind: string;
+      voided: boolean;
+    };
+    const latest = new Map<string, Revision>();
+    for (let i = 0; i < ids.length; i += 60) {
+      const items = await history<Revision>(
+        context.supabase
+          .from("payout_closing_items")
+          .select("reservation_id,item_id,revision,kind,voided", { count: "exact" })
+          .in("reservation_id", ids.slice(i, i + 60))
+          .limit(1001),
+      );
+      for (const item of items)
+        if (item.revision > (latest.get(item.item_id)?.revision ?? 0))
+          latest.set(item.item_id, item);
+    }
+    const linked = new Set<string>();
+    for (const item of latest.values())
+      if (!item.voided && item.reservation_id && ["extension", "extra"].includes(item.kind))
+        linked.add(item.reservation_id);
+    return linked;
+  };
+  let complements = new Set<string>();
   if (inactive.length || readings.some((reading) => reading.st !== null)) {
     const affectedMonths = new Set([month]);
     for (const { r } of readings) {
       const saved = known.get(r.id);
       if (saved) affectedMonths.add(saved.checkin_date.slice(0, 7));
     }
-    const latest = await readTransfers();
+    const [latest, linked] = await Promise.all([readTransfers(), readComplements()]);
+    complements = linked;
     if (latest.some((t) => affectedMonths.has(t.competence) && !paidMonths.has(t.competence)))
       throw new Error(
         "Um repasse foi registrado durante a consulta. Nenhuma reserva foi alterada.",
@@ -878,6 +914,36 @@ export async function syncProjectMonth(
     )
       totals.preserved++;
     if (savedRow) {
+      // O Guia pode incorporar ao bruto uma prorrogação já lançada por fora.
+      // Não aceitar os dois valores, nem inferir estorno pelo valor ou pela data.
+      if (
+        complements.has(savedRow.id) &&
+        (
+          [
+            "checkin_date",
+            "checkout_date",
+            "channel",
+            "gross_cents",
+            "cleaning_cents",
+            "platform_fee_cents",
+            "owner_direct_cents",
+            "payout_flow",
+          ] as const
+        ).some((key) => base[key] !== undefined && base[key] !== savedRow[key])
+      ) {
+        const review = await updateChanged(savedRow, {
+          missing_amounts: [...new Set([...(savedRow.missing_amounts ?? []), "inconsistent"])],
+        });
+        totals.failed++;
+        totals.preserved++;
+        issue(
+          review === "failed" ? "write" : "finance",
+          review === "failed"
+            ? "Falha ao marcar a divergência. Confira a prorrogação ou o extra antes de fechar."
+            : "Reserva alterada no Guia. Confira se o extra ou a prorrogação já entrou na reserva antes de reimportar.",
+        );
+        continue;
+      }
       const outcome = await updateChanged(savedRow, base);
       if (outcome === "updated") totals.updated++;
       else if (outcome === "failed") {
