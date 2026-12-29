@@ -45,6 +45,9 @@ export function PayoutAmountEditor({
   const [openedRevision, setOpenedRevision] = useState<string | null>(null);
   const [step, setStep] = useState<1 | 2>(1);
   const missing = new Set(row.missing_amounts ?? []);
+  const classify = (field: PayoutAmountField) =>
+    (field === "cleaning" || field === "platform_fee") && missing.has(`classify:${field}`);
+  const needsEntry = (field: PayoutAmountField) => missing.has(field) || classify(field);
 
   // Total, limpeza e taxa do canal sempre aparecem para compor o líquido; recebimento direto só quando pendente/manual.
   const fields: PayoutAmountField[] = ["gross", "cleaning", "platform_fee"];
@@ -67,7 +70,7 @@ export function PayoutAmountEditor({
   const initial = (): Entry =>
     Object.fromEntries(
       fields.map(
-        (f) => [f, missing.has(f) ? "" : formatMoneyText(row[`${f}_cents` as const])] as const,
+        (f) => [f, needsEntry(f) ? "" : formatMoneyText(row[`${f}_cents` as const])] as const,
       ),
     );
   const [vals, setVals] = useState(initial);
@@ -91,7 +94,7 @@ export function PayoutAmountEditor({
   const brl = (c: number | null) =>
     c === null ? "—" : (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   // Um zero pendente também precisa da segunda digitação e de registro no histórico.
-  const changed = fields.filter((f) => missing.has(f) || parsed(f) !== row[`${f}_cents` as const]);
+  const changed = fields.filter((f) => needsEntry(f) || parsed(f) !== row[`${f}_cents` as const]);
   const step1Ok =
     !stale &&
     changed.length > 0 &&
@@ -184,7 +187,7 @@ export function PayoutAmountEditor({
                 >
                   <span className="font-medium">
                     {label(f)}
-                    {missing.has(f) && (
+                    {needsEntry(f) && (
                       <span className="block text-xs text-muted-foreground">A confirmar</span>
                     )}
                   </span>
@@ -194,7 +197,12 @@ export function PayoutAmountEditor({
                     onValueChange={(t) => setVals((v) => ({ ...v, [f]: t }))}
                     aria-invalid={vals[f] !== "" && parsed(f) === null}
                   />
-                  {f === "platform_fee" && missing.has(f) && (
+                  {f === "cleaning" && classify(f) && (
+                    <span className="col-span-2 mt-1 text-xs text-muted-foreground">
+                      Informe a limpeza deduzida no repasse. Digite 0 se não houve desconto.
+                    </span>
+                  )}
+                  {f === "platform_fee" && needsEntry(f) && (
                     <span className="col-span-2 mt-1 text-xs text-muted-foreground">
                       Digite 0 apenas se confirmou que não houve taxa.
                     </span>
