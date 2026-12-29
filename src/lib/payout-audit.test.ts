@@ -200,6 +200,100 @@ describe("conferência da carteira", () => {
       matched: 1,
     });
   });
+  it("mostra só códigos do imóvel cancelados pelo Guia, sem nomes, bloqueios ou valor original", () => {
+    const cancelled = { ...b, status: "cancelled" };
+    const result = audit({
+      bookings: [
+        { ...cancelled, guest_name: "Nome confidencial" } as typeof cancelled,
+        { ...cancelled, id: "other", property_id: "other", reservation_code: "RSV-00002" },
+        { ...cancelled, id: "private", reservation_code: "Nome privado" },
+        { ...cancelled, id: "block", reservation_code: "RSV-00003", is_block: true },
+      ],
+      stored: [],
+      rows: [],
+    });
+    expect(result).toMatchObject({ expected: 0, state: "empty", balance: null, missing: 0 });
+    expect(result.cancellations).toEqual([
+      {
+        code: b.reservation_code,
+        arrival: stay.checkin_date,
+        departure: stay.checkout_date,
+        state: "available",
+      },
+    ]);
+    expect(JSON.stringify(result)).not.toMatch(/confidencial|privado|220000|RSV-00002|RSV-00003/);
+  });
+  it("confere a origem da multa avulsa, permite uma única taxa e não soma a diária cancelada", () => {
+    const cancelled = { ...b, status: "cancelled" };
+    const fee = {
+      ...row,
+      id: "fee",
+      central_reservation_id: null,
+      closing_kind: "cancellation" as const,
+      gross_cents: 10000,
+      cleaning_cents: 0,
+      checkout_date: stay.checkin_date,
+    };
+    const input = { bookings: [cancelled], stored: [], rows: [fee], finance: [] };
+    const result = audit(input);
+    expect(result).toMatchObject({ state: "ready", expected: 0, balance: 8000, reportReady: true });
+    expect(result.cancellations[0]?.state).toBe("recorded");
+    for (const changes of [
+      { bookings: [] },
+      { bookings: [{ ...cancelled, status: "confirmed" }] },
+      { bookings: [{ ...cancelled, is_block: true }] },
+      { bookings: [{ ...cancelled, property_id: "other" }] },
+      { bookings: [{ ...cancelled, checkin_date: "2026-12-12" }] },
+      { bookings: [{ ...cancelled, reservation_code: "RSV-00007" }] },
+      { bookings: [cancelled, { ...cancelled, id: "other", property_id: "other" }] },
+      { stored: [row] },
+      { stored: [{ ...row, implementation_id: "other", checkin_date: "2026-11-30" }] },
+      { rows: [fee, { ...fee, id: "other" }] },
+      { rows: [fee, { ...fee, id: "other", implementation_id: "other" }] },
+      { rows: [{ ...fee, closing_source: "missing" }] },
+      { rows: [{ ...fee, reservation_code: "Conteúdo privado" }] },
+      { rows: [{ ...fee, closing_kind: "no_show" as const }], bookings: [] },
+    ]) {
+      const invalid = audit({ ...input, ...changes });
+      expect(invalid).toMatchObject({ balance: null, sourceMismatch: true, reportReady: false });
+      expect(JSON.stringify(invalid)).not.toContain("Conteúdo privado");
+    }
+  });
+  it("protege o histórico da estadia, o split e o mês pago e distingue reativação de no-show", () => {
+    const bookings = [{ ...b, status: "cancelled" }];
+    const cancelled = audit({ bookings });
+    expect(cancelled.cancellations[0]?.state).toBe("protected");
+    expect(cancelled.sourceMismatch).toBe(true);
+    const settled = audit({
+      bookings,
+      rows: [],
+      stored: [],
+      transfers: [{ ...ref, competence: base.month, amount_cents: 10000 }],
+    });
+    expect(settled.cancellations[0]?.state).toBe("protected");
+    expect(settled.state).toBe("paid");
+    const fee = {
+      ...row,
+      id: "fee",
+      central_reservation_id: null,
+      closing_source: row.id,
+      closing_kind: "cancellation" as const,
+      gross_cents: 10000,
+      cleaning_cents: 0,
+    };
+    expect(audit({ rows: [fee] }).reportReady).toBe(false);
+    expect(
+      audit({ bookings: [], stored: [{ ...row, central_reservation_id: null }], rows: [fee] }),
+    ).toMatchObject({ state: "ready", balance: 8000 });
+    expect(audit({ rows: [{ ...fee, closing_kind: "no_show" }] })).toMatchObject({
+      state: "ready",
+      balance: 8000,
+    });
+    const split = { ...row, payout_flow: "platform_auto" as const, owner_direct_cents: 156000 };
+    const blocked = audit({ bookings, stored: [split], rows: [fee] });
+    expect(blocked.cancellations[0]?.state).toBe("conflict");
+    expect(blocked.reportReady).toBe(false);
+  });
   it("mantém a identificação pendente mesmo com os valores e o fluxo confirmados", () => {
     const stay2 = { checkin_date: "2026-12-22", checkout_date: "2026-12-27" };
     const b2 = { ...b, ...stay2, id: "second", channel: "airbnb", reservation_code: "RSV-00002" };
@@ -265,7 +359,7 @@ describe("conferência da carteira", () => {
     expect(audit({ finance: [mismatch] })).toMatchObject({
       state: "review",
       balance: null,
-      issues: ["RSV-00001 · Limpeza a conferir no App"],
+      issues: ["RSV-00001 · Limpeza a confirmar"],
     });
   });
   it("não permite declarar em lote para ficha inativa ou contrato de repasse automático", () => {

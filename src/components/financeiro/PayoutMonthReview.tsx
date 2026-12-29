@@ -465,6 +465,47 @@ export function PayoutMonthReview({
           />
         ))}
         {!active.length && <p className="pr-caption">Nenhuma reserva incluída neste mês.</p>}
+        {!!audit?.cancellations?.length && (
+          <details className="pr-breakdown">
+            <summary>
+              Cancelamentos do Guia ({audit.cancellations.length})
+              <ChevronDown size={16} aria-hidden />
+            </summary>
+            <p className="pr-caption">
+              A hospedagem cancelada fica fora da soma. Confira no extrato se houve multa.
+            </p>
+            <ul className="divide-y">
+              {audit.cancellations.map((item, index) => (
+                <li
+                  key={item.code + item.arrival + index}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+                >
+                  <span>
+                    <strong>{item.code}</strong> · {date(item.arrival, false)} a{" "}
+                    {date(item.departure, !item.departure.startsWith(month.slice(0, 4)))}
+                  </span>
+                  {item.state === "available" && !locked ? (
+                    <PayoutItemEditor
+                      projectId={projectId}
+                      month={month}
+                      cancellation={item}
+                      fee={percent}
+                      onSaved={onSaved}
+                    />
+                  ) : (
+                    <span className="pr-caption">
+                      {item.state === "recorded"
+                        ? "Taxa lançada"
+                        : item.state === "conflict"
+                          ? "Conferir origem"
+                          : "Conferir histórico"}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {!onlyIdentity && s.pendingRecords.length > 0 && (
           <details className="pr-breakdown pr-issues">
             <summary>

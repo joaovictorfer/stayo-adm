@@ -99,7 +99,11 @@ export const syncCentralReservationsYear = createServerFn({ method: "POST" })
     if (!canSyncPayoutProject(proj.status))
       throw new Error("Ficha pausada, cancelada ou não convertida. Confira a situação do imóvel.");
     await checkPayoutLink(http, proj);
-    const cache = await listAll(http, "reservations", { property_id: proj.core_property_id });
+    const cache = await listAll(http, "reservations", {
+      property_id: proj.core_property_id,
+      checkin_from: data.year + "-01-01",
+      checkin_to: data.year + "-12-31",
+    });
     for (let m = 1; m <= 12; m++) {
       const r = await syncProjectMonth(
         context,

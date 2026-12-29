@@ -70,7 +70,7 @@ test("Repasses • revisão móvel explica a estimativa e preserva o bloqueio", 
     if (url.pathname === "/src/lib/stayo-central/payout-audit.functions.ts")
       return route.fulfill({
         contentType: "application/javascript",
-        body: `export const readPayoutAudit=async()=>[{implementationId:"${id}",state:"review",expected:2,matched:2,missing:0,balance:312000,issues:["Conferir titular"],flowPending:true,sourceMismatch:false,manual:0,reportReady:false,dueDay10:true,toConfirm:[],receipts:[{id:"2",updated_at:"2026-12-01T00:00:00.000Z",revision:0,limit:200000,allowCredit:true}],unknownIds:["2"]}];export const confirmPayoutFlow=async()=>{throw Error("unexpected mutation")};export const recordPayoutReceipt=confirmPayoutFlow,setPayoutTracking=confirmPayoutFlow,readPayoutTracking=async()=>({latest:null,previous:null,enrolled:[]});`,
+        body: `export const readPayoutAudit=async()=>[{implementationId:"${id}",state:"review",expected:2,matched:2,missing:0,balance:312000,issues:["Conferir titular"],flowPending:true,sourceMismatch:false,manual:0,reportReady:false,dueDay10:true,toConfirm:[],cancellations:[{code:"RSV-30001",arrival:"2026-12-05",departure:"2026-12-07",state:"available"}],receipts:[{id:"2",updated_at:"2026-12-01T00:00:00.000Z",revision:0,limit:200000,allowCredit:true}],unknownIds:["2"]}];export const confirmPayoutFlow=async()=>{throw Error("unexpected mutation")};export const recordPayoutReceipt=confirmPayoutFlow,setPayoutTracking=confirmPayoutFlow,readPayoutTracking=async()=>({latest:null,previous:null,enrolled:[]});`,
       });
     if (url.pathname === "/src/lib/stayo-central/payout-catalog.functions.ts")
       return route.fulfill({
@@ -157,6 +157,13 @@ test("Repasses • revisão móvel explica a estimativa e preserva o bloqueio", 
   await expect(received.locator(".pr-receipt-total")).toContainText("R$ 0,00");
   await received.getByRole("button", { name: "Stayo repassa tudo" }).click();
   await expect(received.locator(".pr-receipt-total")).toContainText("R$ 2.000,00");
+  await monthly.getByText(/Cancelamentos do Guia/).click();
+  await monthly.getByRole("button", { name: "Lançar multa", exact: true }).click();
+  const penalty = page.getByRole("dialog");
+  await expect(penalty.getByText(/RSV-30001/)).toBeVisible();
+  await expect(penalty.getByText(/Entrada prevista em 05\/12\/2026/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(penalty).toHaveCount(0);
   await direct.getByText("Extras e observações").click();
   await expect(page.getByRole("dialog").getByText("Ajustar fechamento")).toBeVisible();
   await page.keyboard.press("Escape");

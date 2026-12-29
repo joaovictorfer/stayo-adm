@@ -66,6 +66,12 @@ export type AuditState = "import" | "review" | "ready" | "paid" | "empty";
 export type PropertyAudit = {
   implementationId: string;
   snapshot: string | null;
+  cancellations: {
+    code: string;
+    arrival: string;
+    departure: string;
+    state: "available" | "recorded" | "protected" | "conflict";
+  }[];
   receipts: {
     id: string;
     updated_at: string;
@@ -100,6 +106,8 @@ const source = z.object({
   channel_observation: z.unknown(),
 });
 const code = (v: string | null) => (v && /^RSV-[0-9]{1,12}$/.test(v) ? v : "Reserva");
+const isFee = (r: StatementReservation) =>
+  r.closing_kind === "no_show" || r.closing_kind === "cancellation";
 const active = (b: Booking) => !b.is_block && b.status !== "cancelled";
 const amountKeys = {
   gross: "gross_cents",
@@ -149,12 +157,84 @@ export function auditPortfolio(input: AuditInput): PropertyAudit[] {
       sourceMismatch = true;
       issues.add(message);
     };
-    const replacement = (r: Stored) =>
-      rows.some(
-        (x) =>
-          x.closing_source === r.id &&
-          (x.closing_kind === "no_show" || x.closing_kind === "cancellation"),
-      );
+    const fees = rows.filter(isFee);
+    const replacement = (r: Stored) => fees.some((x) => x.closing_source === r.id);
+    // Uma taxa avulsa não possui o UUID do Guia. O código só é utilizável
+    // quando identifica uma única reserva cancelada na unidade e data corretas.
+    // Nunca inferir que houve multa ou que foi recebida a partir do bruto.
+    const cancellations: PropertyAudit["cancellations"] = [];
+    const verifiedFees = new Set<string>();
+    for (const b of bookings) {
+      const label = code(b.reservation_code);
+      if (b.is_block || b.status !== "cancelled" || label === "Reserva") continue;
+      const prior = indexed.get(b.id);
+      const matching = input.rows.filter((x) => isFee(x) && x.reservation_code === label);
+      const feeRow = matching[0];
+      const conflict =
+        input.bookings.some((x) => x !== b && x.reservation_code === label) ||
+        input.stored.some(
+          (r) => r.reservation_code === label && r.central_reservation_id !== b.id,
+        ) ||
+        (prior &&
+          (!own(prior) ||
+            prior.reservation_code !== label ||
+            prior.checkin_date !== b.checkin_date ||
+            prior.checkout_date !== b.checkout_date)) ||
+        matching.length > 1 ||
+        (feeRow &&
+          (!own(feeRow) ||
+            feeRow.checkin_date !== b.checkin_date ||
+            feeRow.closing_source !== (prior?.id ?? null) ||
+            feeRow.missing_amounts?.length ||
+            (prior &&
+              (prior.payout_flow !== "stayo" ||
+                prior.owner_direct_cents !== 0 ||
+                prior.missing_amounts?.length ||
+                rows.some((r) => r.id === prior.id)))));
+      if (conflict) fail(label + " · conferir origem da taxa ou histórico do cancelamento");
+      else if (feeRow) verifiedFees.add(feeRow.id);
+      cancellations.push({
+        code: label,
+        arrival: b.checkin_date,
+        departure: b.checkout_date,
+        state: conflict
+          ? "conflict"
+          : feeRow
+            ? "recorded"
+            : prior || transfers.length
+              ? "protected"
+              : "available",
+      });
+    }
+    for (const item of fees) {
+      if (verifiedFees.has(item.id)) continue;
+      // O não comparecimento pode ser informado enquanto a reserva permanece
+      // confirmada no canal. Nesse caso, exige a ligação com a linha original.
+      const original = local.find((r) => item.closing_source === r.id);
+      // Uma hospedagem lançada pelo financeiro não tem vínculo com o Guia.
+      // Só preserve sua substituição se a mesma referência não veio do App.
+      if (
+        original &&
+        original.central_reservation_id === null &&
+        original.checkin_date === item.checkin_date &&
+        original.reservation_code === item.reservation_code &&
+        !input.bookings.some((b) => b.reservation_code === item.reservation_code)
+      )
+        continue;
+      if (
+        original &&
+        item.closing_kind === "no_show" &&
+        expected.some(
+          (b) =>
+            b.id === original.central_reservation_id &&
+            b.status === "confirmed" &&
+            b.reservation_code === item.reservation_code &&
+            b.checkin_date === item.checkin_date,
+        )
+      )
+        continue;
+      fail(code(item.reservation_code) + " · confirmar reserva de origem da taxa no Guia");
+    }
     for (const b of expected) {
       const r = indexed.get(b.id);
       const label = code(b.reservation_code);
@@ -173,6 +253,10 @@ export function auditPortfolio(input: AuditInput): PropertyAudit[] {
         (b.channel && channelOf(b.channel) !== r.channel)
       ) {
         fail(label + " · datas ou canal divergentes");
+        continue;
+      }
+      if (b.reservation_code && r.reservation_code !== b.reservation_code) {
+        fail(label + " · código da reserva divergente");
         continue;
       }
       matched++;
@@ -214,15 +298,16 @@ export function auditPortfolio(input: AuditInput): PropertyAudit[] {
       let amountsValid = true;
       for (const key of ["gross", "cleaning", "platform_fee"] as const) {
         if (r.manual_amounts.includes(key)) continue;
+        const observedKey = key === "cleaning" ? "cleaning_and_linen" : key;
         const obs = z
           .object({
-            [key]: z.object({
+            [observedKey]: z.object({
               origin: z.literal("real"),
               cents: z.number().int().nonnegative().safe(),
             }),
           })
           .safeParse(f.channel_observation);
-        const amount = contract.values[key] ?? obs.data?.[key]?.cents;
+        const amount = contract.values[key] ?? obs.data?.[observedKey]?.cents;
         if (amount == null || contract.markers.includes("classify:" + key)) {
           amountsValid = false;
           fail(label + " · " + fields[key] + " a confirmar");
@@ -376,6 +461,7 @@ export function auditPortfolio(input: AuditInput): PropertyAudit[] {
             : "ready";
     return {
       implementationId: p.id,
+      cancellations,
       receipts,
       unknownIds,
       snapshot: payoutSnapshot(month, p.owner_id, fee, rows, expenses, transfers),

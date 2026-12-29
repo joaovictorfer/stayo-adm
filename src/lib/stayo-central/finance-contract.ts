@@ -82,7 +82,24 @@ export function readFinanceContract(rec: unknown): ContractReading | null {
   const anyPending = Object.values(statuses).some(
     (s) => s === "unknown" || s === "needs_classification",
   );
-  if (completeness === "complete" && (anyPending || missingFields.length > 0))
+  // O Core v1.2 calcula o resumo com bruto e comissão. A limpeza zerada
+  // pode ser a única pendência mesmo quando o resumo indica "complete".
+  // Preserve classify:cleaning para bloquear o fechamento até a confirmação.
+  const cleaning = isRecord(amounts) ? amounts["cleaning"] : null;
+  const pendingCleaningZero =
+    missingFields.length === 1 &&
+    missingFields[0] === "cleaning" &&
+    statuses["cleaning"] === "needs_classification" &&
+    isRecord(cleaning) &&
+    cleaning["cents"] === 0 &&
+    Object.keys(statuses).length === Object.keys(FIELD_MAP).length &&
+    markers.length === 1 &&
+    markers[0] === "classify:cleaning";
+  if (
+    completeness === "complete" &&
+    (anyPending || missingFields.length > 0) &&
+    !pendingCleaningZero
+  )
     inconsistencies.push("completa com campos pendentes");
   if (completeness !== "complete" && !anyPending && missingFields.length === 0)
     inconsistencies.push("incompleta sem campos pendentes");

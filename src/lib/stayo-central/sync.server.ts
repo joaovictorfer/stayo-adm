@@ -1,3 +1,4 @@
+import { readPortfolioPages } from "../api/portfolio-pages";
 import { channelOf } from "./payout-channel";
 import { payoutLinkMatches } from "../payout-catalog";
 import { z } from "zod";
@@ -183,6 +184,84 @@ const cents = (amount: unknown) => {
   return typeof value === "number" && value >= 0 ? value : null;
 };
 
+function endOfMonth(month: string) {
+  const date = new Date(
+    z
+      .string()
+      .date()
+      .parse(month + "-01") + "T00:00:00Z",
+  );
+  date.setUTCMonth(date.getUTCMonth() + 1, 0);
+  return date.toISOString().slice(0, 10);
+}
+
+async function readFinanceWindow(http: SyncHttp, from: string, to: string, property?: string) {
+  const records = await listAll(http, "receivables", {
+    from,
+    to,
+    date_basis: "checkin",
+    projection: "minimal",
+    ...(property ? { property_id: property } : {}),
+  });
+  return new Map<string, unknown>(records.map((rec) => [rec.id, rec]));
+}
+
+type BookingRef = { id: string; checkin_date: string; checkout_date: string; status: string };
+const holderBatch = z.object({
+  kind: z.literal("statement_holders_v1"),
+  items: z
+    .array(
+      z.object({
+        reservation: z.object({
+          id: z.string().uuid(),
+          checkin_date: z.string().date(),
+          checkout_date: z.string().date(),
+          reservation_status: z.string(),
+        }),
+        property: z.object({ id: z.string().uuid() }),
+        titular_guest: z.record(z.string(), z.unknown()),
+      }),
+    )
+    .max(32),
+});
+// Projeção privada da mesma identidade v1. A ausência de um elemento ou a
+// troca de imóvel invalida a leitura inteira antes de qualquer escrita.
+async function readHolderBatch(http: SyncHttp, property: string, bookings: BookingRef[]) {
+  const statements = new Map<string, unknown>();
+  for (let i = 0; i < bookings.length; i += 32) {
+    const part = bookings.slice(i, i + 32);
+    const response = await http.get("/admin/reservations", loose, {
+      property_id: property,
+      statement_ids: part.map((r) => r.id).join(","),
+    });
+    if (!response.ok) throw new Error("Falha na conferência dos titulares. Tente novamente.");
+    const payload = asFields(response.data.data);
+    // Guia anterior à projeção: usa os demonstrativos individuais, sem
+    // interpretar a lista de reservas como fonte de documentos.
+    if (payload?.["kind"] === undefined && Array.isArray(payload?.["items"]) && payload?.["page"])
+      return new Map<string, unknown>();
+    const batch = holderBatch.safeParse(payload);
+    const invalid = () =>
+      new Error("Vínculo dos titulares mudou. Atualize as reservas antes de continuar.");
+    if (!batch.success || batch.data.items.length !== part.length) throw invalid();
+    for (const item of batch.data.items) {
+      const stay = item.reservation;
+      const booking = part.find((r) => r.id === stay.id);
+      if (
+        !booking ||
+        statements.has(stay.id) ||
+        property !== item.property.id ||
+        booking.checkin_date !== stay.checkin_date ||
+        booking.checkout_date !== stay.checkout_date ||
+        booking.status !== stay.reservation_status
+      )
+        throw invalid();
+      statements.set(stay.id, item);
+    }
+  }
+  return statements;
+}
+
 /** Importa (sem duplicar, por central_reservation_id) as reservas de um imóvel num mês; preserva valores ajustados manualmente. */
 export async function syncProjectMonth(
   context: SyncContext,
@@ -211,7 +290,12 @@ export async function syncProjectMonth(
     );
   const auto = cond?.payout_mode === "platform_auto";
   const all: unknown[] =
-    cache ?? (await listAll(http, "reservations", { property_id: proj.core_property_id }));
+    cache ??
+    (await listAll(http, "reservations", {
+      property_id: proj.core_property_id,
+      checkin_from: month + "-01",
+      checkin_to: endOfMonth(month),
+    }));
   validateReservationList(all, proj.core_property_id);
   const candidates = all.filter(
     (r) =>
@@ -267,9 +351,7 @@ export async function syncProjectMonth(
           saved?.checkin_date === r.checkin_date &&
           saved.checkout_date === r.checkout_date &&
           saved.channel === channelOf(r.channel) &&
-          saved.missing_amounts?.some(
-            (k) => k !== "identity_pending" && k !== CENTRAL_CANCELLED_OR_BLOCKED,
-          )
+          saved.missing_amounts?.some((k) => k !== CENTRAL_CANCELLED_OR_BLOCKED)
         );
       })
     : candidates;
@@ -349,54 +431,89 @@ export async function syncProjectMonth(
         reason: "Reserva já vinculada no ADM. Confira a troca de imóvel antes de importar.",
       });
     }
-  // Provider reads run in a three-slot pool; database writes happen afterwards.
-  const readings = await mapSyncPool(
-    rows.filter((r) => !elsewhere.has(r.id)),
-    async (r) => {
-      const saved = known.get(r.id);
-      // Uma reserva movida de competência paga também preserva a identidade histórica.
-      if (saved && paidMonths.has(String(saved.checkin_date).slice(0, 7)))
-        return { r, protected: true as const, st: null };
-      // Conferência manual pode atualizar o financeiro após a limpeza, sem mudar os
-      // dados usados pela rotina ou tocar pagamentos diretos já reconhecidos.
-      const lockedTask = !!saved && (doneIds.has(saved.id) || startedIds.has(saved.id));
-      const movedTask =
-        lockedTask &&
-        saved &&
-        (saved.checkin_date !== r.checkin_date ||
-          saved.checkout_date !== r.checkout_date ||
-          saved.channel !== channelOf(r.channel));
-      if (movedTask) {
-        totals.failed++;
-        totals.issues.push({
-          kind: "write",
-          code: r.reservation_code ?? "Sem código",
-          reason:
-            "Datas ou canal mudaram com rotina em andamento ou concluída. Confira o histórico.",
-        });
-        return { r, protected: true as const, st: null };
-      }
-      if (
-        saved &&
-        (hasDirectReceipt(saved) || (doneIds.has(saved.id) && !options.reconcileFinished)) &&
-        !options.fresh &&
-        !isPayoutUnavailable(saved)
-      )
-        return {
-          r,
-          protected: true as const,
-          saved,
-          st: await http.get(`/admin/reservations/${r.id}/statement`, loose),
-        };
-      const [st, financeResult] = await Promise.all([
-        http.get(`/admin/reservations/${r.id}/statement`, loose),
-        options.financeById?.has(r.id)
-          ? Promise.resolve({ ok: true as const, data: { data: options.financeById.get(r.id) } })
-          : http.get(`${FINANCE_RECEIVABLE_PATH}/${r.id}`, loose),
-      ]);
-      return { r, protected: false as const, st, financeResult };
-    },
-  );
+  const eligible = rows.filter((r) => !elsewhere.has(r.id));
+  const readable = eligible.filter((r) => {
+    const saved = known.get(r.id);
+    if (!saved) return true;
+    if (paidMonths.has(saved.checkin_date.slice(0, 7))) return false;
+    return (
+      !(doneIds.has(saved.id) || startedIds.has(saved.id)) ||
+      (saved.checkin_date === r.checkin_date &&
+        saved.checkout_date === r.checkout_date &&
+        saved.channel === channelOf(r.channel))
+    );
+  });
+  const needsFinance = readable.filter((r) => {
+    const saved = known.get(r.id);
+    return (
+      !saved ||
+      options.fresh ||
+      isPayoutUnavailable(saved) ||
+      (!hasDirectReceipt(saved) && (!doneIds.has(saved.id) || options.reconcileFinished))
+    );
+  });
+  const financeById =
+    options.financeById ??
+    (needsFinance.length > 1
+      ? await readFinanceWindow(http, month + "-01", endOfMonth(month), proj.core_property_id)
+      : undefined);
+  // Só troca o demonstrativo integral pela projeção de identidade quando já
+  // existe um recebível v1.2 da mesma estadia. Não generalizar ausências.
+  const canBatch = readable.filter((r) => {
+    const detail = asFields(financeById?.get(r.id));
+    return sameReceivable(detail, r) && !!readFinanceContract(detail);
+  });
+  const statements =
+    canBatch.length > 1
+      ? await readHolderBatch(http, proj.core_property_id, canBatch)
+      : new Map<string, unknown>();
+  const statement = (id: string) =>
+    statements.has(id)
+      ? Promise.resolve({ ok: true as const, data: { data: statements.get(id) } })
+      : http.get(`/admin/reservations/${id}/statement`, loose);
+  const readings = await mapSyncPool(eligible, async (r) => {
+    const saved = known.get(r.id);
+    // Uma reserva movida de competência paga também preserva a identidade histórica.
+    if (saved && paidMonths.has(String(saved.checkin_date).slice(0, 7)))
+      return { r, protected: true as const, st: null };
+    // Conferência manual pode atualizar o financeiro após a limpeza, sem mudar os
+    // dados usados pela rotina ou tocar pagamentos diretos já reconhecidos.
+    const lockedTask = !!saved && (doneIds.has(saved.id) || startedIds.has(saved.id));
+    const movedTask =
+      lockedTask &&
+      saved &&
+      (saved.checkin_date !== r.checkin_date ||
+        saved.checkout_date !== r.checkout_date ||
+        saved.channel !== channelOf(r.channel));
+    if (movedTask) {
+      totals.failed++;
+      totals.issues.push({
+        kind: "write",
+        code: r.reservation_code ?? "Sem código",
+        reason: "Datas ou canal mudaram com rotina em andamento ou concluída. Confira o histórico.",
+      });
+      return { r, protected: true as const, st: null };
+    }
+    if (
+      saved &&
+      (hasDirectReceipt(saved) || (doneIds.has(saved.id) && !options.reconcileFinished)) &&
+      !options.fresh &&
+      !isPayoutUnavailable(saved)
+    )
+      return {
+        r,
+        protected: true as const,
+        saved,
+        st: await statement(r.id),
+      };
+    const [st, financeResult] = await Promise.all([
+      statement(r.id),
+      financeById?.has(r.id)
+        ? Promise.resolve({ ok: true as const, data: { data: financeById.get(r.id) } })
+        : http.get(`${FINANCE_RECEIVABLE_PATH}/${r.id}`, loose),
+    ]);
+    return { r, protected: false as const, st, financeResult };
+  });
   // As chamadas ao APP podem demorar. Revalidar a competência e a origem das
   // reservas movidas antes da primeira escrita. A transação final ainda cabe ao banco.
   const active = new Set(rows.map((r) => r.id));
@@ -628,15 +745,20 @@ export async function syncProjectMonth(
     if (unavailable) {
       // A linha e seu ID alimentam Agenda, preparação e limpeza. Os valores
       // anteriores (inclusive manuais) permanecem intocados.
-      base["missing_amounts"] = [...(savedRow?.missing_amounts ?? []), RECEIVABLE_UNAVAILABLE];
+      base["missing_amounts"] = [
+        ...new Set([...(savedRow?.missing_amounts ?? []), RECEIVABLE_UNAVAILABLE]),
+      ];
     } else if (contract) {
       missing.push(...contract.markers);
       // Recebível sem bruto/taxa, mas o App já tem o valor real lido do canal: usa esse valor em vez de "Não informado".
-      const obs = asFields(fin?.["channel_observation"]);
+      const obs =
+        asFields(detail?.["channel_observation"]) ?? asFields(fin?.["channel_observation"]);
       let observed = false;
       for (const key of ["gross", "cleaning", "platform_fee"] as const) {
         let v = contract.values[key] ?? null;
-        const o = asFields(obs?.[key]);
+        // O financeiro já inclui enxoval. Uma limpeza isolada do canal
+        // não pode substituir o total ou ser somada outra vez ao armazenado.
+        const o = asFields(obs?.[key === "cleaning" ? "cleaning_and_linen" : key]);
         const observedCents = cents(o);
         if (
           v === null &&
@@ -720,6 +842,14 @@ export async function syncProjectMonth(
       Reflect.deleteProperty(base, `${k}_cents`);
       const i = missing.indexOf(k);
       if (i >= 0) missing.splice(i, 1);
+      if (
+        (k === "cleaning" || k === "platform_fee") &&
+        contract &&
+        !contract.inconsistencies.length
+      ) {
+        const flag = missing.indexOf("classify:" + k);
+        if (flag >= 0) missing.splice(flag, 1);
+      }
     }
     // Sem classificação do App, a reserva Airbnb segue pendente de confirmação de quem recebeu.
     // "not_applicable" também pode significar que o canal não informou a
@@ -900,21 +1030,26 @@ export async function runUpcomingSync(
     group.push(item);
     byProperty.set(property, group);
   }
-  const financeById = new Map<string, unknown>();
-  for (const month of periods) {
-    const last = new Date(month + "-01T00:00:00Z");
-    last.setUTCMonth(last.getUTCMonth() + 1, 0);
-    const receipts = await listAll(http, "receivables", {
-      from: month + "-01",
-      to: last.toISOString().slice(0, 10),
-      date_basis: "checkin",
-      projection: "minimal",
-    });
-    for (const rec of receipts) {
-      if (financeById.has(rec.id)) throw new Error("Recebível repetido em competências distintas.");
-      financeById.set(rec.id, rec);
-    }
-  }
+  // Uma carga financeira paginada por janela. Para uma janela com
+  // vários meses, conferir também os vínculos locais antes de pular um mês
+  // sem movimento. Assim um cancelamento não desaparece por ausência.
+  const [financeById, localKeys] = await Promise.all([
+    readFinanceWindow(http, from, to),
+    periods.length > 1
+      ? readPortfolioPages((start, end) =>
+          context.supabase
+            .from("payout_reservations")
+            .select("id,implementation_id,checkin_date", { count: "exact" })
+            .gte("checkin_date", from)
+            .lte("checkin_date", to)
+            .order("id")
+            .range(start, end),
+        )
+      : Promise.resolve([]),
+  ]);
+  const hasLocal = new Set(
+    localKeys.map((r) => r.implementation_id + ":" + r.checkin_date.slice(0, 7)),
+  );
   for (const proj of projects) {
     try {
       if (
@@ -928,7 +1063,12 @@ export async function runUpcomingSync(
         throw new Error("Reserva fora da competência.");
       for (const month of periods) {
         const onlyPending = month < current;
-        if (onlyPending && !all.some((r) => r.checkin_date.startsWith(month))) continue;
+        if (
+          periods.length > 1 &&
+          !hasLocal.has(proj.id + ":" + month) &&
+          (onlyPending || !all.some((r) => r.checkin_date.startsWith(month)))
+        )
+          continue;
         const result = await syncProjectMonth(context, http, proj, month, all, {
           financeById,
           onlyPending,

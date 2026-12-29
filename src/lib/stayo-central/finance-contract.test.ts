@@ -134,6 +134,45 @@ describe("contrato finance-v1.2", () => {
     expect(n.markers).toEqual(["classify:cleaning"]);
     expect(n.values.cleaning).toBe(0);
   });
+  it("mantém a limpeza zero do Core v1.2 em revisão mesmo com resumo completo", () => {
+    const pending = {
+      ...known,
+      missing_fields: ["cleaning"],
+      field_status: { ...known.field_status, cleaning: "needs_classification" },
+      values: { ...known.values, cleaning: { cents: 0 } },
+    };
+    const c = readFinanceContract(pending)!;
+    expect(c.inconsistencies).toEqual([]);
+    expect(c.markers).toEqual(["classify:cleaning"]);
+    expect(c.values.cleaning).toBe(0);
+    const summary = computeStatement("2026-05", 20, [row(pending, "stayo")], [], []);
+    expect(summary.isFinalBalance).toBe(false);
+    expect(summary.subtotalKind).toBe("preliminary");
+    expect(
+      readFinanceContract({ ...pending, financial_completeness: "needs_classification" }),
+    ).toEqual(c);
+  });
+  it("não dispensa outras divergências do resumo quando a limpeza está em revisão", () => {
+    const pending = {
+      ...known,
+      missing_fields: ["cleaning"],
+      field_status: { ...known.field_status, cleaning: "needs_classification" },
+      values: { ...known.values, cleaning: { cents: 0 } },
+    };
+    for (const variation of [
+      { missing_fields: [] },
+      { missing_fields: ["cleaning", "gross"] },
+      { field_status: { ...pending.field_status, gross: "unknown" } },
+      { values: { ...pending.values, cleaning: { cents: null } } },
+      { values: { ...pending.values, cleaning: { cents: 0.1 } } },
+      { values: { ...pending.values, cleaning: { cents: 1 } } },
+      { direct_payout: { payout_status: "confirmed", proven: false } },
+    ]) {
+      const c = readFinanceContract({ ...pending, ...variation })!;
+      expect(c.markers).toContain("classify:cleaning");
+      expect(c.markers).toContain("inconsistent");
+    }
+  });
   it("contradição é sinalizada", () => {
     const c = readFinanceContract({ ...incomplete, financial_completeness: "complete" })!;
     expect(c.markers).toContain("inconsistent");
