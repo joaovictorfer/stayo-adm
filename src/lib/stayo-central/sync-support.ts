@@ -23,9 +23,21 @@ export type SyncTotals = ReturnType<typeof emptySyncTotals>;
 
 /** Three reservations × two provider reads = at most six outbound requests. */
 export async function mapSyncPool<T, R>(items: T[], work: (item: T) => Promise<R>): Promise<R[]> {
-  const output: R[] = [];
-  for (let i = 0; i < items.length; i += 3)
-    output.push(...(await Promise.all(items.slice(i, i + 3).map(work))));
+  const output = new Array<R>(items.length);
+  let next = 0;
+  let stopped = false;
+  async function read() {
+    while (!stopped && next < items.length) {
+      const index = next++;
+      try {
+        output[index] = await work(items[index]!);
+      } catch (error) {
+        stopped = true;
+        throw error;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(items.length, 3) }, read));
   return output;
 }
 

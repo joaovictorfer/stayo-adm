@@ -1,4 +1,7 @@
-import { isStatementExcluded, payoutFee } from "@/lib/payout-statement";
+import { payoutSnapshot } from "@/lib/payout-snapshot";
+import { auditMatches } from "@/lib/payout-audit";
+import { readPayoutAudit } from "@/lib/stayo-central/payout-audit.functions";
+import { computeStatement, isStatementExcluded, payoutFee } from "@/lib/payout-statement";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -86,6 +89,7 @@ export function ConsolidatedReportDialog({
   const [preferredFormat, setFormat] = useState<"unified" | "separate">("separate");
   const [deduction, setDeduction] = useState({ total: 0, desc: "Taxa de implantação" });
   const [saving, setSaving] = useState(false);
+  const readAudit = useServerFn(readPayoutAudit);
   const sync = useServerFn(syncCentralReservations);
   const [importing, setImporting] = useState(false);
   const [importRows, setImportRows] = useState<
@@ -228,6 +232,7 @@ export function ConsolidatedReportDialog({
       if (error) throw error;
       toast.success("Abatimento registrado nos imóveis.");
       setDeduction((d) => ({ ...d, total: 0 }));
+      await qc.invalidateQueries({ queryKey: ["payout", "closing"] });
       await qc.invalidateQueries({ queryKey: ["payout-consolidated"] });
       for (const p of selected) void qc.invalidateQueries({ queryKey: ["payout", p.id] });
     } catch {
@@ -240,6 +245,34 @@ export function ConsolidatedReportDialog({
     if (!data.data || failedImports > 0 || selected.length !== ids.length) return;
     setGenerating(true);
     try {
+      const fresh = await readAudit({ data: { month } });
+      for (const p of data.data) {
+        const a = fresh.find((row) => row.implementationId === p.id);
+        const s = computeStatement(
+          month,
+          p.adminFeePercent,
+          p.reservations,
+          p.expenses,
+          p.transfers,
+        );
+        if (
+          !auditMatches(a, s.balance) ||
+          !a?.snapshot ||
+          a.snapshot !==
+            payoutSnapshot(
+              month,
+              p.ownerId,
+              p.adminFeePercent,
+              p.reservations,
+              p.expenses,
+              p.transfers,
+            ) ||
+          (!a?.reportReady && a?.state !== "paid")
+        ) {
+          await qc.invalidateQueries({ queryKey: ["payout", "closing"] });
+          throw new Error(p.name + " • Confira as pendências antes de gerar os relatórios.");
+        }
+      }
       const { downloadConsolidatedPayoutPdf } = await import("@/lib/pdf/payout-download");
       const batches = payoutReportBatches(
         data.data,
@@ -267,7 +300,15 @@ export function ConsolidatedReportDialog({
     const list = retry
       ? selected.filter((p) => importRows.some((r) => r.id === p.id && r.status === "failed"))
       : [...selected];
-    if (!list.length) return;
+    if (
+      !list.length ||
+      !confirm(
+        "Atualizar todas as reservas de " +
+          list.length +
+          " imóvel(is) no mês? Isso pode criar tarefas de limpeza para as próximas saídas.",
+      )
+    )
+      return;
     setImporting(true);
     const nextRows = list.map((p) => ({
       id: p.id,

@@ -9,6 +9,7 @@ import {
 import {
   payoutDeclarations,
   payoutRowLabel,
+  payoutReceiptLabel,
   payoutPdfDocument,
   type PayoutPdfPalette,
 } from "./payout-pdf";
@@ -178,13 +179,26 @@ export async function generateConsolidatedPayoutPdf(
   for (const s of c.sections)
     line(
       `${s.property.name} · ${s.rows.length} lançamento(s) · saldo do imóvel`,
-      s.balance.statement.missingFeeCount || s.balance.statement.unavailableCount
+      s.balance.statement.missingFeeCount ||
+        s.balance.statement.unavailableCount ||
+        s.balance.statement.invalidReceiptCount ||
+        s.balance.autoConfirmed === null
         ? "A conciliar"
         : money(s.balance.statement.balance),
     );
   line("Valor líquido de hospedagem", money(c.totals.base));
   line("Parte STAYO · calculada", c.unresolved ? "A conciliar" : money(c.totals.stayo));
   line("Parte do proprietário · calculada", c.unresolved ? "A conciliar" : money(c.totals.owner));
+  if (c.totals.automatic !== 0)
+    line(
+      "Repasse automático da plataforma",
+      c.totals.automatic === null ? "A conciliar" : money(c.totals.automatic),
+    );
+  if (c.totals.receivedOutside)
+    line(
+      "(-) Já recebido pelo proprietário nas reservas administradas",
+      money(c.totals.receivedOutside),
+    );
   if (c.totals.expenses) line("(-) Despesas e abatimentos registrados", money(c.totals.expenses));
   if (c.totals.transferred) line("(-) Repasses STAYO já realizados", money(c.totals.transferred));
   y += 8;
@@ -253,13 +267,15 @@ export async function generateConsolidatedPayoutPdf(
           r.unknown || r.stayo === null ? "Não informado" : money(r.stayo),
           r.unknown || r.owner === null ? "Não informado" : money(r.owner),
         ];
-        const h =
+        const receipt = payoutReceiptLabel(rv, s.property.adminFeePercent);
+        const rowHeight =
           Math.max(
             ...vals.map(
               (v, k) =>
                 wrap(v, 8, k === 0 || k >= 4 ? heading : body, cols[k]?.w ?? 60).length * 12,
             ),
           ) + 10;
+        const h = rowHeight + (receipt ? wrap(receipt, 8, body, CW - 16).length * 12 + 5 : 0);
         if (y + h > H - 70) {
           page = doc.addPage([W, H]);
           header();
@@ -269,6 +285,7 @@ export async function generateConsolidatedPayoutPdf(
         vals.forEach((v, k) =>
           cell(v, k, y + 5, k === 0 || k >= 4 ? heading : body, k === 6 ? col.cobalt : col.ink),
         );
+        if (receipt) text(receipt, M + 6, y + rowHeight, 8, body, col.navy, CW - 16);
         y += h;
       });
       y += 6;
@@ -283,10 +300,11 @@ export async function generateConsolidatedPayoutPdf(
 
   section("Fechamento");
   line(
-    "Saldo dos imóveis após abatimentos",
+    "Saldo real do fechamento após abatimentos",
     c.unresolved ? "A conciliar" : money(c.totals.realBalance),
     true,
   );
+  if (c.extras.length) line("Ajustes exclusivos do documento", "Sem efeito no saldo real");
   for (const e of c.extras)
     line(e.label || "Lançamento avulso", `${e.cents < 0 ? "- " : "+ "}${money(Math.abs(e.cents))}`);
   space(60);
@@ -294,9 +312,11 @@ export async function generateConsolidatedPayoutPdf(
   text(
     c.partial
       ? "= TOTAL PRELIMINAR · A CONCILIAR"
-      : c.totals.documentBalance < 0
-        ? "= TOTAL A COMPENSAR"
-        : "= TOTAL A REPASSAR",
+      : c.extras.length
+        ? "= TOTAL DO DOCUMENTO"
+        : c.totals.documentBalance < 0
+          ? "= TOTAL A COMPENSAR"
+          : "= TOTAL A REPASSAR",
     M + 12,
     y + 20,
     10,
@@ -305,7 +325,9 @@ export async function generateConsolidatedPayoutPdf(
     CW - 200,
   );
   rightAt(
-    c.unresolved ? "A conciliar" : money(Math.abs(c.totals.documentBalance)),
+    c.unresolved
+      ? "A conciliar"
+      : money(c.extras.length ? c.totals.documentBalance : Math.abs(c.totals.documentBalance)),
     W - M - 12,
     y + 18,
     18,

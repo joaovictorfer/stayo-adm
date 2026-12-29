@@ -1,3 +1,5 @@
+import { PayoutTracking } from "@/components/financeiro/PayoutTracking";
+import { payoutSnapshot } from "@/lib/payout-snapshot";
 import { localISODate } from "@/lib/local-date";
 import { propertyLabel } from "@/lib/property-label";
 import { MonthPicker } from "@/components/ui/month-picker";
@@ -14,9 +16,7 @@ import {
   FileDown,
   Users,
   ArrowUpRight,
-  Search,
-  X,
-  Building2,
+  ArrowLeft,
   ArrowRight,
 } from "lucide-react";
 import { useServerFn } from "@tanstack/react-start";
@@ -33,7 +33,6 @@ import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
 import {
   payoutFee,
   competenceOf,
-  isStatementExcluded,
   previousCompetence,
   type PayoutFlow,
 } from "@/lib/payout-statement";
@@ -43,7 +42,9 @@ import {
   type PayoutPdfReservation,
 } from "@/lib/pdf/payout-pdf";
 import { listImplementationCoverUrls } from "@/lib/api/implementation-covers";
-import { PayoutPropertyPhoto } from "@/components/admin/PayoutPropertyPicker";
+import { PayoutAuditDetail } from "@/components/financeiro/PayoutAuditDetail";
+import { readPayoutAudit } from "@/lib/stayo-central/payout-audit.functions";
+import { auditMatches, type AuditState } from "@/lib/payout-audit";
 import { PayoutPropertySelection } from "@/components/financeiro/PayoutPropertySelection";
 import { PayoutItemEditor } from "@/components/financeiro/PayoutItemEditor";
 import { readPayoutCatalog } from "@/lib/stayo-central/payout-catalog.functions";
@@ -135,9 +136,16 @@ function Page() {
   const { q: searchText, imovel: historyProperty, mes: historyMonth } = Route.useSearch();
   const q = searchText ?? "";
   const navigate = Route.useNavigate();
-  const setSearch = (q: string) => navigate({ search: { q }, replace: true });
-  const [chosenImpl, setImpl] = useState(historyProperty ?? "");
-  const [month, setMonth] = useState(historyMonth ?? previousCompetence());
+  const chosenImpl = historyProperty ?? "";
+  const month = historyMonth ?? previousCompetence();
+  const setSearch = (q: string) => navigate({ search: { q, mes: month }, replace: true });
+  const setMonth = (mes: string) =>
+    navigate({ search: { q, mes, imovel: historyProperty }, replace: true });
+  const [filter, setFilter] = useState<AuditState | "all">("all");
+  const setImpl = (id: string) => {
+    setPeriod("mes");
+    void navigate({ search: { q, mes: month, imovel: id || undefined }, replace: true });
+  };
   const [period, setPeriod] = useState<"mes" | "ano">("mes");
   const [year, setYear] = useState(() => Number(previousCompetence().slice(0, 4)));
   const yearOptions = Array.from({ length: 5 }, (_, i) => new Date().getFullYear() + 1 - i);
@@ -157,6 +165,30 @@ function Page() {
   };
   const impl = props.data?.some((p) => p.id === chosenImpl) ? chosenImpl : "";
   const propertyIds = props.data?.map((p) => p.id) ?? [];
+  const readAudit = useServerFn(readPayoutAudit);
+  const audit = useQuery({
+    queryKey: ["payout", "closing", month, propertyIds],
+    enabled: period === "mes" && propertyIds.length > 0,
+    queryFn: () => readAudit({ data: { month } }),
+    staleTime: 30000,
+    retry: 1,
+  });
+  const audited = audit.isError ? undefined : audit.data;
+  const current = audited?.find((a) => a.implementationId === impl);
+  const pending =
+    props.data?.filter((p) => {
+      const row = audited?.find((a) => a.implementationId === p.id);
+      return (
+        row &&
+        (row.state === "review" || row.state === "import") &&
+        matchesPayoutPropertySearch(p, q) &&
+        (filter === "all" || filter === row.state)
+      );
+    }) ?? [];
+  const next =
+    pending.find(
+      (p) => p.id !== impl && pending.indexOf(p) > pending.findIndex((x) => x.id === impl),
+    ) ?? pending.find((p) => p.id !== impl);
   const covers = useQuery({
     queryKey: ["payout", "covers", propertyIds],
     enabled: propertyIds.length > 0,
@@ -248,6 +280,13 @@ function Page() {
       )
     )
       return;
+    if (
+      !fresh &&
+      !confirm(
+        "Atualizar reservas e valores do App? A importação pode criar tarefas de limpeza para as próximas saídas.",
+      )
+    )
+      return;
     if (!retry) setFreshRun(fresh);
     const months = retry
       ? visibleResults.filter((r) => r.status === "failed").map((r) => r.month)
@@ -292,6 +331,7 @@ function Page() {
         }),
       );
     } finally {
+      await qc.invalidateQueries({ queryKey: ["payout", "closing"] });
       setSyncing(false);
     }
   };
@@ -338,14 +378,17 @@ function Page() {
   const syncFailed = visibleResults.some((result) => result.status === "failed");
   const [generating, setGenerating] = useState(false);
   const busy = syncing || data.isFetching || catalog.isFetching || generating;
-  const canExport = !!data.data && !data.isError && !props.isError && !syncFailed && !busy;
+  const verified = !!s && auditMatches(current, s.balance);
+  const canExport =
+    !!data.data &&
+    !data.isError &&
+    !props.isError &&
+    !syncFailed &&
+    !busy &&
+    !audit.isFetching &&
+    verified;
   const selectedProperty = props.data?.find((p) => p.id === impl);
   const propertyTitle = selectedProperty ? propertyLabel(selectedProperty) : "";
-  const monthTitle = new Date(`${month}-01T12:00:00Z`).toLocaleDateString("pt-BR", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
   const [consolidatedOpen, setConsolidatedOpen] = useState(false);
   const [reportIds, setReportIds] = useState<string[]>([]);
   const pdfReady =
@@ -359,6 +402,26 @@ function Page() {
     if (!selectedProperty || !data.data || !canExport) return false;
     setGenerating(true);
     try {
+      const fresh = await readAudit({ data: { month } });
+      const checked = fresh.find((r) => r.implementationId === impl);
+      if (
+        !s ||
+        !auditMatches(checked, s.balance) ||
+        !checked?.snapshot ||
+        checked.snapshot !==
+          payoutSnapshot(
+            month,
+            selectedProperty.owner_id,
+            data.data.fee,
+            data.data.res,
+            data.data.exp,
+            data.data.tr,
+          ) ||
+        (!checked?.reportReady && s.isFinalBalance && checked?.state !== "paid")
+      ) {
+        await refresh();
+        throw new Error("O fechamento mudou ou tem pendências. Confira os dados atualizados.");
+      }
       const snapshot = data.data;
       const owner = selectedProperty.owner_id
         ? await db()
@@ -398,12 +461,21 @@ function Page() {
   };
 
   return (
-    <div className={impl ? "payout-workspace pr-workspace" : "payout-workspace"}>
+    <div className={impl ? "payout-workspace pr-workspace" : "payout-workspace pa-workspace"}>
       <AdminPageHeader
         title={
-          impl ? (period === "ano" ? "Resumo anual" : "Fechamento mensal") : "Relatório de repasse"
+          impl ? (period === "ano" ? "Resumo anual" : "Fechamento mensal") : "Fechamento mensal"
         }
-        description={impl ? "" : "Reservas, despesas e repasses por imóvel"}
+        description={
+          impl
+            ? ""
+            : catalog.data && !catalog.isError
+              ? catalog.data.ready.length +
+                " de " +
+                catalog.data.activeCount +
+                " imóveis do App com vínculo conferido"
+              : "Repasses por imóvel"
+        }
         actions={
           canOpenProperty && selectedProperty ? (
             <Link
@@ -421,6 +493,24 @@ function Page() {
           )
         }
       />
+      {impl && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button variant="ghost" disabled={syncing || generating} onClick={() => setImpl("")}>
+            <ArrowLeft />
+            Todos os imóveis
+          </Button>
+          {next && period === "mes" && (
+            <Button
+              variant="outline"
+              disabled={syncing || generating}
+              onClick={() => setImpl(next.id)}
+            >
+              Próxima pendência
+              <ArrowRight />
+            </Button>
+          )}
+        </div>
+      )}
       <div className={`payout-filters${!impl ? " is-browsing" : ""}`}>
         <PayoutPropertySelection
           properties={props.data ?? []}
@@ -475,13 +565,17 @@ function Page() {
               {syncing ? "Atualizando…" : "Atualizar"}
             </Button>
             {period === "mes" &&
-              (!pdfReady ||
+              (current?.state !== "ready" ||
+                !pdfReady ||
                 !s?.isFinalBalance ||
                 selectedProperty?.status !== "ativo" ||
                 !selectedProperty.owner_id) && (
                 <Button
                   className="payout-primary"
-                  disabled={!canExport}
+                  disabled={
+                    !canExport ||
+                    !!(s?.isFinalBalance && !current?.reportReady && current?.state !== "paid")
+                  }
                   onClick={runPdf}
                   title={
                     !pdfReady || !s?.isFinalBalance
@@ -523,27 +617,11 @@ function Page() {
         )}
       </div>
 
-      {!impl && !catalog.isError && catalog.data && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-muted-foreground">
-            {catalog.data.ready.length} de {catalog.data.activeCount} imóveis ativos no App com
-            vínculo conferido
-          </p>
-          <Button
-            variant="outline"
-            disabled={syncing || !propertyIds.length}
-            onClick={() => {
-              setReportIds(propertyIds);
-              setConsolidatedOpen(true);
-            }}
-          >
-            <RefreshCw />
-            Importar reservas de todos os imóveis
-          </Button>
-        </div>
+      {period === "mes" && catalog.data && !catalog.isError && (
+        <PayoutTracking project={selectedProperty} />
       )}
       {!impl && !catalog.isError && !!catalog.data?.review.length && (
-        <details className="rounded-lg border bg-muted p-3 text-sm" open>
+        <details className="rounded-lg border bg-muted p-3 text-sm">
           <summary className="cursor-pointer font-medium">
             Vínculos que exigem revisão ({catalog.data.review.length})
           </summary>
@@ -565,12 +643,6 @@ function Page() {
             ))}
           </ul>
         </details>
-      )}
-      {selectedProperty && (selectedProperty.status !== "ativo" || !selectedProperty.owner_id) && (
-        <p role="status" className="rounded-lg border bg-muted p-3 text-sm">
-          Conferência disponível. Para pagar, confira o vínculo com o proprietário e a ativação da
-          ficha.
-        </p>
       )}
       {canImportOwners && ownerReviews.length > 0 && (
         <details className="rounded-lg border bg-white p-3 text-sm">
@@ -622,100 +694,28 @@ function Page() {
           initialIds={reportIds}
         />
       )}
-      {!impl && (
-        <PayoutClosingReminder properties={props.data ?? []} month={month} onOpen={setImpl} />
-      )}
       {!impl ? (
-        <section className="payout-property-browser">
-          <div className="payout-catalog-heading">
-            <div>
-              <span className="payout-catalog-eyebrow">FECHAMENTO MENSAL</span>
-              <h2>Imóveis em operação</h2>
-            </div>
-            <span className="payout-catalog-count">
-              {props.data?.filter((p) => matchesPayoutPropertySearch(p, q)).length ?? 0} imóveis
-            </span>
-          </div>
-          <div className="payout-catalog-search">
-            <Search aria-hidden="true" />
-            <Input
-              aria-label="Pesquisar imóveis"
-              placeholder="Buscar imóvel, unidade ou código"
-              value={q}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            {q && (
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Limpar pesquisa"
-                onClick={() => setSearch("")}
-              >
-                <X />
-              </Button>
-            )}
-          </div>
-          {props.isError ? (
-            <p role="alert" className="text-sm text-destructive">
-              Não foi possível carregar os imóveis.{" "}
-              <Button variant="outline" onClick={() => void props.refetch()}>
-                Tentar novamente
-              </Button>
-            </p>
-          ) : props.isPending ? (
-            <div className="payout-property-grid">
-              {[1, 2, 3, 4, 5, 6].map((n) => (
-                <div key={n} className="h-72 animate-pulse rounded-md bg-muted" />
-              ))}
-            </div>
-          ) : !props.data?.some((p) => matchesPayoutPropertySearch(p, q)) ? (
-            <div className="payout-catalog-empty">
-              <Building2 />
-              <h3>{q ? "Nenhum imóvel encontrado" : "Nenhum imóvel em operação"}</h3>
-              {q && (
-                <Button variant="outline" onClick={() => setSearch("")}>
-                  Limpar pesquisa
-                </Button>
-              )}
-            </div>
-          ) : (
-            <div className="payout-property-grid">
-              {props.data
-                ?.filter((p) => matchesPayoutPropertySearch(p, q))
-                .map((p) => (
-                  <Button
-                    key={p.id}
-                    variant="outline"
-                    className="payout-property-tile"
-                    onClick={() => setImpl(p.id)}
-                    aria-label={`Abrir relatório de ${propertyLabel(p)}`}
-                  >
-                    <span className="payout-tile-cover">
-                      <PayoutPropertyPhoto
-                        url={covers.data?.[p.id]}
-                        name={propertyLabel(p)}
-                        large
-                      />
-                      <span className="payout-tile-status">
-                        <span />
-                        {p.status === "ativo" ? "Ativo" : "Para conferência"}
-                      </span>
-                    </span>
-                    <span className="payout-tile-body">
-                      <span className="payout-tile-code">{p.code}</span>
-                      <span className="payout-tile-name">{propertyLabel(p)}</span>
-                      <span className="payout-tile-footer">
-                        <span>{monthTitle}</span>
-                        <span className="payout-tile-arrow">
-                          <ArrowRight size={18} />
-                        </span>
-                      </span>
-                    </span>
-                  </Button>
-                ))}
-            </div>
-          )}
-        </section>
+        <PayoutClosingReminder
+          properties={props.data ?? []}
+          month={month}
+          covers={covers.data ?? {}}
+          audit={propertyIds.length ? audited : []}
+          search={q}
+          onSearch={setSearch}
+          filter={filter}
+          onFilter={setFilter}
+          onOpen={setImpl}
+          onBatch={(ids) => {
+            setReportIds(ids);
+            setConsolidatedOpen(true);
+          }}
+          onRefresh={() => {
+            void props.refetch();
+            if (propertyIds.length) void audit.refetch();
+          }}
+          loading={catalog.isFetching || audit.isFetching}
+          failed={props.isError || audit.isError}
+        />
       ) : period === "ano" && selectedProperty ? (
         <PayoutAnnualView
           impl={impl}
@@ -735,13 +735,36 @@ function Page() {
         <p className="text-sm text-muted-foreground">Carregando…</p>
       ) : (
         <>
-          {!data.data.payoutMode &&
-            data.data.res.some((r) => !isStatementExcluded(r) && r.channel === "airbnb") && (
-              <p role="alert" className="border-l-2 border-destructive bg-muted p-3 text-sm">
-                Confira no Guia quem recebeu as reservas do Airbnb. A modalidade de repasse está em
-                aberto.
-              </p>
-            )}
+          {!current ? (
+            <div className="pa-warning" role="status">
+              {audit.isFetching ? (
+                "Conferindo reservas e valores…"
+              ) : (
+                <>
+                  Conferência indisponível.{" "}
+                  <Button variant="outline" onClick={() => void audit.refetch()}>
+                    Tentar novamente
+                  </Button>
+                </>
+              )}
+            </div>
+          ) : (
+            <PayoutAuditDetail
+              key={impl + month + audit.dataUpdatedAt}
+              audit={current}
+              month={month}
+              disabled={busy || audit.isFetching}
+              onSaved={refresh}
+            />
+          )}
+          {current && current.balance != null && current.balance !== s.balance && (
+            <p className="pa-warning" role="alert">
+              O saldo mudou.{" "}
+              <Button variant="outline" onClick={() => void refresh()}>
+                Recarregar
+              </Button>
+            </p>
+          )}
           {syncFailed && (
             <p role="alert" className="text-sm text-destructive">
               A atualização falhou. Estes são os dados anteriores. Tente novamente antes de emitir o
@@ -755,6 +778,13 @@ function Page() {
             rows={data.data.res as ReservationRow[]}
             percent={data.data.fee}
             closing={closing}
+            audit={current}
+            sourcePending={!verified || syncFailed}
+            withhold={
+              !current ||
+              current.sourceMismatch ||
+              (current.balance != null && current.balance !== s.balance)
+            }
             locked={data.data.tr.length > 0 || busy}
             onDelete={(id) => remove("payout_reservations", id)}
             onSaved={refresh}
@@ -820,6 +850,9 @@ function Page() {
             balance={s.balance}
             key={[impl, month, data.dataUpdatedAt].join("-")}
             complete={
+              verified &&
+              !audit.isFetching &&
+              (current?.state === "ready" || current?.state === "paid") &&
               s.isFinalBalance &&
               pdfReady &&
               !syncing &&

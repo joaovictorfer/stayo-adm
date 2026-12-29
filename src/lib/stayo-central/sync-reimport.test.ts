@@ -71,6 +71,14 @@ const statement = {
   },
 };
 const receivable = (gross: number | null = 100000) => ({
+  id: reservationId,
+  property: { id: propertyId },
+  currency: "BRL",
+  channel: remote.channel,
+  reservation_status: "confirmed",
+  financial_status: "waiting",
+  payout_mode: "stayo_transfer",
+  stay: { checkin_date: remote.checkin_date, checkout_date: remote.checkout_date },
   reservation_id: reservationId,
   financial_completeness: gross === null ? "incomplete" : "complete",
   missing_fields: gross === null ? ["gross"] : [],
@@ -110,7 +118,18 @@ let statementOk: boolean;
 let financeOk: boolean;
 let finance404: boolean;
 let truncated: string | null;
-let adjustmentHistory: { reservation_id: string }[];
+let adjustmentHistory: {
+  reservation_id: string;
+  item_id?: string;
+  revision?: number;
+  kind?: string;
+  voided?: boolean;
+}[];
+let receiptHistory: { reservation_id: string }[];
+let enrolled: { implementation_id: string; core_property_id: string }[];
+let projectStatus: string;
+let operationalStatus: string;
+let updates: Record<string, unknown>[];
 let writeError: boolean;
 let transfers: Pick<Tables<"payout_transfers">, "competence">[];
 let tasks: Array<
@@ -146,6 +165,7 @@ function createSupabase() {
             central_reservation_id: row.central_reservation_id,
             checkin_date: row.checkin_date,
           });
+          if (patch) updates.push(patch);
           if (patch) rows[index] = { ...row, ...patch };
           else {
             expect(scope["manual_amounts"]).toBe("{}");
@@ -164,6 +184,8 @@ function createSupabase() {
           id: projectId,
           core_property_id: propertyId,
           nickname: "Casa teste",
+          status: projectStatus,
+          operational_status: operationalStatus,
           unit: null,
           condominium_name: null,
         };
@@ -172,13 +194,19 @@ function createSupabase() {
             eq: () => ({
               maybeSingle: async () => ({ data: project, error: null }),
             }),
-            or: (filter: string) => {
-              expect(filter).toBe("operational_status.eq.operacao,status.eq.ativo");
-              return { not: async () => history(table, [project]) };
-            },
+            not: async () => history(table, [project]),
           }),
         };
       }
+      if (table === "payout_sync_enrollments")
+        return {
+          select: () => ({
+            eq: async (k: string, v: boolean) => {
+              expect([k, v]).toEqual(["enabled", true]);
+              return history(table, enrolled);
+            },
+          }),
+        };
       if (table === "implementation_contract_conditions")
         return {
           select: () => ({
@@ -191,6 +219,42 @@ function createSupabase() {
         select: (_columns: string, opts: unknown) => {
           expect(opts).toEqual({ count: "exact" });
           return {
+            gte: (_k: string, from: string) => ({
+              lte: (_k: string, to: string) => ({
+                order: () => ({
+                  range: async (start: number, end: number) => {
+                    const period = rows.filter(
+                      (r) => r.checkin_date >= from && r.checkin_date <= to,
+                    );
+                    return { ...history(table, period), data: period.slice(start, end + 1) };
+                  },
+                }),
+              }),
+            }),
+            in: (key: string, ids: string[]) => {
+              if (table === "payout_reservations") {
+                expect(key).toBe("central_reservation_id");
+                return {
+                  limit: async () =>
+                    history(
+                      table,
+                      rows.filter(
+                        (r) => r.central_reservation_id && ids.includes(r.central_reservation_id),
+                      ),
+                    ),
+                };
+              }
+              expect(key).toBe("reservation_id");
+              const source =
+                table === "payout_receipt_revisions" ? receiptHistory : adjustmentHistory;
+              return {
+                limit: async () =>
+                  history(
+                    table,
+                    source.filter((h) => ids.includes(h.reservation_id)),
+                  ),
+              };
+            },
             eq: (key: string, id: string) => {
               expect([key, id]).toEqual(["implementation_id", projectId]);
               const data =
@@ -228,6 +292,10 @@ async function runSync(fresh = false, month = "2026-10") {
   return result;
 }
 
+async function runJob(today = "2026-10-12") {
+  return runUpcomingSync({ supabase: createSupabase() }, { get: mocks.get }, today, 1);
+}
+
 describe("reimportação financeira isolada (somente dados simulados)", () => {
   beforeEach(() => {
     rows = [];
@@ -238,6 +306,11 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     finance404 = false;
     truncated = null;
     adjustmentHistory = [];
+    receiptHistory = [];
+    enrolled = [];
+    projectStatus = "ativo";
+    operationalStatus = "operacao";
+    updates = [];
     writeError = false;
     transfers = [];
     tasks = [];
@@ -245,30 +318,48 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     malformedPage = false;
     vi.clearAllMocks();
     vi.stubEnv("STAYO_API_TOKEN", "synthetic-test-token");
-    mocks.get.mockImplementation(async (path: string) => {
-      if (path.startsWith("/admin/properties/")) return linkedProperty;
-      if (path.endsWith("/statement")) return { ok: statementOk, data: { data: statementBody } };
-      if (path.includes("/finance/receivables/") && finance404)
-        return { ok: false, kind: "not_found", status: 404 };
-      if (path.includes("/finance/receivables/"))
-        return financeOk
-          ? { ok: true, data: { data: financeBody } }
-          : { ok: false, kind: "unavailable", status: 503 };
-      return {
-        ok: true,
-        data: {
+    mocks.get.mockImplementation(
+      async (path: string, _schema?: unknown, query?: Record<string, string>) => {
+        if (path.startsWith("/admin/properties/")) return linkedProperty;
+        const page = (items: unknown[]) => ({
+          ok: true,
           data: {
-            items: remoteItems,
-            page: {
-              limit: 100,
-              count: remoteItems.length,
-              next_cursor: null,
-              has_more: malformedPage,
+            data: {
+              items,
+              page: { limit: 100, count: items.length, next_cursor: null, has_more: false },
             },
           },
-        },
-      };
-    });
+        });
+        if (path === "/admin/properties") return page([linkedProperty.data.data]);
+        if (path === "/finance/receivables")
+          return page(
+            finance404 || !query?.["from"]?.startsWith(remote.checkin_date.slice(0, 7))
+              ? []
+              : [financeBody],
+          );
+        if (path.endsWith("/statement")) return { ok: statementOk, data: { data: statementBody } };
+        if (path.includes("/finance/receivables/") && finance404)
+          return { ok: false, kind: "not_found", status: 404 };
+        if (path.includes("/finance/receivables/"))
+          return financeOk
+            ? { ok: true, data: { data: financeBody } }
+            : { ok: false, kind: "unavailable", status: 503 };
+        return {
+          ok: true,
+          data: {
+            data: {
+              items: remoteItems,
+              page: {
+                limit: 100,
+                count: remoteItems.length,
+                next_cursor: null,
+                has_more: malformedPage,
+              },
+            },
+          },
+        };
+      },
+    );
   });
 
   it("preserva a taxa zero confirmada, usa a limpeza financeira e mantém a identidade pendente em separado", async () => {
@@ -440,6 +531,10 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     await runSync();
     const saved = structuredClone(currentRow());
     remoteItems = [{ ...remote, checkin_date: "2026-11-08", checkout_date: "2026-11-11" }];
+    financeBody = {
+      ...receivable(),
+      stay: { checkin_date: "2026-11-08", checkout_date: "2026-11-11" },
+    };
     transfers = [{ competence: "2026-11" }];
     expect(await runSync()).toMatchObject({ preserved: 1, removed: 0 });
     expect(await runSync(true, "2026-11")).toMatchObject({ protected: 1 });
@@ -460,6 +555,10 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     currentRow().gross_cents = 250000;
     currentRow().manual_amounts = ["gross"];
     remoteItems = [{ ...remote, checkin_date: "2026-11-08", checkout_date: "2026-11-11" }];
+    financeBody = {
+      ...receivable(),
+      stay: { checkin_date: "2026-11-08", checkout_date: "2026-11-11" },
+    };
     expect(await runSync()).toMatchObject({ kept: 1, removed: 0 });
     expect(currentRow()).toMatchObject({
       id,
@@ -522,6 +621,87 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     remoteItems = [{ ...remote, status: "cancelled" }];
     expect(await runSync(true)).toMatchObject({ kept: 1, removed: 0, failed: 0 });
     expect(rows).toMatchObject([{ ...saved, missing_amounts: [CENTRAL_CANCELLED_OR_BLOCKED] }]);
+  });
+
+  it.each(["extension", "extra"])(
+    "preserva a base com %s até estorno da última revisão, inclusive no job e na reimportação forçada",
+    async (kind) => {
+      await runSync();
+      const saved = structuredClone(currentRow());
+      const item = {
+        reservation_id: saved.id,
+        kind,
+        item_id: "item-1",
+        revision: 1,
+        voided: false,
+      };
+      adjustmentHistory = [item];
+      expect(await runJob()).toMatchObject({ failed: 0, updated: 0 });
+      financeBody = receivable(115000);
+      expect(await runJob()).toMatchObject({ failed: 1, preserved: 1, updated: 0 });
+      expect(currentRow()).toMatchObject({ ...saved, missing_amounts: ["inconsistent"] });
+      expect(computeStatement("2026-10", 20, rows, [], []).isFinalBalance).toBe(false);
+      const previous = structuredClone(rows);
+      expect(await runSync(true)).toMatchObject({ failed: 1, updated: 0 });
+      expect(rows).toEqual(previous);
+      adjustmentHistory = [
+        { ...item, revision: 2, voided: true },
+        { ...item, item_id: "item-2", kind: "note" },
+        item,
+      ];
+      expect(await runSync()).toMatchObject({ failed: 0, updated: 1 });
+      expect(currentRow()).toMatchObject({
+        id: saved.id,
+        gross_cents: 115000,
+        missing_amounts: [],
+      });
+    },
+  );
+
+  it.each(["checkout", "cleaning", "channel_commission", "flow"])(
+    "exige conferir extra vigente mesmo sem aumento do bruto ao alterar %s",
+    async (change) => {
+      remoteItems = [{ ...remote, channel: "airbnb" }];
+      const original = { ...receivable(), channel: "airbnb" };
+      financeBody = original;
+      await runSync();
+      const saved = structuredClone(currentRow());
+      const item = {
+        reservation_id: saved.id,
+        kind: "extra",
+        item_id: "x",
+        revision: 1,
+        voided: false,
+      };
+      adjustmentHistory = [item, { ...item, item_id: "y", revision: 2, voided: true }];
+      if (change === "checkout") {
+        const checkout_date = "2026-10-12";
+        remoteItems = [{ ...remote, channel: "airbnb", checkout_date }];
+        financeBody = { ...original, stay: { ...original.stay, checkout_date } };
+      } else if (change === "flow")
+        financeBody = {
+          ...original,
+          payout_mode: "direct_from_channel",
+          direct_payout: {
+            payout_status: "confirmed",
+            proven: true,
+            owner_received_direct: { cents: 64000 },
+          },
+        };
+      else financeBody = { ...original, values: { ...original.values, [change]: { cents: 5000 } } };
+      expect(await runSync()).toMatchObject({ failed: 1, updated: 0, preserved: 1 });
+      expect(currentRow()).toMatchObject({ ...saved, missing_amounts: ["inconsistent"] });
+      expect(updates).toHaveLength(1);
+      expect(Object.keys(updates[0]!).sort()).toEqual(["missing_amounts", "updated_at"]);
+    },
+  );
+  it("não altera a hospedagem quando a leitura das revisões está incompleta", async () => {
+    await runSync();
+    const before = structuredClone(rows);
+    financeBody = receivable(115000);
+    truncated = "payout_closing_items";
+    await expect(runSync()).rejects.toThrow(/histórico completo/);
+    expect(rows).toEqual(before);
   });
 
   it("interrompe a rotina se a lista de imóveis chegou parcial", async () => {
@@ -891,7 +1071,7 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     expect(await runSync()).toMatchObject({ protected: 1, updated: 0 });
     expect(rows).toEqual(before);
   });
-  it("preserva reserva com rotina concluída", async () => {
+  it("sincronização automática preserva reserva com rotina concluída", async () => {
     await runSync();
     const before = structuredClone(rows);
     tasks = [
@@ -902,10 +1082,10 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       },
     ];
     financeBody = receivable(999999);
-    await runSync();
+    await runJob();
     expect(rows).toEqual(before);
     remoteItems = [];
-    await runSync();
+    await runJob();
     expect(rows).toEqual(before);
   });
   it("campo legado ausente preserva valor salvo em vez de zerar", async () => {
@@ -1014,6 +1194,8 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     remoteItems = [{ ...remote, channel: "airbnb" }];
     financeBody = {
       ...receivable(),
+      channel: "airbnb",
+      payout_mode: "direct_from_channel",
       direct_payout: {
         payout_status: "confirmed",
         stayo_liability_recognized: false,
@@ -1153,7 +1335,7 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       document: "TEST-FOREIGN-02",
     };
     mocks.get.mockClear();
-    await runSync();
+    await runJob();
     expect(currentRow()).toMatchObject({
       guest_name: "Principal Sintético",
       guest_cpf: null,
@@ -1161,7 +1343,9 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       gross_cents: 100000,
       missing_amounts: ["gross"],
     });
-    expect(mocks.get.mock.calls.some(([path]) => String(path).includes("/finance/"))).toBe(false);
+    expect(
+      mocks.get.mock.calls.some(([path]) => String(path).includes("/finance/receivables/")),
+    ).toBe(false);
   });
 
   it("registro protegido parcial mantém identidade e explicita erro de gravação", async () => {
@@ -1205,6 +1389,356 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
           ([path]) => String(path).endsWith("/statement") || String(path).includes("/finance/"),
         ),
       ).toBe(false);
+    },
+  );
+
+  it.each([
+    { id: propertyId },
+    { reservation_id: propertyId },
+    { property_id: projectId },
+    { property: null },
+    { currency: "USD" },
+    { currency: undefined },
+    { channel: "airbnb" },
+    { reservation_status: "cancelled" },
+    { financial_status: "cancelled" },
+    { stay: { checkin_date: "2026-10-08", checkout_date: remote.checkout_date } },
+    { stay: { checkin_date: remote.checkin_date, checkout_date: "2026-10-11" } },
+    { values: { ...receivable().values, gross: { cents: 540000, currency: "USD" } } },
+    { values: { ...receivable().values, gross: { cents: 540000.5 } } },
+  ])(
+    "rejeita recebível de contrato divergente sem perder pendências e centavos (%o)",
+    async (change) => {
+      await runSync();
+      currentRow().missing_amounts = ["cleaning"];
+      financeBody = { ...receivable(540000), ...change };
+      const result = await runSync(true);
+      expect(result.failed).toBeGreaterThan(0);
+      expect(currentRow()).toMatchObject({
+        gross_cents: 100000,
+        missing_amounts: ["cleaning", "inconsistent"],
+      });
+    },
+  );
+  it("só importa manualmente o mês de uma ficha em implantação não inscrita, inclusive dia 31", async () => {
+    projectStatus = "em_implantacao";
+    operationalStatus = "implantacao";
+    remoteItems = [{ ...remote, checkin_date: "2026-10-31", checkout_date: "2026-11-03" }];
+    financeBody = {
+      ...receivable(),
+      stay: { checkin_date: "2026-10-31", checkout_date: "2026-11-03" },
+    };
+    expect(await runJob()).toMatchObject({ properties: 0, imported: 0 });
+    expect(mocks.get).not.toHaveBeenCalled();
+    expect(await runSync()).toMatchObject({ found: 1, imported: 1, failed: 0 });
+    expect(currentRow().checkin_date).toBe("2026-10-31");
+    expect(projectStatus).toBe("em_implantacao");
+  });
+
+  function batch(
+    size: number,
+    mode: "normal" | "cross" | "missing" | "repeat" | "legacy" = "normal",
+  ) {
+    const stays = Array.from({ length: size }, (_, i) => ({
+      ...remote,
+      id: "a1111111-1111-4111-8111-" + String(i + 1).padStart(12, "0"),
+      reservation_code: "RSV-" + String(i + 1).padStart(5, "0"),
+    }));
+    remoteItems = stays;
+    const fallback = mocks.get.getMockImplementation()!;
+    mocks.get.mockImplementation(
+      async (path: string, schema: unknown, query?: Record<string, string>) => {
+        if (path === "/finance/receivables")
+          return {
+            ok: true,
+            data: {
+              data: {
+                items: stays.map((r, index) => ({
+                  ...receivable(100000 + index),
+                  id: r.id,
+                  reservation_id: r.id,
+                })),
+                page: { limit: 100, count: size, next_cursor: null, has_more: false },
+              },
+            },
+          };
+        if (path === "/admin/reservations" && query?.["statement_ids"] && mode !== "legacy") {
+          const items = query["statement_ids"]
+            .split(",")
+            .reverse()
+            .map((id) => ({
+              reservation: {
+                id,
+                checkin_date: remote.checkin_date,
+                checkout_date: remote.checkout_date,
+                reservation_status: remote.status,
+              },
+              property: { id: mode === "cross" ? projectId : propertyId },
+              titular_guest: {
+                ...statement.titular_guest,
+                identity: { ...statement.titular_guest.identity, source_id: id },
+              },
+            }));
+          if (mode === "missing") items.pop();
+          if (mode === "repeat") items[0] = items[1]!;
+          return { ok: true, data: { data: { kind: "statement_holders_v1", items } } };
+        }
+        if (path.endsWith("/statement")) {
+          const id = path.split("/")[3]!;
+          return {
+            ok: true,
+            data: {
+              data: {
+                ...statement,
+                reservation: { id },
+                titular_guest: {
+                  ...statement.titular_guest,
+                  identity: { ...statement.titular_guest.identity, source_id: id },
+                },
+              },
+            },
+          };
+        }
+        return fallback(path, schema, query);
+      },
+    );
+  }
+  it("consulta seis estadias em quatro chamadas ao Guia, sem recarregar o histórico nem duplicar na repetição", async () => {
+    batch(6);
+    expect(await runSync()).toMatchObject({ found: 6, imported: 6, failed: 0 });
+    expect(mocks.get).toHaveBeenCalledTimes(4);
+    expect(mocks.get).toHaveBeenCalledWith(
+      "/admin/reservations",
+      expect.anything(),
+      expect.objectContaining({
+        property_id: propertyId,
+        checkin_from: "2026-10-01",
+        checkin_to: "2026-10-31",
+      }),
+    );
+    expect(mocks.get).toHaveBeenCalledWith(
+      "/finance/receivables",
+      expect.anything(),
+      expect.objectContaining({
+        property_id: propertyId,
+        from: "2026-10-01",
+        to: "2026-10-31",
+        date_basis: "checkin",
+      }),
+    );
+    expect(rows.map((x) => x.gross_cents)).toEqual([
+      100000, 100001, 100002, 100003, 100004, 100005,
+    ]);
+    expect(rows.every((x) => !x.missing_amounts.length)).toBe(true);
+    expect(await runSync()).toMatchObject({ found: 6, imported: 0, updated: 0, failed: 0 });
+    expect(rows).toHaveLength(6);
+  });
+  it("mantém o mesmo limite de consultas por lote e pagina os titulares sem misturar documentos", async () => {
+    batch(33);
+    expect(await runSync()).toMatchObject({ imported: 33, failed: 0 });
+    expect(mocks.get).toHaveBeenCalledTimes(5);
+    expect(rows).toHaveLength(33);
+  });
+  it("retoma demonstrativos individuais ao receber a página anterior à projeção", async () => {
+    batch(2, "legacy");
+    expect(await runSync()).toMatchObject({ imported: 2, failed: 0 });
+    expect(mocks.get.mock.calls.filter(([p]) => String(p).endsWith("/statement"))).toHaveLength(2);
+  });
+  it.each(["cross", "missing", "repeat"] as const)(
+    "interrompe lote %s antes da escrita",
+    async (mode) => {
+      batch(3, mode);
+      await expect(runSync()).rejects.toThrow(/titulares/);
+      expect(rows).toHaveLength(0);
+    },
+  );
+  it("uma janela de três meses faz uma única consulta financeira e não pula o cancelamento local", async () => {
+    batch(3);
+    const ctx = { supabase: createSupabase() };
+    const task = () => runUpcomingSync(ctx, { get: mocks.get }, "2026-10-14", 3);
+    expect(await task()).toMatchObject({ found: 3, imported: 3, failed: 0 });
+    expect(mocks.get.mock.calls.filter(([p]) => p === "/finance/receivables")).toHaveLength(1);
+    expect(mocks.get).toHaveBeenCalledWith(
+      "/finance/receivables",
+      expect.anything(),
+      expect.objectContaining({ from: "2026-10-01", to: "2026-12-31" }),
+    );
+    remoteItems = remoteItems.map((x) => ({ ...x, status: "cancelled" }));
+    expect(await task()).toMatchObject({ found: 0, removed: 3, failed: 0 });
+    expect(rows).toHaveLength(0);
+  });
+  it("remove apenas a classificação do campo confirmado em reimportação", async () => {
+    await runSync();
+    currentRow().cleaning_cents = 0;
+    currentRow().manual_amounts = ["cleaning"];
+    const original = receivable();
+    financeBody = {
+      ...original,
+      values: { ...original.values, cleaning: { cents: 0 }, channel_commission: { cents: 0 } },
+      field_status: {
+        gross: "known",
+        cleaning: "needs_classification",
+        channel_commission: "needs_classification",
+      },
+      financial_completeness: "needs_classification",
+      missing_fields: ["cleaning", "channel_commission"],
+    };
+    await runSync();
+    expect(currentRow()).toMatchObject({
+      cleaning_cents: 0,
+      manual_amounts: ["cleaning"],
+      missing_amounts: ["classify:platform_fee"],
+    });
+  });
+  it("a limpeza isolada do canal nunca substitui o valor de limpeza com enxoval", async () => {
+    const original = receivable();
+    const partial = {
+      ...original,
+      values: { ...original.values, cleaning: { cents: null } },
+      field_status: { ...original.field_status, cleaning: "unknown" },
+      financial_completeness: "incomplete",
+      missing_fields: ["cleaning"],
+    };
+    const cleaning = { origin: "real", cents: 20000 };
+    financeBody = { ...partial, channel_observation: { cleaning } };
+    await runSync();
+    expect(currentRow().missing_amounts).toContain("cleaning");
+    financeBody = {
+      ...partial,
+      channel_observation: { cleaning, cleaning_and_linen: { origin: "real", cents: 30000 } },
+    };
+    await runSync();
+    expect(currentRow()).toMatchObject({ cleaning_cents: 30000, missing_amounts: [] });
+  });
+  it("inscrição do financeiro exige o mesmo UUID e reaproveita o recebível da competência", async () => {
+    projectStatus = "prospect";
+    operationalStatus = "nao_classificado";
+    enrolled = [{ implementation_id: projectId, core_property_id: reservationId }];
+    expect(await runJob()).toMatchObject({ properties: 0, imported: 0 });
+    enrolled = [{ implementation_id: projectId, core_property_id: propertyId }];
+    expect(await runJob()).toMatchObject({ properties: 1, imported: 1, failed: 0 });
+    expect(mocks.get).toHaveBeenCalledWith(
+      "/admin/reservations",
+      expect.anything(),
+      expect.objectContaining({ checkin_from: "2026-10-01", checkin_to: "2026-10-31" }),
+    );
+    expect(mocks.get).toHaveBeenCalledWith(
+      "/finance/receivables",
+      expect.anything(),
+      expect.objectContaining({
+        date_basis: "checkin",
+        from: "2026-10-01",
+        to: "2026-10-31",
+        projection: "minimal",
+      }),
+    );
+    expect(
+      mocks.get.mock.calls.some(([path]) => String(path).includes("/finance/receivables/")),
+    ).toBe(false);
+    expect(mocks.get.mock.calls.some(([path]) => String(path).endsWith("/statement"))).toBe(true);
+    expect(projectStatus).toBe("prospect");
+  });
+  it("reconfere o imóvel mesmo após a inscrição explícita", async () => {
+    projectStatus = "prospect";
+    operationalStatus = "implantacao";
+    enrolled = [{ implementation_id: projectId, core_property_id: propertyId }];
+    const get = mocks.get.getMockImplementation()!;
+    mocks.get.mockImplementation(async (...args: unknown[]) =>
+      args[0] === "/admin/properties"
+        ? {
+            ok: true,
+            data: {
+              data: {
+                items: [{ ...linkedProperty.data.data, name: "Outra unidade" }],
+                page: { count: 1, limit: 100, next_cursor: null, has_more: false },
+              },
+            },
+          }
+        : get(...args),
+    );
+    expect(await runJob()).toMatchObject({ failedProperties: 1, imported: 0 });
+    expect(rows).toHaveLength(0);
+  });
+  it("repete a competência anterior até dia 10 só para uma pendência local sem criar nem excluir", async () => {
+    await runJob("2026-11-10");
+    expect(rows).toEqual([]);
+    await runSync();
+    currentRow().missing_amounts = ["gross"];
+    financeBody = receivable(130000);
+    remoteItems = [{ ...remote, status: "cancelled" }];
+    await runJob("2026-11-10");
+    expect(rows).toHaveLength(1);
+    remoteItems = [remote];
+    expect(await runJob("2026-11-10")).toMatchObject({ updated: 1 });
+    expect(currentRow()).toMatchObject({ gross_cents: 130000, missing_amounts: [] });
+    financeBody = receivable(140000);
+    expect(await runJob("2026-11-10")).toMatchObject({ updated: 0 });
+    expect(currentRow().gross_cents).toBe(130000);
+    mocks.get.mockClear();
+    remoteItems = [];
+    await runJob("2026-11-11");
+    expect(mocks.get).toHaveBeenCalledWith(
+      "/admin/reservations",
+      expect.anything(),
+      expect.objectContaining({ checkin_from: "2026-11-01" }),
+    );
+  });
+  it("uma reserva em outra ficha não gera nova importação nem consulta sensível", async () => {
+    await runSync();
+    currentRow().implementation_id = "outra-ficha";
+    const before = structuredClone(rows);
+    mocks.get.mockClear();
+    expect(await runSync()).toMatchObject({
+      failed: 1,
+      preserved: 1,
+      imported: 0,
+      issues: [{ kind: "write" }],
+    });
+    expect(rows).toEqual(before);
+    expect(mocks.get.mock.calls.some(([path]) => String(path).endsWith("/statement"))).toBe(false);
+  });
+  it("histórico de recebimentos impede retirada, mesmo após revisão", async () => {
+    await runSync();
+    receiptHistory = [{ reservation_id: currentRow().id }];
+    remoteItems = [{ ...remote, status: "cancelled" }];
+    expect(await runSync(true)).toMatchObject({ kept: 1, removed: 0, failed: 0 });
+    expect(currentRow().missing_amounts).toContain(CENTRAL_CANCELLED_OR_BLOCKED);
+  });
+  it("atualizar manualmente depois da limpeza só muda campos financeiros e preserva ajuste", async () => {
+    await runSync();
+    const id = currentRow().id;
+    tasks = [{ payout_reservation_id: id, status: "concluida" }];
+    currentRow().manual_amounts = ["cleaning"];
+    currentRow().cleaning_cents = 21000;
+    financeBody = receivable(130000);
+    expect(await runSync()).toMatchObject({ updated: 1, failed: 0 });
+    expect(currentRow()).toMatchObject({ id, gross_cents: 130000, cleaning_cents: 21000 });
+    expect(updates[0]).not.toHaveProperty("implementation_id");
+    expect(updates[0]).not.toHaveProperty("checkout_date");
+    expect(tasks).toEqual([{ payout_reservation_id: id, status: "concluida" }]);
+    remoteItems = [{ ...remote, checkout_date: "2026-10-17" }];
+    expect(await runSync(true)).toMatchObject({ failed: 1, updated: 0, protected: 1 });
+  });
+  it("modalidade desconhecida pede conferência, sem criar marcador que impeça o registro no fechamento", async () => {
+    remoteItems = [{ ...remote, channel: "Airbnb" }];
+    financeBody = { ...receivable(), channel: "AirBNB", payout_mode: "unknown" };
+    expect(await runSync()).toMatchObject({ failed: 0, imported: 1, issues: [{ kind: "flow" }] });
+    expect(currentRow().missing_amounts).toEqual([]);
+    currentRow().payout_flow = "platform_auto";
+    currentRow().missing_amounts = ["owner_direct", "payout_pending"];
+    const before = structuredClone(rows);
+    expect(await runSync(true)).toMatchObject({ failed: 1, preserved: 1 });
+    expect(rows).toEqual(before);
+  });
+
+  it.each(["pausado", "cancelado", "nao_convertido"])(
+    "suspende a ficha %s mesmo com adesão e classificação operacional antigas",
+    async (status) => {
+      projectStatus = status;
+      enrolled = [{ implementation_id: projectId, core_property_id: propertyId }];
+      expect(await runJob()).toMatchObject({ properties: 0, imported: 0 });
+      await expect(runSync()).rejects.toThrow(/Ficha pausada/);
+      expect(mocks.get).not.toHaveBeenCalled();
     },
   );
 });

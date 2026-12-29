@@ -97,7 +97,11 @@ export function buildConsolidated(
   /** Real residual balance (after recorded deductions and transfers), the same one that drives Pix. */
   const realBalance = sum((s) => s.balance.statement.balance);
   const unresolved = sections.some(
-    (s) => s.balance.statement.missingFeeCount || s.balance.statement.unavailableCount,
+    (s) =>
+      s.balance.statement.missingFeeCount ||
+      s.balance.statement.unavailableCount ||
+      s.balance.statement.invalidReceiptCount ||
+      s.balance.autoConfirmed === null,
   );
   const partial = sections.some((s) => !s.balance.statement.isFinalBalance);
   return {
@@ -111,6 +115,10 @@ export function buildConsolidated(
       base: sum((s) => s.rows.reduce((a, r) => a + r.base, 0)),
       stayo: sum((s) => s.rows.reduce((a, r) => a + (r.stayo ?? 0), 0)),
       owner: sum((s) => s.rows.reduce((a, r) => a + (r.owner ?? 0), 0)),
+      receivedOutside: sum((s) => s.balance.statement.receivedOutside),
+      automatic: sections.some((s) => s.balance.autoConfirmed === null)
+        ? null
+        : sum((s) => s.balance.autoConfirmed ?? 0),
       expenses: sum((s) => s.balance.statement.expenseTotal),
       transferred: sum((s) => s.balance.statement.transferred),
       realBalance,

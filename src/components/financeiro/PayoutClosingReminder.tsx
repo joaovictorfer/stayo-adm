@@ -1,170 +1,212 @@
-import { payoutFee } from "@/lib/payout-statement";
+import { ChevronRight, RefreshCw, Search, X } from "lucide-react";
 import { propertyLabel } from "@/lib/property-label";
-import { useQuery } from "@tanstack/react-query";
-import { AlarmClock, AlertTriangle, CheckCircle2 } from "lucide-react";
-import { getSupabaseBrowserClient } from "@/lib/api/supabase-client";
-import { payoutClosingSummary, payoutDueDate } from "@/lib/payout-closing";
-import { formatMoneyText } from "@/lib/money-input";
+import { matchesPayoutPropertySearch } from "@/lib/payout-properties";
+import { payoutDueDate } from "@/lib/payout-closing";
+import type { PropertyAudit, AuditState } from "@/lib/payout-audit";
+import { PayoutPropertyPhoto, type PayoutProperty } from "@/components/admin/PayoutPropertyPicker";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
-interface Prop {
-  id: string;
-  code: string;
-  nickname?: string | null;
-  condominium_name?: string | null;
-  unit?: string | null;
-}
+const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const labels = {
+  import: "Importar",
+  review: "Conferir",
+  ready: "Prontos",
+  paid: "Com baixa",
+  empty: "Sem movimento",
+};
+const states = Object.keys(labels) as AuditState[];
 
 export function PayoutClosingReminder({
   properties,
   month,
+  covers,
+  audit,
+  filter,
+  onFilter,
+  search,
+  onSearch,
   onOpen,
+  onBatch,
+  onRefresh,
+  loading,
+  failed,
 }: {
-  properties: Prop[];
+  properties: PayoutProperty[];
   month: string;
+  covers: Record<string, string>;
+  audit: PropertyAudit[] | undefined;
+  filter: AuditState | "all";
+  onFilter: (f: AuditState | "all") => void;
+  search: string;
+  onSearch: (q: string) => void;
   onOpen: (id: string) => void;
+  onBatch: (ids: string[]) => void;
+  onRefresh: () => void;
+  loading: boolean;
+  failed: boolean;
 }) {
-  const ids = properties.map((p) => p.id);
-  const y = Number(month.slice(0, 4)),
-    m = Number(month.slice(5, 7));
-  const from = `${month}-01`,
-    to = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-  const q = useQuery({
-    enabled: ids.length > 0,
-    queryKey: ["payout", "closing", month, ids],
-    queryFn: async () => {
-      const supabase = getSupabaseBrowserClient();
-      if (!supabase) throw new Error("Indisponível");
-      const [res, exp, tr, cond] = await Promise.all([
-        supabase
-          .from("payout_statement_rows")
-          .select("*", { count: "exact" })
-          .in("implementation_id", ids)
-          .gte("checkin_date", from)
-          .lte("checkin_date", to),
-        supabase
-          .from("property_expenses")
-          .select("*")
-          .in("implementation_id", ids)
-          .gte("occurred_on", from)
-          .lte("occurred_on", to),
-        supabase
-          .from("payout_transfers")
-          .select("*")
-          .in("implementation_id", ids)
-          .eq("competence", month),
-        supabase
-          .from("implementation_contract_conditions")
-          .select("implementation_id, administration_fee, payout_mode")
-          .in("implementation_id", ids),
-      ]);
-      for (const r of [res, exp, tr, cond]) if (r.error) throw r.error;
-      if (res.count == null || res.data?.length !== res.count)
-        throw new Error("Leitura incompleta dos lançamentos de repasse.");
-      const fees = Object.fromEntries(
-        (cond.data ?? []).map((c) => [c.implementation_id, payoutFee(c.administration_fee)]),
-      );
-      const modes = Object.fromEntries(
-        (cond.data ?? []).map((c) => [c.implementation_id, c.payout_mode]),
-      );
-      return payoutClosingSummary(
-        month,
-        ids,
-        fees,
-        (res.data ?? []) as never,
-        (exp.data ?? []) as never,
-        (tr.data ?? []) as never,
-        modes,
-      );
-    },
-  });
-  if (!ids.length || q.isPending) return null;
-  if (q.isError)
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        Não foi possível montar o lembrete do fechamento.
-      </p>
+  const byId = new Map(audit?.map((a) => [a.implementationId, a]));
+  const valid =
+    !!audit &&
+    !failed &&
+    properties.length === audit.length &&
+    properties.every((p) => byId.has(p.id));
+  const list = properties
+    .filter((p) => matchesPayoutPropertySearch(p, search))
+    .map((p) => ({ p, a: valid ? byId.get(p.id) : undefined }));
+  const visible = list
+    .filter(({ a }) => !valid || filter === "all" || a?.state === filter)
+    .sort(
+      (x, y) =>
+        states.indexOf(x.a?.state ?? "empty") - states.indexOf(y.a?.state ?? "empty") ||
+        propertyLabel(x.p).localeCompare(propertyLabel(y.p), "pt-BR", { numeric: true }),
     );
-  const pending = q.data.filter((r) => r.dueDay10);
-  const verification = q.data.filter((r) => !r.dueDay10 && r.state !== "ok");
-  const due = new Date(`${payoutDueDate(month)}T12:00:00Z`).toLocaleDateString("pt-BR", {
-    day: "2-digit",
-    month: "long",
-    timeZone: "UTC",
-  });
-  const name = (id: string) => {
-    const p = properties.find((x) => x.id === id);
-    return p ? propertyLabel(p) : "";
-  };
+  const batch = visible.filter(({ a }) => a?.state === "import");
+  const ready = visible.filter(({ a }) => a?.reportReady && a.state !== "paid");
+  const count = (state: AuditState) => list.filter(({ a }) => a?.state === state).length;
+  const due = list.filter(({ a }) => a?.dueDay10 && a.state !== "paid").length;
   return (
-    <section aria-label="Lembrete do repasse" className="border-y py-4">
-      <div className="flex items-center gap-2 text-sm font-semibold">
-        <AlarmClock className="size-4 text-primary" /> Repasse até {due}
+    <section className="pa-list" aria-label="Fechamento por imóvel">
+      <div className="pa-head">
+        <div className="payout-catalog-search">
+          <Search aria-hidden="true" />
+          <Input
+            aria-label="Pesquisar imóveis"
+            placeholder="Imóvel, unidade ou código"
+            value={search}
+            onChange={(e) => onSearch(e.target.value)}
+          />
+          {search && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Limpar pesquisa"
+              onClick={() => onSearch("")}
+            >
+              <X />
+            </Button>
+          )}
+        </div>
+        <Button variant="outline" disabled={loading} onClick={onRefresh}>
+          <RefreshCw className={loading ? "animate-spin" : ""} />
+          {loading ? "Conferindo…" : "Conferir de novo"}
+        </Button>
       </div>
-      {pending.length === 0 ? (
-        <p className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
-          <CheckCircle2 className="size-4 text-primary" />{" "}
-          {verification.length
-            ? "Confira as pendências antes do fechamento."
-            : "Nenhum saldo a repassar pela STAYO neste mês."}
+      {!valid && !loading && (
+        <p className="pa-warning" role="alert">
+          Conferência indisponível. Atualize antes de fechar o mês.
         </p>
-      ) : (
-        <ul className="mt-3 grid gap-2">
-          {pending.map((r) => (
-            <li key={r.implementationId}>
-              <Button
-                variant="ghost"
-                onClick={() => onOpen(r.implementationId)}
-                className="h-auto w-full justify-between gap-3 rounded-md border px-3 py-2 text-left text-sm"
-              >
-                <span className="min-w-0 truncate font-medium">{name(r.implementationId)}</span>
-                {r.reportOnly ? (
-                  <span className="text-xs text-muted-foreground">
-                    Relatório único · sem saldo STAYO
-                  </span>
-                ) : r.state === "incompleto" ? (
-                  <span className="flex shrink-0 items-center gap-1 text-xs text-destructive">
-                    <AlertTriangle className="size-3.5" /> {r.missing} reserva(s) sem valor
-                  </span>
-                ) : r.state === "preliminar" ? (
-                  <span className="flex shrink-0 flex-wrap items-center justify-end gap-1 text-xs text-foreground">
-                    <AlertTriangle className="size-3.5" /> {r.preliminary} pendência(s) · conferir
-                    antes do repasse
-                  </span>
-                ) : (
-                  <span className="shrink-0 tabular-nums font-semibold">
-                    R$ {formatMoneyText(r.balance)}
-                  </span>
-                )}
-              </Button>
-            </li>
+      )}
+      {valid && (
+        <div className="pa-tabs" role="group" aria-label="Filtrar fechamento">
+          <button type="button" aria-pressed={filter === "all"} onClick={() => onFilter("all")}>
+            Todos <b>{list.length}</b>
+          </button>
+          {states.map((k) => (
+            <button type="button" key={k} aria-pressed={filter === k} onClick={() => onFilter(k)}>
+              {labels[k]} <b>{count(k)}</b>
+            </button>
           ))}
-        </ul>
+        </div>
       )}
-      {verification.length > 0 && (
-        <details className="mt-4 border-t pt-3">
-          <summary className="cursor-pointer text-sm font-medium text-muted-foreground">
-            Conferência de dados e pagamentos diretos · {verification.length} imóveis
-          </summary>
-          <p className="mt-2 text-xs text-muted-foreground">
-            Estas pendências não representam saldo devido pela STAYO.
-          </p>
-          <ul className="mt-2 grid gap-1">
-            {verification.map((r) => (
-              <li key={r.implementationId}>
-                <Button
-                  variant="ghost"
-                  className="h-auto w-full justify-between gap-2 py-2 text-left"
-                  onClick={() => onOpen(r.implementationId)}
-                >
-                  <span className="truncate">{name(r.implementationId)}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">Conferir relatório</span>
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </details>
+      {valid && (
+        <div className="pa-tools">
+          <span>
+            {due
+              ? due + " até " + payoutDueDate(month).split("-").reverse().join("/")
+              : "Sem prazo para o dia 10"}
+          </span>
+          {!!batch.length && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={loading}
+              onClick={() => onBatch(batch.map(({ p }) => p.id))}
+            >
+              Revisar importação ({batch.reduce((n, { a }) => n + (a?.missing ?? 0), 0)})
+            </Button>
+          )}
+          {!!ready.length && (
+            <Button
+              size="sm"
+              disabled={loading}
+              onClick={() => onBatch(ready.map(({ p }) => p.id))}
+            >
+              Preparar relatórios ({ready.length})
+            </Button>
+          )}
+        </div>
       )}
+      {valid && !loading && !visible.length && (
+        <p className="p-5 text-center text-sm text-muted-foreground">
+          {properties.length ? "Nenhum imóvel neste filtro" : "Nenhum imóvel com vínculo conferido"}
+        </p>
+      )}
+      {visible.map(({ p, a }) => {
+        const name = propertyLabel(p);
+        const details =
+          a?.issues[0] ??
+          (a?.state === "ready"
+            ? "Conferido"
+            : a?.state === "paid"
+              ? "Baixa registrada"
+              : a?.state === "empty"
+                ? "Sem movimento"
+                : loading
+                  ? "Conferindo…"
+                  : "Sem conferência");
+        return (
+          <button
+            key={p.id}
+            type="button"
+            className="pa-row"
+            onClick={() => onOpen(p.id)}
+            aria-label={"Abrir relatório de " + name}
+          >
+            <PayoutPropertyPhoto name={name} url={covers[p.id]} />
+            <span className="pa-property">
+              <strong>{name}</strong>
+              <small>
+                {a
+                  ? a.matched +
+                    " de " +
+                    a.expected +
+                    " no ADM" +
+                    (a.manual ? " · " + a.manual + " ajuste(s)" : "")
+                  : p.code}
+              </small>
+            </span>
+            <span className="pa-state" data-state={a?.state}>
+              {details}
+              {a && a.issues.length > 1 ? " +" + (a.issues.length - 1) : ""}
+            </span>
+            <span className="pa-balance">
+              {a?.balance == null ? (
+                a?.state === "empty" ? (
+                  "—"
+                ) : (
+                  "A apurar"
+                )
+              ) : (
+                <>
+                  <strong>{money.format(Math.abs(a.balance) / 100)}</strong>
+                  <small>
+                    {a.flowPending
+                      ? "Estimativa"
+                      : a.balance < 0
+                        ? "A compensar"
+                        : a.balance > 0
+                          ? "A repassar"
+                          : "Sem saldo"}
+                  </small>
+                </>
+              )}
+            </span>
+            <ChevronRight aria-hidden="true" size={16} />
+          </button>
+        );
+      })}
     </section>
   );
 }

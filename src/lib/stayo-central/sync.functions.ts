@@ -2,7 +2,14 @@ import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { gate, checkPayoutLink, listAll, syncProjectMonth, runUpcomingSync } from "./sync.server";
+import {
+  gate,
+  canSyncPayoutProject,
+  checkPayoutLink,
+  listAll,
+  syncProjectMonth,
+  runUpcomingSync,
+} from "./sync.server";
 import { addSyncTotals, emptySyncTotals } from "./sync-support";
 import { localISODate } from "../local-date";
 import {
@@ -45,7 +52,7 @@ export const syncCentralReservations = createServerFn({ method: "POST" })
     const http = await gate(context);
     const { data: proj, error } = await context.supabase
       .from("implementation_projects")
-      .select("id,core_property_id,nickname,unit,condominium_name")
+      .select("id,core_property_id,nickname,unit,condominium_name,status")
       .eq("id", data.implementationId)
       .maybeSingle();
     if (error || !proj) throw new Error("Ficha não encontrada.");
@@ -57,12 +64,15 @@ export const syncCentralReservations = createServerFn({ method: "POST" })
         updated: 0,
         found: 0,
       };
+    if (!canSyncPayoutProject(proj.status))
+      throw new Error("Ficha pausada, cancelada ou não convertida. Confira a situação do imóvel.");
     await checkPayoutLink(http, proj);
     return {
       ok: true as const,
       reason: null,
       ...(await syncProjectMonth(context, http, proj, data.month, undefined, {
         fresh: data.fresh === true,
+        reconcileFinished: true,
       })),
     };
   });
@@ -80,14 +90,20 @@ export const syncCentralReservationsYear = createServerFn({ method: "POST" })
     const http = await gate(context);
     const { data: proj, error } = await context.supabase
       .from("implementation_projects")
-      .select("id,core_property_id,nickname,unit,condominium_name")
+      .select("id,core_property_id,nickname,unit,condominium_name,status")
       .eq("id", data.implementationId)
       .maybeSingle();
     if (error || !proj) throw new Error("Ficha não encontrada.");
     const total = emptySyncTotals();
     if (!proj.core_property_id) return { ok: false as const, ...total };
+    if (!canSyncPayoutProject(proj.status))
+      throw new Error("Ficha pausada, cancelada ou não convertida. Confira a situação do imóvel.");
     await checkPayoutLink(http, proj);
-    const cache = await listAll(http, "reservations", { property_id: proj.core_property_id });
+    const cache = await listAll(http, "reservations", {
+      property_id: proj.core_property_id,
+      checkin_from: data.year + "-01-01",
+      checkin_to: data.year + "-12-31",
+    });
     for (let m = 1; m <= 12; m++) {
       const r = await syncProjectMonth(
         context,

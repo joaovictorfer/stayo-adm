@@ -35,6 +35,7 @@ type Props = {
   month: string;
   fee: number | null;
   row?: Item;
+  cancellation?: { code: string; arrival: string };
   onSaved: () => void;
 };
 export function PayoutItemEditor(props: Props) {
@@ -49,11 +50,13 @@ export function PayoutItemEditor(props: Props) {
       }}
     >
       <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
-        {!row
-          ? "Lançar cancelamento ou não comparecimento"
-          : isClosingItem(row)
-            ? "Editar lançamento"
-            : "Extras e observações"}
+        {props.cancellation
+          ? "Lançar multa"
+          : !row
+            ? "Lançar cancelamento ou não comparecimento"
+            : isClosingItem(row)
+              ? "Editar lançamento"
+              : "Extras e observações"}
       </Button>
       {open && (
         <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
@@ -69,6 +72,7 @@ function Editor({
   month,
   fee,
   row,
+  cancellation,
   onSaved,
   busy,
   setBusy,
@@ -81,8 +85,10 @@ function Editor({
   );
   const noteOnly = kind === "note";
   const editing = !!row?.closing_id && row.closing_kind === kind;
-  const [date, setDate] = useState(row?.checkin_date ?? "");
-  const [code, setCode] = useState(row?.reservation_code?.trim() || row?.id || "");
+  const [date, setDate] = useState(row?.checkin_date ?? cancellation?.arrival ?? "");
+  const [code, setCode] = useState(
+    row?.reservation_code?.trim() || row?.id || cancellation?.code || "",
+  );
   const [amount, setAmount] = useState(existing && row ? formatMoneyText(row.gross_cents) : "");
   const [confirm, setConfirm] = useState("");
   const [percent, setPercent] = useState(
@@ -160,8 +166,10 @@ function Editor({
       <DialogHeader>
         <DialogTitle>{review ? "Conferir lançamento" : "Ajustar fechamento"}</DialogTitle>
         <DialogDescription>
-          {row ? row.reservation_code || "Reserva do mês" : "Reserva ausente do relatório"} ·{" "}
-          {month.split("-").reverse().join("/")}
+          {row
+            ? row.reservation_code || "Reserva do mês"
+            : cancellation?.code || "Reserva ausente do relatório"}{" "}
+          · {month.split("-").reverse().join("/")}
           <br />
           Ajuste financeiro sem alterar a estadia no Guia ou a escala de limpeza.
         </DialogDescription>
@@ -191,7 +199,13 @@ function Editor({
                   ))}
               </select>
             </label>
-            {!row && (
+            {cancellation && (
+              <p>
+                Entrada prevista em {date.split("-").reverse().join("/")}. Confirme no extrato
+                somente a multa líquida recebida pela Stayo.
+              </p>
+            )}
+            {!row && !cancellation && (
               <div className="grid grid-cols-2 gap-3">
                 <label>
                   Código da reserva

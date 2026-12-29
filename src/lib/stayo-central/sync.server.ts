@@ -1,3 +1,5 @@
+import { readPortfolioPages } from "../api/portfolio-pages";
+import { channelOf } from "./payout-channel";
 import { payoutLinkMatches } from "../payout-catalog";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -80,7 +82,7 @@ export async function gate(
 
 export async function listAll(
   http: ListHttp,
-  resource: "reservations" | "owners" | "properties",
+  resource: "reservations" | "owners" | "properties" | "receivables",
   extra: Record<string, string> = {},
 ) {
   const items: ReturnType<typeof validateSyncPage>["items"] = [];
@@ -88,12 +90,16 @@ export async function listAll(
   const seenCursors = new Set<string>();
   let cursor: string | null = null;
   for (let page = 0; page < 20; page++) {
-    const res = await http.get(`/admin/${resource}`, loose, {
-      limit: "100",
-      ...(resource === "reservations" ? { include_blocks: "true" } : {}),
-      ...extra,
-      ...(cursor ? { cursor } : {}),
-    });
+    const res = await http.get(
+      resource === "receivables" ? FINANCE_RECEIVABLE_PATH : `/admin/${resource}`,
+      loose,
+      {
+        limit: "100",
+        ...(resource === "reservations" ? { include_blocks: "true" } : {}),
+        ...extra,
+        ...(cursor ? { cursor } : {}),
+      },
+    );
     if (!res.ok)
       throw new Error(
         "Não foi possível consultar a lista do STAYO APP. Os registros anteriores foram preservados.",
@@ -108,6 +114,11 @@ export async function listAll(
   );
 }
 
+// Uma adesão passada não autoriza sincronizar uma ficha que saiu da carteira.
+export function canSyncPayoutProject(status: string) {
+  return !!status && !["pausado", "cancelado", "nao_convertido"].includes(status);
+}
+
 export async function checkPayoutLink(
   http: SyncHttp,
   project: Parameters<typeof payoutLinkMatches>[0],
@@ -120,22 +131,136 @@ export async function checkPayoutLink(
     );
 }
 
-const channelOf = (c: string | null | undefined) => {
-  const v = (c || "").toLowerCase();
-  return v.includes("airbnb")
-    ? "airbnb"
-    : v.includes("booking")
-      ? "booking"
-      : v.includes("decolar")
-        ? "decolar"
-        : v.includes("diret")
-          ? "direta"
-          : "outro";
-};
+// O detalhe e a projeção mensal usam o mesmo contrato de recebíveis.
+// Um ID coincidente sozinho não valida uma mudança de período ou unidade.
+function sameReceivable(
+  detail: Record<string, unknown> | null | undefined,
+  booking: {
+    id: string;
+    property_id: string;
+    checkin_date: string;
+    checkout_date: string;
+    status: string;
+    channel?: string | null | undefined;
+  },
+) {
+  const values = asFields(detail?.["values"]);
+  const amounts = [
+    values?.["gross"],
+    values?.["cleaning"],
+    values?.["channel_commission"],
+    asFields(detail?.["direct_payout"])?.["owner_received_direct"],
+  ];
+  for (const amount of amounts) {
+    if (amount == null) continue;
+    const m = asFields(amount);
+    if (!m || (m["currency"] !== undefined && m["currency"] !== "BRL")) return false;
+    const value = m["cents"];
+    if (value != null && (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0))
+      return false;
+  }
+  const stay = asFields(detail?.["stay"]);
+  const channel = detail?.["channel"];
+  return (
+    detail?.["id"] === booking.id &&
+    detail["reservation_id"] === booking.id &&
+    (detail["property_id"] === undefined || detail["property_id"] === booking.property_id) &&
+    asFields(detail["property"])?.["id"] === booking.property_id &&
+    stay?.["checkin_date"] === booking.checkin_date &&
+    stay["checkout_date"] === booking.checkout_date &&
+    detail["currency"] === "BRL" &&
+    detail["reservation_status"] === booking.status &&
+    detail["financial_status"] !== "cancelled" &&
+    (typeof channel === "string" && booking.channel
+      ? channelOf(channel) === channelOf(booking.channel) &&
+        (channelOf(channel) !== "outro" ||
+          channel.trim().toLowerCase() === booking.channel.trim().toLowerCase())
+      : channel === null && !booking.channel)
+  );
+}
+
 const cents = (amount: unknown) => {
   const value = asFields(amount)?.["cents"];
   return typeof value === "number" && value >= 0 ? value : null;
 };
+
+function endOfMonth(month: string) {
+  const date = new Date(
+    z
+      .string()
+      .date()
+      .parse(month + "-01") + "T00:00:00Z",
+  );
+  date.setUTCMonth(date.getUTCMonth() + 1, 0);
+  return date.toISOString().slice(0, 10);
+}
+
+async function readFinanceWindow(http: SyncHttp, from: string, to: string, property?: string) {
+  const records = await listAll(http, "receivables", {
+    from,
+    to,
+    date_basis: "checkin",
+    projection: "minimal",
+    ...(property ? { property_id: property } : {}),
+  });
+  return new Map<string, unknown>(records.map((rec) => [rec.id, rec]));
+}
+
+type BookingRef = { id: string; checkin_date: string; checkout_date: string; status: string };
+const holderBatch = z.object({
+  kind: z.literal("statement_holders_v1"),
+  items: z
+    .array(
+      z.object({
+        reservation: z.object({
+          id: z.string().uuid(),
+          checkin_date: z.string().date(),
+          checkout_date: z.string().date(),
+          reservation_status: z.string(),
+        }),
+        property: z.object({ id: z.string().uuid() }),
+        titular_guest: z.record(z.string(), z.unknown()),
+      }),
+    )
+    .max(32),
+});
+// Projeção privada da mesma identidade v1. A ausência de um elemento ou a
+// troca de imóvel invalida a leitura inteira antes de qualquer escrita.
+async function readHolderBatch(http: SyncHttp, property: string, bookings: BookingRef[]) {
+  const statements = new Map<string, unknown>();
+  for (let i = 0; i < bookings.length; i += 32) {
+    const part = bookings.slice(i, i + 32);
+    const response = await http.get("/admin/reservations", loose, {
+      property_id: property,
+      statement_ids: part.map((r) => r.id).join(","),
+    });
+    if (!response.ok) throw new Error("Falha na conferência dos titulares. Tente novamente.");
+    const payload = asFields(response.data.data);
+    // Guia anterior à projeção: usa os demonstrativos individuais, sem
+    // interpretar a lista de reservas como fonte de documentos.
+    if (payload?.["kind"] === undefined && Array.isArray(payload?.["items"]) && payload?.["page"])
+      return new Map<string, unknown>();
+    const batch = holderBatch.safeParse(payload);
+    const invalid = () =>
+      new Error("Vínculo dos titulares mudou. Atualize as reservas antes de continuar.");
+    if (!batch.success || batch.data.items.length !== part.length) throw invalid();
+    for (const item of batch.data.items) {
+      const stay = item.reservation;
+      const booking = part.find((r) => r.id === stay.id);
+      if (
+        !booking ||
+        statements.has(stay.id) ||
+        property !== item.property.id ||
+        booking.checkin_date !== stay.checkin_date ||
+        booking.checkout_date !== stay.checkout_date ||
+        booking.status !== stay.reservation_status
+      )
+        throw invalid();
+      statements.set(stay.id, item);
+    }
+  }
+  return statements;
+}
 
 /** Importa (sem duplicar, por central_reservation_id) as reservas de um imóvel num mês; preserva valores ajustados manualmente. */
 export async function syncProjectMonth(
@@ -144,7 +269,12 @@ export async function syncProjectMonth(
   proj: { id: string; core_property_id: string | null },
   month: string,
   cache?: unknown[],
-  options: { fresh?: boolean } = {},
+  options: {
+    fresh?: boolean;
+    reconcileFinished?: boolean;
+    financeById?: ReadonlyMap<string, unknown>;
+    onlyPending?: boolean;
+  } = {},
 ) {
   const totals = emptySyncTotals();
   if (!proj.core_property_id) throw new Error("Vínculo do imóvel indisponível.");
@@ -160,16 +290,21 @@ export async function syncProjectMonth(
     );
   const auto = cond?.payout_mode === "platform_auto";
   const all: unknown[] =
-    cache ?? (await listAll(http, "reservations", { property_id: proj.core_property_id }));
+    cache ??
+    (await listAll(http, "reservations", {
+      property_id: proj.core_property_id,
+      checkin_from: month + "-01",
+      checkin_to: endOfMonth(month),
+    }));
   validateReservationList(all, proj.core_property_id);
-  const rows = all.filter(
+  const candidates = all.filter(
     (r) =>
       r.property_id === proj.core_property_id &&
       !r.is_block &&
       r.status !== "cancelled" &&
       String(r.checkin_date).startsWith(month),
   );
-  totals.found = rows.length;
+
   // Read all linked rows first: a moved reservation may belong to a settled competence.
   // O limite do servidor pode ser menor do que o solicitado. Um recorte não prova ausência.
   const history = async <T>(
@@ -207,6 +342,20 @@ export async function syncProjectMonth(
         .limit(1001),
     ),
   ]);
+  const known = new Map(existing.map((row) => [row.central_reservation_id, row]));
+  // A recuperação da competência anterior não cria, desloca nem exclui estadias.
+  const rows = options.onlyPending
+    ? candidates.filter((r) => {
+        const saved = known.get(r.id);
+        return (
+          saved?.checkin_date === r.checkin_date &&
+          saved.checkout_date === r.checkout_date &&
+          saved.channel === channelOf(r.channel) &&
+          saved.missing_amounts?.some((k) => k !== CENTRAL_CANCELLED_OR_BLOCKED)
+        );
+      })
+    : candidates;
+  totals.found = rows.length;
   const paidMonths = new Set(transfers.map((t) => t.competence));
   const startedIds = new Set(
     tasks.filter((t) => t.status === "em_andamento").map((t) => t.payout_reservation_id),
@@ -237,9 +386,14 @@ export async function syncProjectMonth(
       ([key, value]) => JSON.stringify(row[key as keyof typeof row]) !== JSON.stringify(value),
     );
     if (!changed) return "unchanged";
+    // Mesmo regravar a mesma data dispara a rotina de limpeza do banco.
+    const changes = { ...patch };
+    delete changes.implementation_id;
+    delete changes.central_reservation_id;
+    if (changes.checkout_date === row.checkout_date) delete changes.checkout_date;
     const { error } = await context.supabase
       .from("payout_reservations")
-      .update({ ...patch, updated_at: new Date().toISOString() })
+      .update({ ...changes, updated_at: new Date().toISOString() })
       .match(rowScope(row))
       .select("id")
       .single();
@@ -250,59 +404,191 @@ export async function syncProjectMonth(
     totals.protected = rows.length;
     return totals;
   }
-  // A lista validada não repete IDs, então só as linhas pré-existentes precisam deste índice.
-  const known = new Map(existing.map((row) => [row.central_reservation_id, row]));
-  // Provider reads run in a three-slot pool; database writes happen afterwards.
-  const readings = await mapSyncPool(rows, async (r) => {
+  // A unicidade global no banco ainda cobre a corrida entre esta checagem e o insert.
+  const missing = rows.filter((r) => !known.has(r.id));
+  const elsewhere = new Set<string>();
+  for (let i = 0; i < missing.length; i += 60) {
+    const links = await history(
+      context.supabase
+        .from("payout_reservations")
+        .select("central_reservation_id", { count: "exact" })
+        .in(
+          "central_reservation_id",
+          missing.slice(i, i + 60).map((r) => r.id),
+        )
+        .limit(1001),
+    );
+    for (const link of links)
+      if (link.central_reservation_id) elsewhere.add(link.central_reservation_id);
+  }
+  for (const r of missing)
+    if (elsewhere.has(r.id)) {
+      totals.failed++;
+      totals.preserved++;
+      totals.issues.push({
+        kind: "write",
+        code: r.reservation_code ?? "Sem código",
+        reason: "Reserva já vinculada no ADM. Confira a troca de imóvel antes de importar.",
+      });
+    }
+  const eligible = rows.filter((r) => !elsewhere.has(r.id));
+  const readable = eligible.filter((r) => {
+    const saved = known.get(r.id);
+    if (!saved) return true;
+    if (paidMonths.has(saved.checkin_date.slice(0, 7))) return false;
+    return (
+      !(doneIds.has(saved.id) || startedIds.has(saved.id)) ||
+      (saved.checkin_date === r.checkin_date &&
+        saved.checkout_date === r.checkout_date &&
+        saved.channel === channelOf(r.channel))
+    );
+  });
+  const needsFinance = readable.filter((r) => {
+    const saved = known.get(r.id);
+    return (
+      !saved ||
+      options.fresh ||
+      isPayoutUnavailable(saved) ||
+      (!hasDirectReceipt(saved) && (!doneIds.has(saved.id) || options.reconcileFinished))
+    );
+  });
+  const financeById =
+    options.financeById ??
+    (needsFinance.length > 1
+      ? await readFinanceWindow(http, month + "-01", endOfMonth(month), proj.core_property_id)
+      : undefined);
+  // Só troca o demonstrativo integral pela projeção de identidade quando já
+  // existe um recebível v1.2 da mesma estadia. Não generalizar ausências.
+  const canBatch = readable.filter((r) => {
+    const detail = asFields(financeById?.get(r.id));
+    return sameReceivable(detail, r) && !!readFinanceContract(detail);
+  });
+  const statements =
+    canBatch.length > 1
+      ? await readHolderBatch(http, proj.core_property_id, canBatch)
+      : new Map<string, unknown>();
+  const statement = (id: string) =>
+    statements.has(id)
+      ? Promise.resolve({ ok: true as const, data: { data: statements.get(id) } })
+      : http.get(`/admin/reservations/${id}/statement`, loose);
+  const readings = await mapSyncPool(eligible, async (r) => {
     const saved = known.get(r.id);
     // Uma reserva movida de competência paga também preserva a identidade histórica.
     if (saved && paidMonths.has(String(saved.checkin_date).slice(0, 7)))
       return { r, protected: true as const, st: null };
-    // A conclusão da limpeza não deve congelar uma pendência temporária do recebível.
-    if (saved && hasProtectedHistory(saved) && !options.fresh && !isPayoutUnavailable(saved))
+    // Conferência manual pode atualizar o financeiro após a limpeza, sem mudar os
+    // dados usados pela rotina ou tocar pagamentos diretos já reconhecidos.
+    const lockedTask = !!saved && (doneIds.has(saved.id) || startedIds.has(saved.id));
+    const movedTask =
+      lockedTask &&
+      saved &&
+      (saved.checkin_date !== r.checkin_date ||
+        saved.checkout_date !== r.checkout_date ||
+        saved.channel !== channelOf(r.channel));
+    if (movedTask) {
+      totals.failed++;
+      totals.issues.push({
+        kind: "write",
+        code: r.reservation_code ?? "Sem código",
+        reason: "Datas ou canal mudaram com rotina em andamento ou concluída. Confira o histórico.",
+      });
+      return { r, protected: true as const, st: null };
+    }
+    if (
+      saved &&
+      (hasDirectReceipt(saved) || (doneIds.has(saved.id) && !options.reconcileFinished)) &&
+      !options.fresh &&
+      !isPayoutUnavailable(saved)
+    )
       return {
         r,
         protected: true as const,
         saved,
-        st: await http.get(`/admin/reservations/${r.id}/statement`, loose),
+        st: await statement(r.id),
       };
     const [st, financeResult] = await Promise.all([
-      http.get(`/admin/reservations/${r.id}/statement`, loose),
-      http.get(`${FINANCE_RECEIVABLE_PATH}/${r.id}`, loose),
+      statement(r.id),
+      financeById?.has(r.id)
+        ? Promise.resolve({ ok: true as const, data: { data: financeById.get(r.id) } })
+        : http.get(`${FINANCE_RECEIVABLE_PATH}/${r.id}`, loose),
     ]);
     return { r, protected: false as const, st, financeResult };
   });
   // As chamadas ao APP podem demorar. Revalidar a competência e a origem das
   // reservas movidas antes da primeira escrita. A transação final ainda cabe ao banco.
   const active = new Set(rows.map((r) => r.id));
-  const inactive = existing.filter(
-    (row) =>
-      row.central_reservation_id &&
-      row.checkin_date.startsWith(month) &&
-      !active.has(row.central_reservation_id),
-  );
+  const inactive = options.onlyPending
+    ? []
+    : existing.filter(
+        (row) =>
+          row.central_reservation_id &&
+          row.checkin_date.startsWith(month) &&
+          !active.has(row.central_reservation_id),
+      );
   // Mesmo um item estornado mantém sua referência histórica. Uma reserva
   // cancelada com histórico precisa de conciliação em vez de exclusão.
-  const adjustedIds = new Set(
-    inactive.length
-      ? (
-          await history<{ reservation_id: string | null }>(
-            (context.supabase as Pick<SupabaseClient, "from">)
-              .from("payout_closing_items")
-              .select("reservation_id", { count: "exact" })
-              .eq("implementation_id", proj.id)
-              .limit(1001),
-          )
-        ).map((ref) => ref.reservation_id)
-      : [],
-  );
+  const adjustedIds = new Set<string>();
+  if (inactive.length) {
+    for (const table of ["payout_closing_items", "payout_receipt_revisions"] as const) {
+      // Para o job o único campo autorizado do histórico de recebimentos é reservation_id.
+      for (let i = 0; i < inactive.length; i += 60) {
+        const references = await history<{ reservation_id: string | null }>(
+          (context.supabase as Pick<SupabaseClient, "from">)
+            .from(table)
+            .select("reservation_id", { count: "exact" })
+            .in(
+              "reservation_id",
+              inactive.slice(i, i + 60).map((r) => r.id),
+            )
+            .limit(1001),
+        );
+        for (const ref of references) if (ref.reservation_id) adjustedIds.add(ref.reservation_id);
+      }
+    }
+  }
+  // A 0114 concede explicitamente ao serviço acesso à tabela para
+  // ler as revisões. Traga só os metadados, sem observações ou valores, e
+  // decida pelo último estado de cada item, inclusive se tiver sido anulado.
+  const readComplements = async () => {
+    const ids = readings.flatMap(({ r, protected: locked }) => {
+      const saved = known.get(r.id);
+      return !locked && saved ? [saved.id] : [];
+    });
+    type Revision = {
+      reservation_id: string | null;
+      item_id: string;
+      revision: number;
+      kind: string;
+      voided: boolean;
+    };
+    const latest = new Map<string, Revision>();
+    for (let i = 0; i < ids.length; i += 60) {
+      const items = await history<Revision>(
+        context.supabase
+          .from("payout_closing_items")
+          .select("reservation_id,item_id,revision,kind,voided", { count: "exact" })
+          .in("reservation_id", ids.slice(i, i + 60))
+          .limit(1001),
+      );
+      for (const item of items)
+        if (item.revision > (latest.get(item.item_id)?.revision ?? 0))
+          latest.set(item.item_id, item);
+    }
+    const linked = new Set<string>();
+    for (const item of latest.values())
+      if (!item.voided && item.reservation_id && ["extension", "extra"].includes(item.kind))
+        linked.add(item.reservation_id);
+    return linked;
+  };
+  let complements = new Set<string>();
   if (inactive.length || readings.some((reading) => reading.st !== null)) {
     const affectedMonths = new Set([month]);
     for (const { r } of readings) {
       const saved = known.get(r.id);
       if (saved) affectedMonths.add(saved.checkin_date.slice(0, 7));
     }
-    const latest = await readTransfers();
+    const [latest, linked] = await Promise.all([readTransfers(), readComplements()]);
+    complements = linked;
     if (latest.some((t) => affectedMonths.has(t.competence) && !paidMonths.has(t.competence)))
       throw new Error(
         "Um repasse foi registrado durante a consulta. Nenhuma reserva foi alterada.",
@@ -370,11 +656,7 @@ export async function syncProjectMonth(
     const has = fin && fin["status"] !== "unavailable";
     // Reimportação do zero: com as duas leituras válidas, nenhum valor anterior é reaproveitado (mantém só o id, para não soltar rotinas e checklists).
     const detail = financeResult.ok ? asFields(financeResult.data.data) : null;
-    const matches =
-      detail?.["reservation_id"] === r.id &&
-      (detail["property_id"] === undefined || detail["property_id"] === proj.core_property_id) &&
-      (detail["property"] === undefined ||
-        asFields(detail["property"])?.["id"] === proj.core_property_id);
+    const matches = sameReceivable(detail, r);
     const readingContract = matches ? readFinanceContract(detail) : null;
     const wasUnavailable = savedRow?.missing_amounts?.includes(RECEIVABLE_UNAVAILABLE);
     // Um 404 não distingue ausência do recebível de falha na rota. Uma resposta
@@ -411,6 +693,16 @@ export async function syncProjectMonth(
     const missing: string[] = [];
     const manual: string[] = savedRow?.manual_amounts ?? [];
     // O STAYO APP é a fonte de quem recebeu: pagamento direto informado define a modalidade da reserva.
+    const unconfirmedFlow =
+      contract &&
+      detail?.["payout_mode"] === "unknown" &&
+      contract.payoutStatus === "not_applicable";
+    if (unconfirmedFlow && savedRow?.payout_flow === "platform_auto") {
+      totals.failed++;
+      totals.preserved++;
+      issue("flow", "O App não confirmou quem recebeu. O repasse direto anterior foi preservado.");
+      continue;
+    }
     const appFlow =
       contract && base["channel"] === "airbnb"
         ? ["confirmed", "pending_confirmation"].includes(contract.payoutStatus ?? "")
@@ -489,15 +781,20 @@ export async function syncProjectMonth(
     if (unavailable) {
       // A linha e seu ID alimentam Agenda, preparação e limpeza. Os valores
       // anteriores (inclusive manuais) permanecem intocados.
-      base["missing_amounts"] = [...(savedRow?.missing_amounts ?? []), RECEIVABLE_UNAVAILABLE];
+      base["missing_amounts"] = [
+        ...new Set([...(savedRow?.missing_amounts ?? []), RECEIVABLE_UNAVAILABLE]),
+      ];
     } else if (contract) {
       missing.push(...contract.markers);
       // Recebível sem bruto/taxa, mas o App já tem o valor real lido do canal: usa esse valor em vez de "Não informado".
-      const obs = asFields(fin?.["channel_observation"]);
+      const obs =
+        asFields(detail?.["channel_observation"]) ?? asFields(fin?.["channel_observation"]);
       let observed = false;
       for (const key of ["gross", "cleaning", "platform_fee"] as const) {
         let v = contract.values[key] ?? null;
-        const o = asFields(obs?.[key]);
+        // O financeiro já inclui enxoval. Uma limpeza isolada do canal
+        // não pode substituir o total ou ser somada outra vez ao armazenado.
+        const o = asFields(obs?.[key === "cleaning" ? "cleaning_and_linen" : key]);
         const observedCents = cents(o);
         if (
           v === null &&
@@ -523,7 +820,7 @@ export async function syncProjectMonth(
       base["missing_amounts"] = missing;
     } else if (malformedContract) {
       // HTTP 200 divergente é inconsistência; nunca recai no legado nem apaga valores existentes.
-      missing.push("inconsistent");
+      missing.push(...new Set([...(savedRow?.missing_amounts ?? []), "inconsistent"]));
       if (!existingRow)
         for (const k of ["gross", "cleaning", "platform_fee", "owner_direct"] as const)
           base[`${k}_cents`] = 0;
@@ -581,13 +878,28 @@ export async function syncProjectMonth(
       Reflect.deleteProperty(base, `${k}_cents`);
       const i = missing.indexOf(k);
       if (i >= 0) missing.splice(i, 1);
+      if (
+        (k === "cleaning" || k === "platform_fee") &&
+        contract &&
+        !contract.inconsistencies.length
+      ) {
+        const flag = missing.indexOf("classify:" + k);
+        if (flag >= 0) missing.splice(flag, 1);
+      }
     }
     // Sem classificação do App, a reserva Airbnb segue pendente de confirmação de quem recebeu.
+    // "not_applicable" também pode significar que o canal não informou a
+    // modalidade. A confirmação por versão é conferida em payout-audit, não
+    // registrada aqui como uma baixa ou um bloqueio persistente.
+    if (unconfirmedFlow)
+      issue("flow", "O App não confirmou quem recebeu. Confira o extrato no fechamento.");
     const flowUnknown = !appFlow && !cond?.payout_mode && base["channel"] === "airbnb";
     if (flowUnknown)
       issue("flow", "STAYO APP ainda não informou quem recebeu; modalidade mantida para revisão.");
     const pendingBase: string[] = base["missing_amounts"] ?? existingRow?.missing_amounts ?? [];
     if (flowUnknown)
+      base["missing_amounts"] = [...new Set([...pendingBase, "payout_flow_pending"])];
+    else if (unconfirmedFlow && savedRow?.missing_amounts?.includes("payout_flow_pending"))
       base["missing_amounts"] = [...new Set([...pendingBase, "payout_flow_pending"])];
     else if (appFlow)
       base["missing_amounts"] = pendingBase.filter((k) => k !== "payout_flow_pending");
@@ -602,6 +914,36 @@ export async function syncProjectMonth(
     )
       totals.preserved++;
     if (savedRow) {
+      // O Guia pode incorporar ao bruto uma prorrogação já lançada por fora.
+      // Não aceitar os dois valores, nem inferir estorno pelo valor ou pela data.
+      if (
+        complements.has(savedRow.id) &&
+        (
+          [
+            "checkin_date",
+            "checkout_date",
+            "channel",
+            "gross_cents",
+            "cleaning_cents",
+            "platform_fee_cents",
+            "owner_direct_cents",
+            "payout_flow",
+          ] as const
+        ).some((key) => base[key] !== undefined && base[key] !== savedRow[key])
+      ) {
+        const review = await updateChanged(savedRow, {
+          missing_amounts: [...new Set([...(savedRow.missing_amounts ?? []), "inconsistent"])],
+        });
+        totals.failed++;
+        totals.preserved++;
+        issue(
+          review === "failed" ? "write" : "finance",
+          review === "failed"
+            ? "Falha ao marcar a divergência. Confira a prorrogação ou o extra antes de fechar."
+            : "Reserva alterada no Guia. Confira se o extra ou a prorrogação já entrou na reserva antes de reimportar.",
+        );
+        continue;
+      }
       const outcome = await updateChanged(savedRow, base);
       if (outcome === "updated") totals.updated++;
       else if (outcome === "failed") {
@@ -692,26 +1034,112 @@ export async function runUpcomingSync(
   today: string,
   months: number,
 ) {
-  const {
-    data: projects,
-    count,
-    error,
-  } = await context.supabase
-    .from("implementation_projects")
-    .select("id,core_property_id,nickname,unit,condominium_name", { count: "exact" })
-    .or("operational_status.eq.operacao,status.eq.ativo")
-    .not("core_property_id", "is", null);
-  if (error || !projects || count !== projects.length)
-    throw new Error("Não foi possível ler todos os imóveis.");
+  const [local, enrolled] = await Promise.all([
+    context.supabase
+      .from("implementation_projects")
+      .select("id,core_property_id,nickname,unit,condominium_name,status,operational_status", {
+        count: "exact",
+      })
+      .not("core_property_id", "is", null),
+    (context.supabase as Pick<SupabaseClient, "from">)
+      .from("payout_sync_enrollments")
+      .select("implementation_id,core_property_id", { count: "exact" })
+      .eq("enabled", true),
+  ]);
+  if (
+    local.error ||
+    !local.data ||
+    local.count !== local.data.length ||
+    enrolled.error ||
+    !enrolled.data ||
+    enrolled.count !== enrolled.data.length
+  )
+    throw new Error("Não foi possível ler todos os imóveis e autorizações da sincronização.");
+  const grants = z
+    .array(z.object({ implementation_id: z.string().uuid(), core_property_id: z.string().uuid() }))
+    .parse(enrolled.data);
+  const projects = local.data.filter(
+    (p) =>
+      canSyncPayoutProject(p.status) &&
+      (p.status === "ativo" ||
+        p.operational_status === "operacao" ||
+        grants.some(
+          (g) => g.implementation_id === p.id && g.core_property_id === p.core_property_id,
+        )),
+  );
   const total = { ...emptySyncTotals(), properties: 0, failedProperties: 0 };
-  for (const proj of projects ?? []) {
+  if (!projects.length) return total;
+  // Até o vencimento, o job também retenta valores pendentes do mês anterior.
+  // Chamadas interativas não ampliam o período solicitado pelo operador.
+  const periods = monthsFrom(today, months);
+  const current = today.slice(0, 7);
+  if (!context.userId && Number(today.slice(8, 10)) <= 10) {
+    const prev = new Date(current + "-01T00:00:00Z");
+    prev.setUTCMonth(prev.getUTCMonth() - 1);
+    periods.unshift(prev.toISOString().slice(0, 7));
+  }
+  const from = periods[0] + "-01";
+  const end = new Date(periods.at(-1) + "-01T00:00:00Z");
+  end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  const to = end.toISOString().slice(0, 10);
+  // Catálogo e reservas compartilhados só durante esta execução. Validação
+  // de paginação e vínculo antes de usar o lote, inclusive no opt-in manual.
+  const [properties, bookings] = await Promise.all([
+    listAll(http, "properties"),
+    listAll(http, "reservations", { checkin_from: from, checkin_to: to }),
+  ]);
+  const propertyById = new Map(properties.map((p) => [p.id, p]));
+  const byProperty = new Map<string, unknown[]>();
+  for (const item of bookings) {
+    const property = z.string().uuid().parse(item["property_id"]);
+    const group = byProperty.get(property) ?? [];
+    group.push(item);
+    byProperty.set(property, group);
+  }
+  // Uma carga financeira paginada por janela. Para uma janela com
+  // vários meses, conferir também os vínculos locais antes de pular um mês
+  // sem movimento. Assim um cancelamento não desaparece por ausência.
+  const [financeById, localKeys] = await Promise.all([
+    readFinanceWindow(http, from, to),
+    periods.length > 1
+      ? readPortfolioPages((start, end) =>
+          context.supabase
+            .from("payout_reservations")
+            .select("id,implementation_id,checkin_date", { count: "exact" })
+            .gte("checkin_date", from)
+            .lte("checkin_date", to)
+            .order("id")
+            .range(start, end),
+        )
+      : Promise.resolve([]),
+  ]);
+  const hasLocal = new Set(
+    localKeys.map((r) => r.implementation_id + ":" + r.checkin_date.slice(0, 7)),
+  );
+  for (const proj of projects) {
     try {
-      if (!proj.core_property_id) throw new Error("Vínculo do imóvel indisponível.");
-      await checkPayoutLink(http, proj);
-      const all = await listAll(http, "reservations", { property_id: proj.core_property_id });
-      for (const month of monthsFrom(today, months)) {
-        const r = await syncProjectMonth(context, http, proj, month, all);
-        addSyncTotals(total, r);
+      if (
+        !proj.core_property_id ||
+        !payoutLinkMatches(proj, propertyById.get(proj.core_property_id))
+      )
+        throw new Error("Vínculo do imóvel divergente.");
+      const all = byProperty.get(proj.core_property_id) ?? [];
+      validateReservationList(all, proj.core_property_id);
+      if (all.some((r) => r.checkin_date < from || r.checkin_date > to))
+        throw new Error("Reserva fora da competência.");
+      for (const month of periods) {
+        const onlyPending = month < current;
+        if (
+          periods.length > 1 &&
+          !hasLocal.has(proj.id + ":" + month) &&
+          (onlyPending || !all.some((r) => r.checkin_date.startsWith(month)))
+        )
+          continue;
+        const result = await syncProjectMonth(context, http, proj, month, all, {
+          financeById,
+          onlyPending,
+        });
+        addSyncTotals(total, result);
       }
       total.properties++;
     } catch {

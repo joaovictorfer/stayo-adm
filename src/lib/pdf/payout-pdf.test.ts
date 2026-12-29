@@ -309,3 +309,72 @@ describe("PDF mensal de repasse", () => {
     expect(result.statement.balance).toBe(176000);
   });
 });
+
+describe("parcela já recebida pelo proprietário", () => {
+  const mixed = {
+    ...reservation,
+    channel: "airbnb",
+    central_reservation_id: "11111111-1111-4111-8111-111111111111",
+    notes: "[finance-contract:finance-v1.2.0-2026-12-08]",
+    closing_received_cents: 65000,
+  };
+  it("mantém cota, recebimento automático, complemento e baixa sem duplicação", () => {
+    const result = payoutPdfBalance({
+      ...input,
+      reservations: [
+        mixed,
+        {
+          ...reservation,
+          payout_flow: "platform_auto",
+          channel: "booking",
+          owner_direct_cents: 176000,
+          checkin_date: "2026-10-02",
+          checkout_date: "2026-10-04",
+        },
+      ],
+      transfers: [
+        { competence: "2026-10", amount_cents: 10000, paid_on: "2026-11-02", method: "pix" },
+      ],
+    });
+    expect(result).toMatchObject({
+      totalOwner: 352000,
+      autoConfirmed: 176000,
+      airbnbReceived: 65000,
+      otherDirectReceived: 176000,
+      totalReceived: 251000,
+      closingAmount: 111000,
+      statement: { balance: 101000 },
+    });
+    const stale = { ...input, reservations: [{ ...mixed, closing_receipt_stale: true }] };
+    expect(payoutPdfReadiness(stale)).toBe(false);
+    expect(payoutPdfBalance(stale).totalReceived).toBeNull();
+  });
+  it("gera os três PDFs com a mesma dedução e legenda de saldo", async () => {
+    const { payoutReceiptLabel } = await import("./payout-pdf");
+    const { generateAnnualPayoutPdf } = await import("./payout-annual-pdf");
+    const { generateConsolidatedPayoutPdf } = await import("./payout-consolidated-pdf");
+    const x = { ...input, reservations: [mixed] };
+    expect(payoutReceiptLabel(mixed, 20)).toMatch(/650,00.*1\.110,00/);
+    const pdfs = await Promise.all([
+      generatePayoutPdf(x),
+      generateAnnualPayoutPdf({ ...x, year: 2026, includeFuture: false, lastClosed: "2026-12" }),
+      generateConsolidatedPayoutPdf({
+        competence: input.competence,
+        palette: input.palette,
+        edits: {},
+        properties: [
+          {
+            id: "p",
+            name: "Teste",
+            code: "P",
+            adminFeePercent: 20,
+            reservations: [{ ...mixed, id: "r" }],
+            expenses: [],
+            transfers: [],
+          },
+        ],
+      }),
+    ]);
+    for (const pdf of pdfs) expect(pdf.byteLength).toBeGreaterThan(1000);
+  });
+});

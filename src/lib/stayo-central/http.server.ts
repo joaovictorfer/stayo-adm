@@ -45,7 +45,7 @@ export function createCentralHttp(options: HttpOptions) {
     if ((options.baseUrl ?? CENTRAL_BASE_URL) !== CENTRAL_BASE_URL)
       return failure("invalid_origin");
     if (
-      !/^\/(health|system\/whoami|admin\/(properties|owners|reservations)(\/[0-9a-f-]{36})?|admin\/reservations\/[0-9a-f-]{36}\/(checkin|statement)|finance\/receivables\/[0-9a-f-]{36})$/.test(
+      !/^\/(health|system\/whoami|admin\/(properties|owners|reservations)(\/[0-9a-f-]{36})?|admin\/reservations\/[0-9a-f-]{36}\/(checkin|statement)|finance\/receivables(?:\/[0-9a-f-]{36})?)$/.test(
         path,
       )
     )

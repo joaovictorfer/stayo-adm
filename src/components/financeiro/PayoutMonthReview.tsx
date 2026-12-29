@@ -1,3 +1,5 @@
+import { PayoutReceiptEditor, type ReceiptChoice } from "./PayoutReceiptEditor";
+import type { PropertyAudit } from "@/lib/payout-audit";
 import { ChevronDown, CircleAlert, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PayoutItemEditor } from "./PayoutItemEditor";
@@ -58,6 +60,8 @@ function Item({
 
 function Reservation({
   row: r,
+  choice,
+  unknown,
   percent,
   projectId,
   month,
@@ -66,6 +70,8 @@ function Reservation({
   onSaved,
 }: {
   row: ReservationRow;
+  choice: ReceiptChoice | undefined;
+  unknown: boolean;
   percent: number | null;
   projectId: string;
   month: string;
@@ -92,13 +98,19 @@ function Reservation({
   const value = (key: string, cents: number) => (missing.includes(key) ? null : cents);
   const identity = hasPendingIdentity(r);
   const code = r.reservation_code || "Sem código";
-  const receipt = missing.includes("payout_flow_pending")
-    ? "Fluxo a conferir"
-    : direct
-      ? split.directConfirmed
-        ? "Pago pela plataforma"
-        : "Pagamento a conferir"
-      : "Via Stayo";
+  const outside = r.closing_received_cents;
+  const receipt =
+    unknown || r.closing_receipt_stale || missing.includes("payout_flow_pending")
+      ? "Fluxo a conferir"
+      : direct
+        ? split.directConfirmed
+          ? "Pago pela plataforma"
+          : "Pagamento a conferir"
+        : outside && outside > 0
+          ? outside === split.owner
+            ? "Pago pela plataforma"
+            : "Repasse parcial"
+          : "Via Stayo";
   const tags = [
     ...Object.keys(fields)
       .filter((k) => missing.includes(k))
@@ -193,6 +205,16 @@ function Reservation({
             value={split.owner}
             strong
           />
+          {!direct && outside != null && !r.closing_receipt_stale && (
+            <>
+              <Item label="Recebido direto pelo proprietário" value={-outside} />
+              <Item
+                label="Falta a Stayo repassar"
+                value={split.owner == null || outside > split.owner ? null : split.owner - outside}
+                strong
+              />
+            </>
+          )}
           {direct && (
             <Item
               label={"Recebimento direto" + source("owner_direct")}
@@ -213,6 +235,15 @@ function Reservation({
           <p className="pr-caption">
             Confira no Guia se nome e documento pertencem ao mesmo titular.
           </p>
+        )}
+        {!locked && choice && (
+          <PayoutReceiptEditor
+            key={[choice.id, choice.updated_at, choice.revision, choice.limit].join("-")}
+            choice={choice}
+            implementationId={projectId}
+            month={month}
+            onSaved={onSaved}
+          />
         )}
         {!locked && (
           <div className="pr-edit mt-3 flex flex-wrap items-center gap-2">
@@ -249,6 +280,9 @@ export function PayoutMonthReview({
   rows,
   percent,
   closing,
+  audit,
+  sourcePending = false,
+  withhold = false,
   projectId,
   month,
   locked,
@@ -258,6 +292,9 @@ export function PayoutMonthReview({
   rows: ReservationRow[];
   percent: number | null;
   closing: Closing;
+  audit?: PropertyAudit | undefined;
+  sourcePending?: boolean;
+  withhold?: boolean;
   projectId: string;
   month: string;
   locked: boolean;
@@ -265,12 +302,16 @@ export function PayoutMonthReview({
   onSaved: () => void;
 }) {
   const s = closing.statement;
-  const review = reviewMonth(rows, percent);
+  const calculated = reviewMonth(rows, percent);
+  const review = withhold
+    ? { ...calculated, unavailable: true, net: null, stayo: null, owner: null, directPending: true }
+    : calculated;
   const rate = payoutDisplayRate(rows, percent);
   const active = rows.filter((r) => !isStatementExcluded(r));
   const simulations = active.filter((r) => reviewSplit(r, percent).scenario).length;
   const identityRows = active.filter((r) => hasPendingIdentity(r));
   const onlyIdentity =
+    !sourcePending &&
     identityRows.length > 0 &&
     !review.unavailable &&
     !review.scenario &&
@@ -282,16 +323,18 @@ export function PayoutMonthReview({
         identityRows.some((r) => (r.reservation_code || "Sem código") === p.code),
     );
   const stays = countStays(active);
-  const pending = !s.isFinalBalance || review.unavailable || review.directPending;
+  const pending = sourcePending || !s.isFinalBalance || review.unavailable || review.directPending;
   const title = review.unavailable
     ? "Saldo do mês"
-    : s.balance < 0
-      ? "A compensar"
-      : s.balance === 0
-        ? "Saldo do mês"
-        : pending && !onlyIdentity
-          ? "Repasse estimado"
-          : "A repassar";
+    : sourcePending
+      ? "Saldo estimado"
+      : s.balance < 0
+        ? "A compensar"
+        : s.balance === 0
+          ? "Saldo do mês"
+          : pending && !onlyIdentity
+            ? "Repasse estimado"
+            : "A repassar";
   return (
     <div className="pr-review">
       <section className="pr-summary" aria-label="Resumo do mês">
@@ -356,15 +399,25 @@ export function PayoutMonthReview({
                 value={review.unavailable ? null : -s.autoOwnerCalculated}
               />
             )}
+            {s.receivedOutside > 0 && (
+              <Item
+                label="Já recebido pela plataforma nas reservas com repasse da Stayo"
+                value={-s.receivedOutside}
+              />
+            )}
             <Item label="Despesas do proprietário" value={-s.expenseTotal} />
             <Item label="Já repassado pela Stayo" value={-s.transferred} />
             <Item label={title} value={review.unavailable ? null : Math.abs(s.balance)} strong />
           </dl>
-          {s.autoCount > 0 && (
+          {(s.autoCount > 0 || s.receivedOutside > 0) && (
             <dl className="mt-3">
               <Item
                 label="Pago pela plataforma"
-                value={review.directPending ? null : closing.autoConfirmed}
+                value={
+                  review.directPending || closing.autoConfirmed == null
+                    ? null
+                    : closing.autoConfirmed + s.receivedOutside
+                }
               />
               <Item
                 label="Direto sem comprovação"
@@ -395,6 +448,13 @@ export function PayoutMonthReview({
         {active.map((r) => (
           <Reservation
             key={r.id}
+            choice={audit?.receipts?.find(
+              (c) =>
+                c.id === r.id &&
+                c.updated_at === (r as { updated_at?: string }).updated_at &&
+                c.revision === (r.closing_receipt_revision ?? 0),
+            )}
+            unknown={!!audit?.unknownIds?.includes(r.id)}
             projectId={projectId}
             month={month}
             row={r}
@@ -405,6 +465,47 @@ export function PayoutMonthReview({
           />
         ))}
         {!active.length && <p className="pr-caption">Nenhuma reserva incluída neste mês.</p>}
+        {!!audit?.cancellations?.length && (
+          <details className="pr-breakdown">
+            <summary>
+              Cancelamentos do Guia ({audit.cancellations.length})
+              <ChevronDown size={16} aria-hidden />
+            </summary>
+            <p className="pr-caption">
+              A hospedagem cancelada fica fora da soma. Confira no extrato se houve multa.
+            </p>
+            <ul className="divide-y">
+              {audit.cancellations.map((item, index) => (
+                <li
+                  key={item.code + item.arrival + index}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+                >
+                  <span>
+                    <strong>{item.code}</strong> · {date(item.arrival, false)} a{" "}
+                    {date(item.departure, !item.departure.startsWith(month.slice(0, 4)))}
+                  </span>
+                  {item.state === "available" && !locked ? (
+                    <PayoutItemEditor
+                      projectId={projectId}
+                      month={month}
+                      cancellation={item}
+                      fee={percent}
+                      onSaved={onSaved}
+                    />
+                  ) : (
+                    <span className="pr-caption">
+                      {item.state === "recorded"
+                        ? "Taxa lançada"
+                        : item.state === "conflict"
+                          ? "Conferir origem"
+                          : "Conferir histórico"}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {!onlyIdentity && s.pendingRecords.length > 0 && (
           <details className="pr-breakdown pr-issues">
             <summary>

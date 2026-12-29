@@ -65,6 +65,7 @@ async function sync(titular: Record<string, unknown>, existing = true, statement
                   id: projectId,
                   core_property_id: propertyId,
                   nickname: "Casa teste",
+                  status: "ativo",
                   unit: null,
                   condominium_name: null,
                 },
@@ -92,7 +93,10 @@ async function sync(titular: Record<string, unknown>, existing = true, statement
       return {
         ...writes,
         delete: deleteRow,
-        select: () => ({ eq: () => ({ limit: async () => ({ data: rows, count: rows.length }) }) }),
+        select: () => ({
+          in: () => ({ limit: async () => ({ data: [], count: 0, error: null }) }),
+          eq: () => ({ limit: async () => ({ data: rows, count: rows.length }) }),
+        }),
       };
     },
   };

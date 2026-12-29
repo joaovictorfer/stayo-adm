@@ -10,6 +10,7 @@ import {
   payoutDeclarations,
   payoutPdfCpf,
   payoutRowLabel,
+  payoutReceiptLabel,
   payoutPdfDocument,
   payoutPdfSplit,
   type PayoutPdfReservation,
@@ -253,22 +254,28 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
   );
   const displayRate = payoutDisplayRate(included, input.adminFeePercent);
   const amounts = payoutPresentation(included, input.adminFeePercent);
+  const deduction = input.assets ? "(−)" : "(-)";
   const rows: [string, number | null, boolean?][] = [
     ["Reservas no período", -1],
     ["Valor líquido de hospedagem das reservas", amounts.net, true],
     [`Parte STAYO (${payoutRateLabel(displayRate)}) · calculada`, amounts.stayo],
     [`Parte do proprietário (${payoutRateLabel(displayRate, true)}) · calculada`, amounts.owner],
     [
-      "Recebido pelo proprietário diretamente na plataforma · confirmado",
+      deduction + " Recebido pelo proprietário via plataforma · confirmado",
       amounts.ownerDirectConfirmed,
       true,
     ],
-    ["(−) Despesas cobradas do proprietário", -T.expenseTotal],
-    ["(−) Repasses realizados pela STAYO", -T.transferred],
+    [deduction + " Despesas cobradas do proprietário", T.expenseTotal],
+    [deduction + " Repasses realizados pela STAYO", T.transferred],
     [
       `${annual.isFinalBalance ? "" : "Preliminar · "}${T.balance < 0 ? "Saldo residual a compensar" : "Saldo residual a repassar"}`,
       payoutHasUnresolvedFlow(included) ||
-      annual.months.some((m) => m.statement.missingFeeCount || m.statement.unavailableCount)
+      annual.months.some(
+        (m) =>
+          m.statement.missingFeeCount ||
+          m.statement.unavailableCount ||
+          m.statement.invalidReceiptCount,
+      )
         ? null
         : Math.abs(T.balance),
       true,
@@ -280,7 +287,7 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
     if (strong) rect(M, y, CW, 24, C.soft);
     text(l, M + 10, y + 7, 9.5, font, strong ? C.navy : C.ink, CW - 150);
     rightAt(
-      v === -1 ? String(T.reservationCount) : money(v),
+      l === "Reservas no período" ? String(T.reservationCount) : money(v),
       W - M - 10,
       y + 7,
       10,
@@ -304,7 +311,7 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
     { l: "Líquido", e: M + 260 },
     { l: "STAYO¹", e: M + 350 },
     { l: "Proprietário¹", e: M + 430 },
-    { l: "Repassado", e: W - M - 6 },
+    { l: "Repasses STAYO", e: W - M - 6 },
   ];
   const monthHeader = () => {
     rect(M, y, CW, 20, C.navy);
@@ -318,7 +325,9 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
   space(22);
   monthHeader();
   for (const m of annual.months) {
-    if (y + 20 > H - 65) {
+    const showReceipts = m.statement.receivedOutside > 0 || m.statement.invalidReceiptCount > 0;
+    const rowHeight = showReceipts ? 36 : 20;
+    if (y + rowHeight > H - 65) {
       newPage();
       monthHeader();
     }
@@ -339,19 +348,39 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
     vals.forEach((v, i) =>
       rightAt(v, cols[i + 1]!.e!, y + 5, 8.5, body, m.forecast ? C.muted : C.ink),
     );
+    if (showReceipts) {
+      const unavailable =
+        monthAmounts.ownerDirectConfirmed === null ||
+        s.invalidReceiptCount ||
+        s.unavailableCount ||
+        s.missingFeeCount;
+      text(
+        "Recebido via plataforma " +
+          money(monthAmounts.ownerDirectConfirmed) +
+          " · " +
+          (s.balance < 0 ? "Saldo a compensar " : "Saldo a repassar ") +
+          (unavailable ? "A conferir" : money(Math.abs(s.balance))),
+        M + 6,
+        y + 20,
+        8,
+        body,
+        C.navy,
+        CW - 12,
+      );
+    }
     page.drawLine({
-      start: { x: M, y: H - y - 20 },
-      end: { x: W - M, y: H - y - 20 },
+      start: { x: M, y: H - y - rowHeight },
+      end: { x: W - M, y: H - y - rowHeight },
       thickness: 0.4,
       color: C.border,
     });
-    y += 20;
+    y += rowHeight;
   }
   y += 6;
   space(32);
   y +=
     text(
-      "¹ Participações calculadas sobre a hospedagem líquida; não comprovam pagamento. No Airbnb com divisão direta, cada parte é transferida pela plataforma ao respectivo recebedor.",
+      "¹ Participações calculadas sobre a hospedagem líquida. Os valores recebidos diretamente via plataforma são informados à parte dos repasses feitos pela STAYO.",
       M,
       y,
       8,
@@ -424,10 +453,12 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
           ? money(split.owner)
           : `${100 - split.pct}% · ${money(split.owner)}`,
     ];
-    const h =
+    const receipt = payoutReceiptLabel(r, pct);
+    const rowHeight =
       Math.max(
         ...vals.map((v, k) => wrap(v, 8, k === 0 || k >= 4 ? heading : body, rc[k]!.w).length * 12),
       ) + 10;
+    const h = rowHeight + (receipt ? wrap(receipt, 8, body, CW - 16).length * 12 + 5 : 0);
     if (comp !== current) {
       current = comp;
       space(60 + h);
@@ -442,6 +473,7 @@ export async function generateAnnualPayoutPdf(input: AnnualPdfInput): Promise<Ui
     vals.forEach((v, k) =>
       cell(v, rc[k]!, y + 5, 8, k === 0 || k >= 4 ? heading : body, k === 6 ? C.cobalt : C.ink),
     );
+    if (receipt) text(receipt, M + 6, y + rowHeight, 8, body, C.navy, CW - 16);
     y += h;
   });
   y += 14;

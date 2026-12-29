@@ -11,6 +11,10 @@ export type PayoutFlow = "platform_auto" | "stayo";
 export interface StatementReservation {
   closing_kind?: "extension" | "extra" | "cancellation" | "no_show" | "note" | null;
   closing_note?: string | null;
+  /** Declaração do fechamento. Ausência não equivale à confirmação de zero. */
+  closing_received_cents?: number | null;
+  closing_receipt_revision?: number | null;
+  closing_receipt_stale?: boolean | null;
   payout_flow: PayoutFlow;
   checkin_date: string;
   gross_cents: number;
@@ -83,6 +87,31 @@ export function reservationSplit(r: StatementReservation, fallbackPercent: numbe
   const stayo = administrationCents(base, pct);
   return { base, stayo, owner: base - stayo, pct, fee };
 }
+
+/** Só a parcela declarada de uma reserva administrada pode reduzir a obrigação da STAYO.
+ * O repasse automático tem evidência própria e nunca entra novamente como dedução. */
+export function closingReceivedCents(
+  r: StatementReservation,
+  fallbackPercent: number | null,
+): number | null {
+  if (r.closing_receipt_stale) return null;
+  const amount = r.closing_received_cents;
+  if (amount == null) return 0;
+  if (
+    r.payout_flow !== "stayo" ||
+    !r.central_reservation_id ||
+    isClosingItem(r) ||
+    isStatementExcluded(r) ||
+    r.owner_direct_cents !== 0 ||
+    !Number.isSafeInteger(amount) ||
+    amount < 0 ||
+    r.missing_amounts?.some((key) => key !== IDENTITY_PENDING)
+  )
+    return null;
+  const { owner } = reservationSplit(r, fallbackPercent);
+  return owner !== null && Number.isSafeInteger(owner) && amount <= owner ? amount : null;
+}
+
 const REASONS: Record<string, string> = {
   gross: "valor bruto não informado",
   cleaning: "limpeza não informada",
@@ -126,6 +155,12 @@ export function statementPendingRecords(
     }
     if (isStatementExcluded(r)) return;
     const reasons: string[] = [];
+    if (r.closing_receipt_stale)
+      reasons.push("reserva alterada após a confirmação, confira novamente o valor já recebido");
+    else if (fee !== undefined && closingReceivedCents(r, fee) === null)
+      reasons.push(
+        "recebimento declarado incompatível com a reserva ou com a parte do proprietário",
+      );
     if (fee !== undefined && reservationAdminPercent(r, fee) === null)
       reasons.push("taxa de administração a confirmar");
     if (
@@ -215,6 +250,10 @@ export function computeStatement(
   /** Administração calculada por reserva (diárias líquidas × %) para o relatório fechar coluna a coluna. */
   const adminFee = sum(stayo, (r) => sp(r).stayo ?? 0);
   const ownerShare = sum(stayo, (r) => sp(r).owner ?? 0);
+  const receivedOutside = sum(stayo, (r) => closingReceivedCents(r, adminFeePercent) ?? 0);
+  const invalidReceiptCount = inMonth.filter(
+    (r) => closingReceivedCents(r, adminFeePercent) === null,
+  ).length;
   const expenseTotal = sum(
     expenses.filter((e) => e.charged_to_owner && competenceOf(e.occurred_on) === competence),
     (e) => e.amount_cents,
@@ -223,7 +262,7 @@ export function computeStatement(
     transfers.filter((t) => t.competence === competence),
     (t) => t.amount_cents,
   );
-  const balance = ownerShare - expenseTotal - transferred;
+  const balance = ownerShare - receivedOutside - expenseTotal - transferred;
   const hasUnknown = (r: StatementReservation) =>
     ["gross", "cleaning", "platform_fee", "owner_direct"].some((k) =>
       r.missing_amounts?.includes(k),
@@ -255,6 +294,7 @@ export function computeStatement(
     legacyCount === 0;
   return {
     unavailableCount,
+    invalidReceiptCount,
     missingFeeCount,
     incompleteCount,
     autoIncompleteCount,
@@ -279,6 +319,7 @@ export function computeStatement(
     cleaning,
     adminFee,
     ownerShare,
+    receivedOutside,
     expenseTotal,
     transferred,
     balance,
@@ -359,6 +400,7 @@ export function computeAnnualStatement(
       cleaning: t((s) => s.cleaning),
       adminFee: t((s) => s.adminFee),
       ownerShare: t((s) => s.ownerShare),
+      receivedOutside: t((s) => s.receivedOutside),
       expenseTotal: t((s) => s.expenseTotal),
       transferred: t((s) => s.transferred),
       balance: t((s) => s.balance),

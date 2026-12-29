@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+const { readMonthlyAudit } = vi.hoisted(() => ({ readMonthlyAudit: vi.fn() }));
+vi.mock("./stayo-central/payout-audit.server", () => ({ readMonthlyAudit }));
 vi.mock("@tanstack/react-start", () => ({
   createServerFn: () => {
     const builder = {
@@ -26,6 +28,8 @@ vi.mock("./pdf/payout-receipt-pdf", () => ({ validateReceiptDocument: vi.fn() })
 
 import { preparePayoutPayment, finalizePayoutPayment } from "./payout-payment.functions";
 import { writeFinanceContractMarker } from "./finance-contract-version";
+import { checkPayoutLink } from "./stayo-central/sync.server";
+import { validateReceiptDocument } from "./pdf/payout-receipt-pdf";
 
 const implementationId = "11111111-1111-4111-8111-111111111111";
 const requestId = "44444444-4444-4444-8444-444444444444";
@@ -111,7 +115,9 @@ describe("bloqueio no servidor antes de preparar ou confirmar Pix", () => {
 
 describe("validação independente da taxa para Pix", () => {
   const prepare = preparePayoutPayment as unknown as (input: unknown) => Promise<unknown>;
+  const finalize = finalizePayoutPayment as unknown as (input: unknown) => Promise<unknown>;
   const data = { implementationId, competence: "2026-10" };
+  const ready = { implementationId, state: "ready", balance: 80000 };
   function db(fee: number | null, snapshot = financialContext(), amount = 80000) {
     const rpc = vi.fn(async (name: string) => {
       if (name === "has_admin_role") return { data: true, error: null };
@@ -168,22 +174,74 @@ describe("validação independente da taxa para Pix", () => {
   });
 
   it("recusa valor divergente retornado pela preparação", async () => {
+    readMonthlyAudit.mockResolvedValueOnce([ready]);
     const supabase = db(20, financialContext(), 75000);
     await expect(prepare({ data, context: { supabase } })).rejects.toThrow("mudou");
   });
 
   it("mantém o Pix com taxa confirmada e não devolve reservas internas", async () => {
+    readMonthlyAudit.mockResolvedValueOnce([{ ...ready, balance: 75000 }]);
     const supabase = db(25, { ...financialContext(), fee: 25 }, 75000);
     const result = await prepare({ data, context: { supabase } });
+    expect(readMonthlyAudit).toHaveBeenCalledWith(supabase, data.competence);
     expect(result).toMatchObject({ code: "pix-simulado", request: { amount_cents: 75000 } });
     expect(result).not.toHaveProperty("request.snapshot.reservations");
+  });
+
+  it.each([
+    { label: "ficha ausente", items: [] },
+    { label: "outro imóvel", items: [{ ...ready, implementationId: requestId }] },
+    { label: "duplicidade", items: [ready, ready] },
+    { label: "pendência", items: [{ ...ready, state: "review" }] },
+  ])("bloqueia a preparação por $label na conferência", async ({ items }) => {
+    const supabase = db(20);
+    readMonthlyAudit.mockResolvedValueOnce(items);
+    await expect(prepare({ data, context: { supabase } })).rejects.toThrow("pendências");
+    expect(supabase.rpc).not.toHaveBeenCalledWith("admin_prepare_payout", expect.anything());
+  });
+
+  it("não prepara o Pix ao divergir um centavo na conferência", async () => {
+    const supabase = db(20);
+    readMonthlyAudit.mockResolvedValueOnce([{ ...ready, balance: 80001 }]);
+    await expect(prepare({ data, context: { supabase } })).rejects.toThrow("saldo diverge");
+    expect(supabase.rpc).not.toHaveBeenCalledWith("admin_prepare_payout", expect.anything());
+  });
+
+  it("oculta detalhes da falha de leitura e não prepara o Pix", async () => {
+    const supabase = db(20);
+    readMonthlyAudit.mockRejectedValueOnce(new Error("detalhes internos"));
+    await expect(prepare({ data, context: { supabase } })).rejects.toThrow(
+      /^Não foi possível conferir o mês no ADM e no Guia\. Tente novamente\.$/,
+    );
+    expect(supabase.rpc).not.toHaveBeenCalledWith("admin_prepare_payout", expect.anything());
+  });
+
+  it("refaz a conferência após validar o vínculo e barra a baixa se o mês mudou", async () => {
+    const supabase = db(20);
+    const context = { supabase, userId: "admin" };
+    vi.clearAllMocks();
+    readMonthlyAudit
+      .mockResolvedValueOnce([ready])
+      .mockResolvedValueOnce([{ ...ready, balance: 79999 }]);
+    await prepare({ data, context });
+    const file = { arrayBuffer: vi.fn() };
+    await expect(finalize({ data: { requestId, amount: 80000, file }, context })).rejects.toThrow(
+      "saldo diverge",
+    );
+    expect(readMonthlyAudit).toHaveBeenCalledTimes(2);
+    expect(readMonthlyAudit).toHaveBeenLastCalledWith(supabase, data.competence);
+    expect(vi.mocked(checkPayoutLink).mock.invocationCallOrder[1]).toBeLessThan(
+      readMonthlyAudit.mock.invocationCallOrder[1]!,
+    );
+    expect(file.arrayBuffer).not.toHaveBeenCalled();
+    expect(validateReceiptDocument).not.toHaveBeenCalled();
+    expect(supabase.rpc).not.toHaveBeenCalledWith("admin_finalize_payout", expect.anything());
   });
 
   it("reconfere a ficha antes de anexar o comprovante de uma solicitação antiga", async () => {
     const supabase = db(null);
     const form = new FormData();
     form.set("requestId", requestId);
-    const finalize = finalizePayoutPayment as unknown as (input: unknown) => Promise<unknown>;
     await expect(finalize({ data: form, context: { supabase, userId: "admin" } })).rejects.toThrow(
       "taxa de administração",
     );
