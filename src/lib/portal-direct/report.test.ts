@@ -69,11 +69,12 @@ it("apresenta centavos publicados sem recalcular, sem bruto inventado nem dados 
   const content = await readText(pdf);
   expect(content).toContain("10/2026");
   expect(content).toContain("30/11/2026");
-  expect(content).toContain("Valor líquido da hospedagem\nR$ 2.200,01");
+  expect(content).toContain("Total do proprietário nas reservas\nR$ 1.760,01");
   expect(content).toContain("Despesas do proprietário\nR$ 3,09");
-  expect(content).toContain("Repasses registrados pela STAYO\nR$ 700,00");
+  expect(content).toContain("Já repassado pela Stayo\nR$ 700,00");
   expect(content).toContain("Saldo a repassar\nR$ 1.056,92");
   expect(content).not.toMatch(/NUNCA|12345678901|CPF|bruto|2\.450,01|^11\/2026$/m);
+  expect(content).not.toMatch(/limpeza|enxoval|250,00|2\.200,01|Airbnb/i);
   expect(content).not.toContain(id);
   expect(content).not.toContain(month.reservations[0]!.id);
   const changed = {
@@ -90,6 +91,29 @@ it("apresenta centavos publicados sem recalcular, sem bruto inventado nem dados 
     ],
   };
   expect(await renderPublishedMonth(changed, id, code, period)).toEqual(pdf);
+});
+
+it("mostra os recebimentos publicados sem atribuir o saldo de outros canais ao Airbnb", async () => {
+  // O portal lê apenas estes escalares, sem a lista de reservas.
+  const totals = {
+    competence: period,
+    total: 100000,
+    ownerTotal: 74800,
+    airbnbReceived: 41000,
+    expenses: 0,
+    transferred: 10000,
+    closingAmount: 30000,
+    balance: 20000,
+  };
+  const content = await readText(
+    await renderPublishedMonth({ ...snapshot, months: [totals] }, id, code, period),
+  );
+  expect(content).toContain("Total do proprietário nas reservas\nR$ 748,00");
+  expect(content).toContain("Já recebido via Airbnb\nR$ 410,00");
+  expect(content).toContain("Saldo antes dos repasses da Stayo\nR$ 300,00");
+  expect(content).toContain("Já repassado pela Stayo\nR$ 100,00");
+  expect(content).toContain("Saldo a repassar\nR$ 200,00");
+  expect(content).not.toMatch(/limpeza|enxoval|252,00|448,00|%|Despesas/i);
 });
 
 it("respeita um saldo a compensar e mantém um zero legítimo no mês escolhido", async () => {

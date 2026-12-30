@@ -90,15 +90,17 @@ export async function renderPublishedMonth(
   const month = report?.months.get(competence);
   if (!report || !month) throw new Error("Relatório indisponível.");
 
-  // A publicação só contém a base líquida de hospedagem, sem o bruto original.
-  const rows: [string, number][] = [
-    ["Valor líquido da hospedagem", month.total],
-    ["Total do proprietário nas reservas", month.ownerTotal],
-    ["Recebimento direto via Airbnb", month.airbnbReceived],
-    ["Despesas do proprietário", month.expenses],
-    ["Valor apurado antes dos repasses", month.closingAmount],
-    ["Repasses registrados pela STAYO", month.transferred],
-  ];
+  // O recorte do portal contém totais publicados. ownerTotal inclui recebimentos
+  // automáticos reais. A diferença para total não é a comissão contratual.
+  const rows: [string, number][] = [["Total do proprietário nas reservas", month.ownerTotal]];
+  if (month.airbnbReceived) rows.push(["Já recebido via Airbnb", month.airbnbReceived]);
+  if (month.expenses) rows.push(["Despesas do proprietário", month.expenses]);
+  // Outras plataformas podem estar incluídas no saldo, sem discriminação publicada.
+  // Preserve o subtotal original nesses casos sem atribuir a diferença ao Airbnb.
+  const otherReceipts =
+    month.ownerTotal - month.airbnbReceived - month.expenses !== month.closingAmount;
+  if (otherReceipts) rows.push(["Saldo antes dos repasses da Stayo", month.closingAmount]);
+  rows.push(["Já repassado pela Stayo", month.transferred]);
   const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
   const doc = await PDFDocument.create({ updateMetadata: false });
   doc.setTitle("Resumo mensal de repasse");
@@ -109,23 +111,21 @@ export async function renderPublishedMonth(
   const green = rgb(0.14, 0.3, 0.28);
   const light = rgb(0.91, 0.95, 0.94);
   const muted = rgb(0.3, 0.38, 0.42);
-  const white = rgb(1, 1, 1);
   const left = 44;
   const width = page.getWidth() - 2 * left;
   function line(text: string, y: number, size: number, color = navy, font = body, right = false) {
     const x = right ? left + width - font.widthOfTextAtSize(text, size) : left;
     page.drawText(text, { x, y, size, color, font });
   }
-  page.drawRectangle({ x: 0, y: 706, width: page.getWidth(), height: 136, color: navy });
-  line("PORTAL DO PROPRIETÁRIO", 791, 10, light, bold);
-  line("Resumo mensal de repasse", 744, 25, white, bold);
-  line(competence.slice(5) + "/" + competence.slice(0, 4), 744, 20, white, bold, true);
-  line("Imóvel " + code, 669, 12, navy, bold);
-  line("Referência do relatório em " + report.date, 669, 11, muted, body, true);
+  line("PORTAL DO PROPRIETÁRIO", 785, 10, green, bold);
+  line("Resumo mensal de repasse", 738, 24, navy, bold);
+  line(competence.slice(5) + "/" + competence.slice(0, 4), 738, 18, green, bold, true);
+  line("Imóvel " + code, 706, 12, navy, bold);
+  line("Publicado em " + report.date, 706, 11, muted, body, true);
+  line("Mês de entrada das reservas", 684, 11, muted);
 
-  line("COMPOSIÇÃO DO REPASSE", 608, 10, green, bold);
   rows.forEach(([label, value], i) => {
-    const y = 566 - i * 45;
+    const y = 605 - i * 48;
     line(label, y, 12);
     line(money(value), y, 12, navy, bold, true);
     page.drawLine({
@@ -134,15 +134,18 @@ export async function renderPublishedMonth(
       color: light,
     });
   });
-  page.drawRectangle({ x: left - 14, y: 238, width: width + 28, height: 64, color: light });
-  line(month.balance < 0 ? "Saldo a compensar" : "Saldo a repassar", 264, 14, green, bold);
-  line(money(month.balance), 262, 17, green, bold, true);
-
-  line("Sobre os valores", 186, 12, navy, bold);
-  line("A competência considera o mês de entrada de cada reserva.", 161, 11, muted);
-  line("O valor líquido da hospedagem já desconta a limpeza e as taxas do canal.", 141, 11, muted);
-  line("Os pagamentos diretos das plataformas ficam fora do repasse da STAYO.", 121, 11, muted);
-  line("Este resumo reproduz os totais publicados e não comprova pagamento.", 58, 10, green);
+  const y = 575 - rows.length * 48;
+  page.drawRectangle({ x: left - 14, y: y - 26, width: width + 28, height: 68, color: light });
+  line(month.balance < 0 ? "Saldo a compensar" : "Saldo a repassar", y, 15, green, bold);
+  line(money(month.balance), y - 2, 19, green, bold, true);
+  if (otherReceipts)
+    line(
+      "O saldo publicado já considera os pagamentos diretos das plataformas.",
+      y - 60,
+      11,
+      muted,
+    );
+  line("Este resumo não comprova pagamento.", 58, 10, muted);
   line("1 / 1", 58, 10, muted, body, true);
   return doc.save();
 }

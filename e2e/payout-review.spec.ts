@@ -107,6 +107,17 @@ test("Repasses • revisão móvel explica a estimativa e preserva o bloqueio", 
   const direct = monthly.locator(".pr-row").first();
   await expect(direct.locator(":scope > summary")).toContainText("R$ 1.120,00");
   await expect(direct.locator(":scope > summary")).toContainText("Se a taxa for zero");
+  await expect(direct.locator(":scope > summary")).toContainText("Direta");
+  await expect(direct.locator(":scope > summary")).toContainText("R$ 280,00");
+  await expect(direct.locator(":scope > summary")).not.toContainText("Bruto");
+  await expect(monthly.locator(".pr-row").last().locator(":scope > summary")).toContainText(
+    "Airbnb",
+  );
+  await expect(monthly.locator(".pr-row").last().locator(".pr-platform")).toContainText("Pendente");
+  await expect(
+    monthly.locator(".pr-totals > div").filter({ hasText: "Já recebido" }),
+  ).toContainText("A conferir");
+  await expect(direct.getByText("Limpeza e enxoval", { exact: true })).toBeHidden();
   const widths = [320, 375, 390, 430, 768, 1280];
   for (const expanded of [false, true]) {
     if (expanded) {
@@ -115,6 +126,29 @@ test("Repasses • revisão móvel explica a estimativa e preserva o bloqueio", 
       await expect(direct.getByText("A conferir", { exact: true })).toBeVisible();
       await expect(direct.getByText("Revisar valores")).toBeVisible();
       await expect(direct.getByText("Extras e observações")).toBeVisible();
+      await expect(direct.getByText("Limpeza e enxoval", { exact: true })).toBeVisible();
+      await direct.getByRole("button", { name: "Revisar valores" }).click();
+      const editor = page.getByRole("dialog");
+      const cleaning = editor.locator("details input");
+      await expect(cleaning).toBeHidden();
+      await editor.getByText("Limpeza e enxoval", { exact: true }).click();
+      await expect(cleaning).toBeVisible();
+      await cleaning.fill("250,00");
+      await editor.locator('input[inputmode="decimal"]').nth(2).fill("0");
+      await expect(editor.getByText("R$ 1.250,00", { exact: true })).toBeVisible();
+      await expect(editor.getByText("R$ 1.000,00", { exact: true })).toBeVisible();
+      await editor.getByPlaceholder("Informe ao menos 5 caracteres").fill("Extrato de teste");
+      await editor.getByRole("button", { name: "Conferir valores" }).click();
+      await expect(editor.getByText(/reserva do ADM/)).toBeVisible();
+      const salvar = editor.getByRole("button", { name: "Salvar na reserva" });
+      const confirmar = editor.getByPlaceholder("Digite novamente");
+      await confirmar.nth(0).fill("249,99");
+      await confirmar.nth(1).fill("0");
+      await expect(salvar).toBeDisabled();
+      await confirmar.nth(0).fill("250,00");
+      await expect(salvar).toBeEnabled();
+      await page.keyboard.press("Escape");
+      await expect(editor).toHaveCount(0);
       await expect(direct.getByRole("button", { name: /Excluir lançamento/ })).toHaveCount(0);
     }
     for (const width of widths) {
@@ -187,5 +221,29 @@ test("Repasses • revisão móvel explica a estimativa e preserva o bloqueio", 
   await list.locator(".pa-row").click();
   await expect(monthly).toBeVisible();
   await expect(page).toHaveURL(/mes=2026-12/);
+  // Zero enviado para classificação ainda não é uma taxa confirmada.
+  const pending = tables.payout_statement_rows[0];
+  pending.cleaning_cents = 0;
+  pending.missing_amounts = ["classify:cleaning", "classify:platform_fee"];
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/financeiro/repasses?imovel=" + id + "&mes=2026-12");
+  await direct.locator(":scope > summary").click();
+  await direct.getByRole("button", { name: "Revisar valores" }).click();
+  const review = page.getByRole("dialog");
+  await review.locator("details summary").click();
+  const amounts = review.locator('input[inputmode="decimal"]');
+  await expect(amounts.nth(1)).toHaveValue("");
+  await expect(amounts.nth(2)).toHaveValue("");
+  await review.getByPlaceholder("Informe ao menos 5 caracteres").fill("Conferido no extrato");
+  const next = review.getByRole("button", { name: "Conferir valores" });
+  await amounts.nth(1).fill("250");
+  await expect(next).toBeDisabled();
+  await amounts.nth(2).fill("0");
+  await expect(next).toBeEnabled();
+  await expect(review.getByText("R$ 1.000,00", { exact: true })).toBeVisible();
+  await next.click();
+  await expect(review.getByPlaceholder("Digite novamente")).toHaveCount(2);
+  await expect(review.getByRole("button", { name: "Salvar na reserva" })).toBeDisabled();
+  await page.keyboard.press("Escape");
   expect(writes).toEqual([]);
 });

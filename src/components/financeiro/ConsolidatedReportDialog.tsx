@@ -43,7 +43,7 @@ import {
   type ConsolidatedProperty,
   type ConsolidatedReservation,
 } from "@/lib/payout-consolidated";
-import { payoutPdfDocument } from "@/lib/pdf/payout-pdf";
+import { payoutItemLabels } from "@/lib/api/core-client";
 import { Progress } from "@/components/ui/progress";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { payoutReportBatches } from "@/lib/payout-report-batches";
@@ -175,7 +175,7 @@ export function ConsolidatedReportDialog({
   const shares = splitDeduction(deduction.total, selected.length);
   const toggle = (id: string) =>
     setIds((v) => (v.includes(id) ? v.filter((x) => x !== id) : [...v, id]));
-  const setOverride = (id: string, key: "base" | "stayo" | "owner", cents: number) =>
+  const setOverride = (id: string, key: "stayo" | "owner", cents: number) =>
     setEdits((e) => ({
       ...e,
       overrides: { ...e.overrides, [id]: { ...e.overrides?.[id], [key]: cents } },
@@ -440,7 +440,9 @@ export function ConsolidatedReportDialog({
             </Button>
             <Button size="sm" disabled={!ids.length || busy} onClick={() => void importAll()}>
               <RefreshCw className={importing ? "motion-safe:animate-spin" : ""} />
-              {importing ? "Importando reservas…" : `Importar reservas do mês (${ids.length})`}
+              {importing
+                ? "Importando reservas…"
+                : `Importar reservas de ${ids.length} ${ids.length === 1 ? "imóvel" : "imóveis"}`}
             </Button>
           </div>
           {importRows.length > 0 && (
@@ -550,208 +552,234 @@ export function ConsolidatedReportDialog({
               )}
             </section>
 
-            <section className="grid gap-3">
-              <h3 className="text-sm font-semibold">3. Ajustes do documento</h3>
-              <p className="text-xs text-muted-foreground">
-                Estes ajustes valem só para este PDF e serão limpos ao trocar o mês ou os imóveis.
-                Para atualizar o saldo a repassar, use Extras e observações na reserva.
-              </p>
-              <Input
-                aria-label="Título do relatório"
-                placeholder="Título (padrão: Relatório consolidado de repasse)"
-                value={edits.title ?? ""}
-                onChange={(e) => setEdits((x) => ({ ...x, title: e.target.value }))}
-              />
-              {data.isPending ? (
-                <p className="text-sm text-muted-foreground">Carregando reservas…</p>
-              ) : data.isError ? (
-                <p role="alert" className="text-sm text-destructive">
-                  Não foi possível carregar os imóveis.
+            <details className="min-w-0">
+              <summary className="cursor-pointer text-sm font-semibold">
+                3. Personalizar o PDF{" "}
+                {edits.title ||
+                edits.notes ||
+                edits.declarations ||
+                edits.hidden?.length ||
+                edits.extras?.length ||
+                Object.keys(edits.overrides ?? {}).length
+                  ? "· Com alterações"
+                  : "(opcional)"}
+              </summary>
+              <div className="mt-3 grid gap-3">
+                <p className="text-xs text-muted-foreground">
+                  Só muda este documento. Para alterar o saldo, ajuste a reserva. Ao trocar o mês ou
+                  os imóveis, a personalização será descartada.
                 </p>
-              ) : (
-                data.data?.map((p) => {
-                  const rows = p.reservations.filter(
-                    (r) => !isStatementExcluded(r) && r.checkin_date.startsWith(month),
-                  );
-                  return (
-                    <div key={p.id} className="grid gap-2 rounded-lg border p-3">
-                      <p className="text-sm font-semibold">
-                        {p.name} · {p.code}
-                      </p>
-                      {!rows.length && (
-                        <p className="text-xs text-muted-foreground">Nenhuma reserva neste mês.</p>
-                      )}
-                      {rows.map((r) => {
-                        const hidden = edits.hidden?.includes(r.id);
-                        const row = result?.sections
-                          .find((s) => s.property.id === p.id)
-                          ?.rows.find((x) => x.id === r.id);
-                        return (
-                          <div
-                            key={r.id}
-                            className={`grid gap-2 rounded-md bg-muted/40 p-2 text-xs ${hidden ? "opacity-50" : ""}`}
-                          >
-                            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-                              <span className="min-w-0 truncate">
-                                <b>{r.guest_name}</b> · {payoutPdfDocument(r)} ·{" "}
-                                {br(r.checkin_date)} a {br(r.checkout_date)}
-                              </span>
-                              <span className="flex shrink-0 gap-1">
-                                {edits.overrides?.[r.id] && (
+                <Input
+                  aria-label="Título do relatório"
+                  placeholder="Título (padrão: Relatório consolidado de repasse)"
+                  value={edits.title ?? ""}
+                  onChange={(e) => setEdits((x) => ({ ...x, title: e.target.value }))}
+                />
+                {data.isPending ? (
+                  <p className="text-sm text-muted-foreground">Carregando reservas…</p>
+                ) : data.isError ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    Não foi possível carregar os imóveis.
+                  </p>
+                ) : (
+                  data.data?.map((p) => {
+                    const rows = p.reservations.filter(
+                      (r) => !isStatementExcluded(r) && r.checkin_date.startsWith(month),
+                    );
+                    return (
+                      <div key={p.id} className="grid gap-2 rounded-lg border p-3">
+                        <p className="text-sm font-semibold">
+                          {p.name} · {p.code}
+                        </p>
+                        {!rows.length && (
+                          <p className="text-xs text-muted-foreground">
+                            Nenhuma reserva neste mês.
+                          </p>
+                        )}
+                        {rows.map((r) => {
+                          const hidden = edits.hidden?.includes(r.id);
+                          const row = result?.sections
+                            .find((s) => s.property.id === p.id)
+                            ?.rows.find((x) => x.id === r.id);
+                          return (
+                            <div
+                              key={r.id}
+                              className={`grid gap-2 rounded-md bg-muted/40 p-2 text-xs ${hidden ? "opacity-50" : ""}`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="min-w-0 break-words">
+                                  <b>
+                                    {r.closing_kind && r.closing_kind !== "note"
+                                      ? payoutItemLabels[r.closing_kind]
+                                      : r.channel === "direta"
+                                        ? "Direta"
+                                        : r.channel === "airbnb"
+                                          ? "Airbnb"
+                                          : r.channel === "booking"
+                                            ? "Booking"
+                                            : r.channel === "decolar"
+                                              ? "Decolar"
+                                              : "Outro"}
+                                  </b>{" "}
+                                  · {r.reservation_code || "Sem código"} · {br(r.checkin_date)} a{" "}
+                                  {br(r.checkout_date)}
+                                </span>
+                                <span className="flex flex-wrap gap-1">
+                                  {edits.overrides?.[r.id] && (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => clearOverride(r.id)}
+                                    >
+                                      Desfazer valores
+                                    </Button>
+                                  )}
                                   <Button
                                     size="sm"
                                     variant="ghost"
-                                    onClick={() => clearOverride(r.id)}
+                                    onClick={() => toggleHidden(r.id)}
+                                    aria-label={hidden ? "Mostrar no PDF" : "Esconder do PDF"}
                                   >
-                                    Desfazer valores
+                                    {hidden ? <Eye /> : <EyeOff />}
+                                    {hidden ? "Mostrar" : "Esconder"}
                                   </Button>
-                                )}
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => toggleHidden(r.id)}
-                                  aria-label={hidden ? "Mostrar no PDF" : "Esconder do PDF"}
-                                >
-                                  {hidden ? <Eye /> : <EyeOff />}
-                                  {hidden ? "Mostrar" : "Esconder"}
-                                </Button>
-                              </span>
-                            </div>
-                            {!hidden &&
-                              row &&
-                              (row.pct === null ? (
-                                <p>Taxa de administração a confirmar.</p>
-                              ) : (
-                                <div className="grid gap-2 sm:grid-cols-3">
-                                  {(["base", "stayo", "owner"] as const).map((k) => (
-                                    <label key={k} className="grid gap-1 text-muted-foreground">
-                                      {k === "base"
-                                        ? "Líquido"
-                                        : k === "stayo"
+                                </span>
+                              </div>
+                              {!hidden &&
+                                row &&
+                                (row.pct === null ? (
+                                  <p>Taxa de administração a confirmar.</p>
+                                ) : (
+                                  <div className="grid gap-2 sm:grid-cols-2">
+                                    {(["stayo", "owner"] as const).map((k) => (
+                                      <label key={k} className="grid gap-1 text-muted-foreground">
+                                        {k === "stayo"
                                           ? `STAYO (${row.pct}%)`
                                           : `Proprietário (${100 - row.pct!}%)`}
-                                      <MoneyCentsInput
-                                        aria-label={`${k} de ${r.guest_name}`}
-                                        cents={row[k] ?? 0}
-                                        onCentsChange={(c) => setOverride(r.id, k, c)}
-                                      />
-                                    </label>
-                                  ))}
-                                </div>
-                              ))}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })
-              )}
+                                        <MoneyCentsInput
+                                          aria-label={`${k} de ${r.reservation_code || "reserva sem código"}`}
+                                          cents={row[k] ?? 0}
+                                          onCentsChange={(c) => setOverride(r.id, k, c)}
+                                        />
+                                      </label>
+                                    ))}
+                                  </div>
+                                ))}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })
+                )}
 
-              <div className="grid gap-2 rounded-lg border p-3">
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center">
-                  <p className="text-sm font-semibold">Linhas extras (só no documento)</p>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      setEdits((e) => ({
-                        ...e,
-                        extras: [
-                          ...(e.extras ?? []),
-                          { id: crypto.randomUUID(), label: "", cents: 0 },
-                        ],
-                      }))
-                    }
-                  >
-                    <Plus />
-                    Adicionar
-                  </Button>
-                </div>
-                {(edits.extras ?? []).map((x) => (
-                  <div
-                    key={x.id}
-                    className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_120px_160px_auto]"
-                  >
-                    <Input
-                      aria-label="Descrição da linha extra"
-                      placeholder="Descrição"
-                      value={x.label}
-                      onChange={(e) =>
-                        setEdits((s) => ({
-                          ...s,
-                          extras: (s.extras ?? []).map((y) =>
-                            y.id === x.id ? { ...y, label: e.target.value } : y,
-                          ),
-                        }))
-                      }
-                    />
-                    <select
-                      aria-label="Tipo da linha extra"
-                      className="h-9 rounded-md border bg-background px-2 text-sm"
-                      value={x.cents < 0 ? "debito" : "credito"}
-                      onChange={(e) =>
-                        setEdits((s) => ({
-                          ...s,
-                          extras: (s.extras ?? []).map((y) =>
-                            y.id === x.id
-                              ? {
-                                  ...y,
-                                  cents: Math.abs(y.cents) * (e.target.value === "debito" ? -1 : 1),
-                                }
-                              : y,
-                          ),
-                        }))
-                      }
-                    >
-                      <option value="credito">Crédito (+)</option>
-                      <option value="debito">Débito (−)</option>
-                    </select>
-                    <MoneyCentsInput
-                      aria-label="Valor da linha extra"
-                      cents={Math.abs(x.cents)}
-                      onCentsChange={(c) =>
-                        setEdits((s) => ({
-                          ...s,
-                          extras: (s.extras ?? []).map((y) =>
-                            y.id === x.id ? { ...y, cents: y.cents < 0 ? -c : c } : y,
-                          ),
-                        }))
-                      }
-                    />
+                <div className="grid gap-2 rounded-lg border p-3">
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center">
+                    <p className="text-sm font-semibold">Linhas extras (só no documento)</p>
                     <Button
-                      size="icon"
-                      variant="ghost"
-                      aria-label="Remover linha extra"
+                      size="sm"
+                      variant="outline"
                       onClick={() =>
-                        setEdits((s) => ({
-                          ...s,
-                          extras: (s.extras ?? []).filter((y) => y.id !== x.id),
+                        setEdits((e) => ({
+                          ...e,
+                          extras: [
+                            ...(e.extras ?? []),
+                            { id: crypto.randomUUID(), label: "", cents: 0 },
+                          ],
                         }))
                       }
                     >
-                      <Trash2 />
+                      <Plus />
+                      Adicionar
                     </Button>
                   </div>
-                ))}
+                  {(edits.extras ?? []).map((x) => (
+                    <div
+                      key={x.id}
+                      className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_120px_160px_auto]"
+                    >
+                      <Input
+                        aria-label="Descrição da linha extra"
+                        placeholder="Descrição"
+                        value={x.label}
+                        onChange={(e) =>
+                          setEdits((s) => ({
+                            ...s,
+                            extras: (s.extras ?? []).map((y) =>
+                              y.id === x.id ? { ...y, label: e.target.value } : y,
+                            ),
+                          }))
+                        }
+                      />
+                      <select
+                        aria-label="Tipo da linha extra"
+                        className="h-9 rounded-md border bg-background px-2 text-sm"
+                        value={x.cents < 0 ? "debito" : "credito"}
+                        onChange={(e) =>
+                          setEdits((s) => ({
+                            ...s,
+                            extras: (s.extras ?? []).map((y) =>
+                              y.id === x.id
+                                ? {
+                                    ...y,
+                                    cents:
+                                      Math.abs(y.cents) * (e.target.value === "debito" ? -1 : 1),
+                                  }
+                                : y,
+                            ),
+                          }))
+                        }
+                      >
+                        <option value="credito">Crédito (+)</option>
+                        <option value="debito">Débito (−)</option>
+                      </select>
+                      <MoneyCentsInput
+                        aria-label="Valor da linha extra"
+                        cents={Math.abs(x.cents)}
+                        onCentsChange={(c) =>
+                          setEdits((s) => ({
+                            ...s,
+                            extras: (s.extras ?? []).map((y) =>
+                              y.id === x.id ? { ...y, cents: y.cents < 0 ? -c : c } : y,
+                            ),
+                          }))
+                        }
+                      />
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label="Remover linha extra"
+                        onClick={() =>
+                          setEdits((s) => ({
+                            ...s,
+                            extras: (s.extras ?? []).filter((y) => y.id !== x.id),
+                          }))
+                        }
+                      >
+                        <Trash2 />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+                <Textarea
+                  aria-label="Observações finais"
+                  placeholder="Observações finais (opcional)"
+                  value={edits.notes ?? ""}
+                  onChange={(e) => setEdits((x) => ({ ...x, notes: e.target.value }))}
+                />
+                <Textarea
+                  aria-label="Declarações"
+                  placeholder="Declarações opcionais, uma por linha"
+                  value={edits.declarations ?? ""}
+                  onChange={(e) => setEdits((x) => ({ ...x, declarations: e.target.value }))}
+                />
               </div>
-              <Textarea
-                aria-label="Observações finais"
-                placeholder="Observações finais (opcional)"
-                value={edits.notes ?? ""}
-                onChange={(e) => setEdits((x) => ({ ...x, notes: e.target.value }))}
-              />
-              <Textarea
-                aria-label="Declarações"
-                placeholder="Declarações (deixe vazio para usar o texto padrão; uma por linha)"
-                value={edits.declarations ?? ""}
-                onChange={(e) => setEdits((x) => ({ ...x, declarations: e.target.value }))}
-              />
-            </section>
+            </details>
 
             {result && (
               <section className="grid gap-1 rounded-lg bg-muted p-3 text-sm">
                 <p>
-                  Saldo real dos imóveis (usado no Pix):{" "}
+                  Saldo para o Pix{" "}
                   <b>{result.unresolved ? "A conciliar" : brl(result.totals.realBalance)}</b>
                 </p>
                 {result.extrasTotal !== 0 && (

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pencil, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -33,6 +33,37 @@ type Row = StatementReservation & {
   manual_amounts?: string[] | null;
 };
 
+function AmountField({
+  field,
+  pending,
+  changed,
+  children,
+}: {
+  field: PayoutAmountField;
+  pending: boolean;
+  changed: boolean;
+  children: ReactNode;
+}) {
+  const input = (
+    <label className="grid grid-cols-[minmax(0,1fr)_minmax(0,48%)] items-center gap-x-2 text-sm">
+      {children}
+    </label>
+  );
+  if (field !== "cleaning") return input;
+  return (
+    <details className="rounded-lg border px-3 pb-2 text-sm">
+      <summary className="cursor-pointer pt-2 font-medium">
+        Limpeza e enxoval {pending ? "· A confirmar" : changed ? "· Alterado" : ""}
+      </summary>
+      <div className="pt-2">{input}</div>
+      <p className="mt-2 text-xs text-muted-foreground">
+        Informe a limpeza e o enxoval juntos. Esse valor já faz parte do total da reserva e será
+        descontado uma única vez, antes da divisão.
+      </p>
+    </details>
+  );
+}
+
 export function PayoutAmountEditor({
   row,
   onSaved,
@@ -45,8 +76,11 @@ export function PayoutAmountEditor({
   const [openedRevision, setOpenedRevision] = useState<string | null>(null);
   const [step, setStep] = useState<1 | 2>(1);
   const missing = new Set(row.missing_amounts ?? []);
+  const classify = (field: PayoutAmountField) =>
+    (field === "cleaning" || field === "platform_fee") && missing.has(`classify:${field}`);
+  const needsEntry = (field: PayoutAmountField) => missing.has(field) || classify(field);
 
-  // Total, limpeza e taxa do canal sempre aparecem para compor o líquido; recebimento direto só quando pendente/manual.
+  // A limpeza continua no cálculo e na validação, mesmo quando o campo está recolhido.
   const fields: PayoutAmountField[] = ["gross", "cleaning", "platform_fee"];
   if (row.payout_flow === "platform_auto") fields.push("owner_direct");
   const feeNetted = row.notes?.includes(FEE_NETTED_MARKER);
@@ -67,7 +101,7 @@ export function PayoutAmountEditor({
   const initial = (): Entry =>
     Object.fromEntries(
       fields.map(
-        (f) => [f, missing.has(f) ? "" : formatMoneyText(row[`${f}_cents` as const])] as const,
+        (f) => [f, needsEntry(f) ? "" : formatMoneyText(row[`${f}_cents` as const])] as const,
       ),
     );
   const [vals, setVals] = useState(initial);
@@ -91,7 +125,7 @@ export function PayoutAmountEditor({
   const brl = (c: number | null) =>
     c === null ? "—" : (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   // Um zero pendente também precisa da segunda digitação e de registro no histórico.
-  const changed = fields.filter((f) => missing.has(f) || parsed(f) !== row[`${f}_cents` as const]);
+  const changed = fields.filter((f) => needsEntry(f) || parsed(f) !== row[`${f}_cents` as const]);
   const step1Ok =
     !stale &&
     changed.length > 0 &&
@@ -123,11 +157,11 @@ export function PayoutAmountEditor({
     setBusy(true);
     try {
       const r = await adjustPayoutAmounts(row.id, amounts, confirmation, reason.trim());
-      toast.success(
-        r.changed
-          ? "Valores salvos e registrados na ficha do imóvel."
-          : "Nenhum valor foi alterado.",
-      );
+      if (r.changed === changed.length) {
+        toast.success("Ajuste salvo na reserva do ADM e registrado no histórico.");
+      } else {
+        toast.warning("Nem todos os valores foram registrados. Confira as pendências da reserva.");
+      }
       setOpenedRevision(null);
       reset();
       onSaved();
@@ -178,13 +212,15 @@ export function PayoutAmountEditor({
           ) : step === 1 ? (
             <div className="space-y-3">
               {fields.map((f) => (
-                <label
+                <AmountField
                   key={f}
-                  className="grid grid-cols-[minmax(0,1fr)_minmax(0,48%)] items-center gap-x-2 text-sm"
+                  field={f}
+                  pending={needsEntry(f)}
+                  changed={changed.includes(f)}
                 >
                   <span className="font-medium">
                     {label(f)}
-                    {missing.has(f) && (
+                    {needsEntry(f) && (
                       <span className="block text-xs text-muted-foreground">A confirmar</span>
                     )}
                   </span>
@@ -194,12 +230,17 @@ export function PayoutAmountEditor({
                     onValueChange={(t) => setVals((v) => ({ ...v, [f]: t }))}
                     aria-invalid={vals[f] !== "" && parsed(f) === null}
                   />
-                  {f === "platform_fee" && missing.has(f) && (
+                  {f === "cleaning" && classify(f) && (
+                    <span className="col-span-2 mt-1 text-xs text-muted-foreground">
+                      Informe a limpeza deduzida no repasse. Digite 0 se não houve desconto.
+                    </span>
+                  )}
+                  {f === "platform_fee" && needsEntry(f) && (
                     <span className="col-span-2 mt-1 text-xs text-muted-foreground">
                       Digite 0 apenas se confirmou que não houve taxa.
                     </span>
                   )}
-                </label>
+                </AmountField>
               ))}
               {exceedsGross ? (
                 <p className="text-sm text-destructive" role="alert">
@@ -222,8 +263,8 @@ export function PayoutAmountEditor({
                   </div>
                   <p className="pt-1 text-xs text-muted-foreground">
                     {feeNetted
-                      ? "A taxa do canal já foi descontada. Só a limpeza é deduzida aqui."
-                      : "O líquido desconta a limpeza e a taxa do canal."}
+                      ? "A taxa do canal já foi descontada."
+                      : "A divisão usa o líquido da hospedagem."}
                   </p>
                 </div>
               )}
@@ -239,6 +280,17 @@ export function PayoutAmountEditor({
             </div>
           ) : (
             <div className="space-y-3">
+              {changed.includes("cleaning") && (
+                <div className="rounded-lg border p-3 text-sm tabular-nums">
+                  <p>Limpeza e enxoval já incluídos no total</p>
+                  <p className="font-medium">Parcela do proprietário {brl(split?.owner ?? null)}</p>
+                  {(row.closing_received_cents != null || row.payout_flow === "platform_auto") && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Confira o recebimento da plataforma após o ajuste.
+                    </p>
+                  )}
+                </div>
+              )}
               {changed.map((f) => (
                 <label key={f} className="block text-sm">
                   <span className="mb-1 block font-medium">{label(f)}</span>
@@ -259,8 +311,8 @@ export function PayoutAmountEditor({
                 </label>
               ))}
               <p className="flex gap-2 rounded-md bg-muted p-3 text-xs text-muted-foreground">
-                <ShieldCheck size={16} className="shrink-0" />A ficha do imóvel mantém o histórico
-                do ajuste. A sincronização preserva os valores manuais.
+                <ShieldCheck size={16} className="shrink-0" />O ajuste fica na reserva do ADM e será
+                mantido nas próximas importações. O Guia não será alterado.
               </p>
             </div>
           )}
@@ -286,7 +338,7 @@ export function PayoutAmountEditor({
                   Voltar
                 </Button>
                 <Button type="button" disabled={!step1Ok || !step2Ok || busy} onClick={save}>
-                  {busy ? "Salvando…" : "Salvar"}
+                  {busy ? "Salvando…" : "Salvar na reserva"}
                 </Button>
               </>
             )}

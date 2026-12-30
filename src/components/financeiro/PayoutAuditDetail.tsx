@@ -54,7 +54,15 @@ export function PayoutAuditDetail({
       setSaving(false);
     }
   };
-  if (!audit.issues.length) return null;
+  // A pendência de titular já aparece na linha da reserva.
+  if (
+    !audit.issues.length ||
+    (!choices.length &&
+      !audit.flowPending &&
+      !audit.sourceMismatch &&
+      audit.issues.every((issue) => issue.endsWith(" · conferir titular")))
+  )
+    return null;
   return (
     <div className="pa-warning">
       <details>

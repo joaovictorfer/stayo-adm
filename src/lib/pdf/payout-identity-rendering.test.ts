@@ -125,8 +125,10 @@ describe("documentos de titular com identidade pendente", () => {
           lastClosed: "2026-12",
         });
       const rendered = draw.mock.calls.map(([value]) => value).join(" ");
-      expect(rendered).toContain("Identidade pendente");
-      expect(rendered).toContain(reservation.guest_name);
+      expect(rendered).toContain("PARCIAL");
+      expect(rendered).toContain("Reserva em conferência");
+      expect(rendered).toContain(reservation.reservation_code);
+      expect(rendered).not.toContain(reservation.guest_name);
       expect(rendered).not.toContain("123.456.789-09");
       expect(rendered).not.toContain("12345678909");
       expect(rendered).not.toContain("TEST-PASS-0001");
