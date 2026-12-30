@@ -303,9 +303,8 @@ export function PayoutAmountEditor({
                 </label>
               ))}
               <p className="flex gap-2 rounded-md bg-muted p-3 text-xs text-muted-foreground">
-                <ShieldCheck size={16} className="shrink-0" />
-                O ajuste fica na reserva do ADM e será mantido nas próximas importações. O Guia não
-                será alterado.
+                <ShieldCheck size={16} className="shrink-0" />O ajuste fica na reserva do ADM e será
+                mantido nas próximas importações. O Guia não será alterado.
               </p>
             </div>
           )}
