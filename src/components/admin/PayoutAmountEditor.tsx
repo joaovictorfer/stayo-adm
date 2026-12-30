@@ -56,6 +56,10 @@ function AmountField({
         Limpeza e enxoval {pending ? "· A confirmar" : changed ? "· Alterado" : ""}
       </summary>
       <div className="pt-2">{input}</div>
+      <p className="mt-2 text-xs text-muted-foreground">
+        Informe a limpeza e o enxoval juntos. Esse valor já faz parte do total da reserva e será
+        descontado uma única vez, antes da divisão.
+      </p>
     </details>
   );
 }
@@ -152,7 +156,7 @@ export function PayoutAmountEditor({
       const r = await adjustPayoutAmounts(row.id, amounts, confirmation, reason.trim());
       toast.success(
         r.changed
-          ? "Valores salvos e registrados na ficha do imóvel."
+          ? "Ajuste salvo na reserva do ADM e registrado no histórico."
           : "Nenhum valor foi alterado.",
       );
       setOpenedRevision(null);
@@ -268,6 +272,17 @@ export function PayoutAmountEditor({
             </div>
           ) : (
             <div className="space-y-3">
+              {changed.includes("cleaning") && (
+                <div className="rounded-lg border p-3 text-sm tabular-nums">
+                  <p>Limpeza e enxoval já incluídos no total</p>
+                  <p className="font-medium">Parcela do proprietário {brl(split?.owner ?? null)}</p>
+                  {(row.closing_received_cents != null || row.payout_flow === "platform_auto") && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Confira o recebimento da plataforma após o ajuste.
+                    </p>
+                  )}
+                </div>
+              )}
               {changed.map((f) => (
                 <label key={f} className="block text-sm">
                   <span className="mb-1 block font-medium">{label(f)}</span>
@@ -288,8 +303,9 @@ export function PayoutAmountEditor({
                 </label>
               ))}
               <p className="flex gap-2 rounded-md bg-muted p-3 text-xs text-muted-foreground">
-                <ShieldCheck size={16} className="shrink-0" />A ficha do imóvel mantém o histórico
-                do ajuste. A sincronização preserva os valores manuais.
+                <ShieldCheck size={16} className="shrink-0" />
+                O ajuste fica na reserva do ADM e será mantido nas próximas importações. O Guia não
+                será alterado.
               </p>
             </div>
           )}
@@ -315,7 +331,7 @@ export function PayoutAmountEditor({
                   Voltar
                 </Button>
                 <Button type="button" disabled={!step1Ok || !step2Ok || busy} onClick={save}>
-                  {busy ? "Salvando…" : "Salvar"}
+                  {busy ? "Salvando…" : "Salvar na reserva"}
                 </Button>
               </>
             )}
