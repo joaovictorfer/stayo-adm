@@ -14,6 +14,7 @@ import {
   type AppPropertyCandidate,
 } from "../../../lib/stayo-central/property-link";
 import type { ImplementationProject } from "../../../types/core";
+import { hasPropertyConflict } from "../../../lib/property-conflict";
 
 const MSG: Record<string, string> = {
   forbidden: "Você não tem permissão para consultar o STAYO APP.",
@@ -22,6 +23,10 @@ const MSG: Record<string, string> = {
   linked_elsewhere: "Esta unidade já está vinculada a outra ficha. Vínculo bloqueado.",
   needs_ack: "Os dados são diferentes. Confirme que é o mesmo imóvel.",
   same_already: "Esta ficha já está vinculada a esse imóvel.",
+  identity_conflict:
+    "O imóvel ou o titular não confere com a ficha. Revise o condomínio, a torre e a unidade.",
+  not_ready: "O imóvel está indisponível para vínculo no STAYO APP.",
+  changed: "Esta ficha mudou. Recarregue e confira o vínculo antes de continuar.",
 };
 const failMsg = (k: string) =>
   MSG[k] ?? "Não foi possível consultar o STAYO APP agora. Tente novamente em instantes.";
@@ -92,13 +97,29 @@ export function AppPropertyLinkCard({ implementation }: { implementation: Implem
       )
     : [];
   const diffs = rows.filter((r) => r.differs).length;
+  const conflict =
+    picked &&
+    hasPropertyConflict(
+      {
+        condominium_name: implementation.condominiumName,
+        tower: implementation.tower ?? null,
+        unit: implementation.unit,
+        nickname: implementation.nickname,
+      },
+      picked,
+    );
   const confirm = async () => {
-    if (!picked) return;
+    if (!picked || conflict || picked.linkedToCode || saving) return;
     setSaving(true);
     setLinkError(null);
     try {
       const r = await linkFn({
-        data: { implementationId: implementation.id, corePropertyId: picked.id, acknowledged: ack },
+        data: {
+          implementationId: implementation.id,
+          corePropertyId: picked.id,
+          expectedUpdatedAt: implementation.updatedAt,
+          acknowledged: ack,
+        },
       });
       if (!r.ok) setLinkError(failMsg(r.kind));
       else await qc.invalidateQueries();
@@ -204,9 +225,9 @@ export function AppPropertyLinkCard({ implementation }: { implementation: Implem
                   </div>
                 ))}
               </div>
-              {picked.linkedToCode ? (
-                <p className="mt-3 text-sm text-[var(--stayo-danger,#b42318)]">
-                  {MSG["linked_elsewhere"]}
+              {picked.linkedToCode || conflict ? (
+                <p role="alert" className="mt-3 text-sm text-[var(--stayo-danger,#b42318)]">
+                  {MSG[picked.linkedToCode ? "linked_elsewhere" : "identity_conflict"]}
                 </p>
               ) : (
                 <>

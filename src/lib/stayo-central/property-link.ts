@@ -77,16 +77,23 @@ export function compareProperty(
 }
 
 export type LinkDecision =
-  { ok: true } | { ok: false; reason: "linked_elsewhere" | "needs_ack" | "same_already" };
+  | { ok: true }
+  | {
+      ok: false;
+      reason: "linked_elsewhere" | "needs_ack" | "same_already" | "changed" | "identity_conflict";
+    };
 export function decideLink(input: {
   currentCoreId: string | null;
   candidateId: string;
   linkedToOtherCode: string | null;
   differences: number;
   acknowledged: boolean;
+  identityConflict?: boolean;
 }): LinkDecision {
   if (input.linkedToOtherCode) return { ok: false, reason: "linked_elsewhere" };
   if (input.currentCoreId === input.candidateId) return { ok: false, reason: "same_already" };
+  if (input.currentCoreId !== null) return { ok: false, reason: "changed" };
+  if (input.identityConflict) return { ok: false, reason: "identity_conflict" };
   if (input.differences > 0 && !input.acknowledged) return { ok: false, reason: "needs_ack" };
   return { ok: true };
 }

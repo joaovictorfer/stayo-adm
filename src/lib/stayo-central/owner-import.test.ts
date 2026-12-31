@@ -37,6 +37,10 @@ const owner = {
 const project = {
   id: "ficha",
   code: "IMP-1",
+  nickname: "Ravena A206",
+  unit: "206",
+  tower: "A",
+  condominium_name: "Ravena",
   owner_id: null,
   core_property_id: propertyId,
   core_owner_id: null,
@@ -137,7 +141,12 @@ function simulation({
   create?: boolean;
   duplicate?: boolean;
 } = {}) {
-  central.listAll.mockResolvedValue(rows);
+  central.listAll.mockImplementation(async (_http, resource) => {
+    if (resource === "properties")
+      return [{ id: propertyId, name: "RAVENA A206", code: "RV-A206", status: "active" }];
+    if (resource === "owners") return rows;
+    throw Error("Recurso inesperado");
+  });
   const records = create ? [] : [record];
   const scope: Record<string, unknown> = {};
   const where = (key: string, value: unknown) => {

@@ -1096,9 +1096,12 @@ export async function runUpcomingSync(
   const [local, enrolled] = await Promise.all([
     context.supabase
       .from("implementation_projects")
-      .select("id,core_property_id,nickname,unit,condominium_name,status,operational_status", {
-        count: "exact",
-      })
+      .select(
+        "id,core_property_id,nickname,unit,tower,condominium_name,status,operational_status",
+        {
+          count: "exact",
+        },
+      )
       .not("core_property_id", "is", null),
     (context.supabase as Pick<SupabaseClient, "from">)
       .from("payout_sync_enrollments")
