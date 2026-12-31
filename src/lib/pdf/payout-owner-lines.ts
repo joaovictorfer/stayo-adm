@@ -51,8 +51,23 @@ export function reportMonth(competence: string) {
   });
   return name[0]!.toUpperCase() + name.slice(1);
 }
+// Somente o tipo do documento. Nunca projetar nome, CPF ou passaporte no demonstrativo.
+function documentLabel(r: PayoutPdfReservation) {
+  if (hasPendingIdentity(r) || isClosingItem(r)) return "—";
+  if (r.guest_cpf?.replace(/\D/g, "").length === 11) return "CPF ••••••";
+  return r.guest_document?.trim() ? "Ext. ••••••" : "—";
+}
+
+function stayNights(r: PayoutPdfReservation) {
+  if (r.closing_kind === "extension") return r.closing_nights ?? null;
+  if (isClosingItem(r)) return 0;
+  // Datas civis em UTC, inclusive na virada de mês e de ano.
+  const n = (Date.parse(r.checkout_date) - Date.parse(r.checkin_date)) / 86400000;
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
 function stayLabel(r: PayoutPdfReservation) {
-  const day = (s: string) => s.slice(5, 10).split("-").reverse().join("/");
+  const day = (s: string) => s?.slice(5, 10).split("-").reverse().join("/") || "—";
   if (r.closing_kind === "extension" && r.closing_nights)
     return r.closing_nights === 1 ? "1 diária extra" : r.closing_nights + " diárias extras";
   return isClosingItem(r)
@@ -64,6 +79,31 @@ type Month = Pick<
   PayoutPdfInput,
   "reservations" | "expenses" | "transfers" | "competence" | "adminFeePercent"
 >;
+
+/** A observação de um extra pode repetir a identidade da reserva de origem. */
+export function monthlySection(input: Month) {
+  const normalize = (text: string) =>
+    text
+      .normalize("NFKD")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+  const privateFields = input.reservations
+    .flatMap((r) => [r.guest_name, r.guest_cpf, r.guest_document])
+    .map((s) => normalize(s ?? ""))
+    .filter(Boolean);
+  function safeNote(value?: string | null) {
+    const note = ownerText(value);
+    if (!note || /@|\b(?:cpf|passaporte|telefone|whatsapp)\b|(?:\d[\s().-]*){10}/i.test(note))
+      return "";
+    const key = normalize(note);
+    return privateFields.some((field) => key.includes(field)) ? "" : note;
+  }
+  const reservations = input.reservations.map((r) => ({
+    ...r,
+    closing_note: safeNote(r.closing_note),
+  }));
+  return ownerSection({ ...input, reservations }, "");
+}
 
 /** Projeção comum aos PDFs administrativos. O motor do fechamento continua sendo
  * a única fonte das parcelas e do saldo, inclusive nos lançamentos fora do canal. */
@@ -106,7 +146,8 @@ export function ownerSection(input: Month, name: string, custom?: ConsolidatedRo
       const override = custom?.[i];
       const source =
         r.closing_source && included.find((candidate) => candidate.id === r.closing_source);
-      const channel = channels.get((source || r).channel.trim().toLowerCase()) ?? "Outro";
+      const rawChannel = (source || r).channel?.trim().toLowerCase();
+      const channel = rawChannel ? (channels.get(rawChannel) ?? "Outro") : "—";
       const code = ownerText((source || r).reservation_code);
       const item = r.closing_kind && r.closing_kind !== "note" ? kinds[r.closing_kind] : null;
       const outside =
@@ -125,6 +166,9 @@ export function ownerSection(input: Month, name: string, custom?: ConsolidatedRo
         channel,
         code,
         stay: stayLabel(r),
+        nights: stayNights(r),
+        documentLabel: documentLabel(r),
+        net: split.base,
         item: !!item,
         date: r.checkin_date,
         note: ownerText(r.closing_note),
@@ -155,6 +199,7 @@ export function ownerSection(input: Month, name: string, custom?: ConsolidatedRo
     manual,
     unavailable,
     scenario: review.scenario,
+    net: review.net,
     stayo: total("stayo"),
     owner: total("owner"),
     platform:

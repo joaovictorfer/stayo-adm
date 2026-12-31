@@ -126,7 +126,12 @@ describe("documentos de titular com identidade pendente", () => {
         });
       const rendered = draw.mock.calls.map(([value]) => value).join(" ");
       expect(rendered).toContain("PARCIAL");
-      expect(rendered).toContain("Reserva em conferência");
+      if (period === "mensal") {
+        expect(rendered).toContain(reservation.reservation_code + " —");
+        expect(rendered).not.toMatch(
+          /Reserva em conferência|Identidade pendente|Registros pendentes|competência pela data/i,
+        );
+      } else expect(rendered).toContain("Reserva em conferência");
       expect(rendered).toContain(reservation.reservation_code);
       expect(rendered).not.toContain(reservation.guest_name);
       expect(rendered).not.toContain("123.456.789-09");

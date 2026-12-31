@@ -1,5 +1,6 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
+import { drawMonthlyLayout } from "./payout-monthly-layout";
 import type { PayoutPdfInput } from "./payout-pdf";
 import { ownerText, type OwnerSection } from "./payout-owner-lines";
 
@@ -13,6 +14,7 @@ type Report = {
   period: string;
   owner?: string | null | undefined;
   sections: OwnerSection[];
+  monthly?: { totalOwner: number | null };
   forecast?: boolean;
   extras?: { label: string; cents: number }[];
   notes?: (string | undefined)[];
@@ -30,11 +32,12 @@ export async function renderOwnerReport(input: Branding, report: Report) {
   const partial = !!report.forecast || sections.some((s) => s.partial) || extras.length > 0;
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
+  // No mensal o subconjunto do fontkit pode perder glifos (inclusive algarismos) na impressão.
   const body = await doc.embedFont(input.assets?.bodyFont ?? StandardFonts.Helvetica, {
-    subset: true,
+    subset: !report.monthly,
   });
   const bold = await doc.embedFont(input.assets?.headingFont ?? StandardFonts.HelveticaBold, {
-    subset: true,
+    subset: !report.monthly,
   });
   const logo = input.assets ? await doc.embedPng(input.assets.logo) : null;
   const signature =
@@ -61,7 +64,7 @@ export async function renderOwnerReport(input: Branding, report: Report) {
     value
       .replace(/\s+/g, " ")
       .trim()
-      .replace(input.assets ? /\p{Cc}/gu : /[^\x20-\x7E\xA0-\xFF–—’“”]/gu, " ");
+      .replace(input.assets ? /\p{Cc}/gu : /[^\x20-\x7E\xA0-\xFF–—’“”•]/gu, " ");
   const lines = (value: string, width: number, size: number, font: PDFFont = body) => {
     const out: string[] = [];
     let part = "";
@@ -126,7 +129,15 @@ export async function renderOwnerReport(input: Branding, report: Report) {
       false,
       end - x - 151,
     );
-    text(report.period, end, 32, 12, bold, onSolid, true, 147);
+    if (report.monthly) {
+      const label = [
+        ownerText(input.previewLabel) || (!signature ? "PRÉVIA" : ""),
+        partial ? "PARCIAL" : "",
+      ]
+        .filter(Boolean)
+        .join(" / ");
+      if (label) text(label, end, 34, 9.5, bold, onSolid, true, 147);
+    } else text(report.period, end, 32, 12, bold, onSolid, true, 147);
     y = 109;
   }
   function space(need: number) {
@@ -169,6 +180,49 @@ export async function renderOwnerReport(input: Branding, report: Report) {
     y += height;
   }
   header();
+  if (report.monthly) {
+    const section = sections[0];
+    if (!section || sections.length !== 1) throw new Error("Selecione um único mês e imóvel.");
+    const cover = input.assets?.cover
+      ? await doc.embedJpg(input.assets.cover).catch(() => null)
+      : null;
+    y = drawMonthlyLayout(
+      {
+        get page() {
+          return page;
+        },
+        header,
+        text,
+        lines,
+        rect,
+        body,
+        bold,
+        h,
+        m,
+        end,
+        bottom,
+        navy,
+        ink,
+        muted,
+        green,
+        mint,
+        soft,
+        border,
+        money,
+        rate,
+      },
+      {
+        section,
+        property: report.property,
+        owner: report.owner,
+        period: report.period,
+        totalOwner: report.monthly.totalOwner,
+        cover,
+        signed: !!signature,
+      },
+    );
+    return finish();
+  }
   paragraph(ownerText(report.property), 21, bold, navy, 0);
   paragraph(ownerText(report.owner), 11, body, muted, 1);
   if (partial || input.previewLabel) {
@@ -368,32 +422,35 @@ export async function renderOwnerReport(input: Branding, report: Report) {
     pair("Total do documento com ajustes", money(balance === null ? null : balance + adjustment));
   }
   for (const note of report.notes ?? []) paragraph(ownerText(note));
-  if (signature) {
-    const d = signature.scaleToFit(138, 40);
-    space(66);
-    page!.drawImage(signature, { x: m, y: h - y - d.height, ...d });
-    text("João Victor Fernandes Dantas · Stayo Gramado", m, y + d.height + 3, 9, bold, muted);
+  return finish();
+  function finish() {
+    if (signature) {
+      const d = signature.scaleToFit(138, 40);
+      space(66);
+      page!.drawImage(signature, { x: m, y: h - y - d.height, ...d });
+      text("João Victor Fernandes Dantas · Stayo Gramado", m, y + d.height + 3, 9, bold, muted);
+    }
+    const issued = (input.issuedAt ?? new Date()).toLocaleDateString("pt-BR", {
+      timeZone: "America/Sao_Paulo",
+    });
+    const pages = doc.getPages();
+    pages.forEach((p, i) => {
+      page = p;
+      rect(h - 45, 0.6, border);
+      text(
+        issued +
+          "   ·   " +
+          (signature
+            ? "Este demonstrativo não comprova pagamento."
+            : "Prévia sem assinatura ou quitação."),
+        m,
+        h - 33,
+        9,
+        body,
+        muted,
+      );
+      text(i + 1 + " / " + pages.length, end, h - 33, 9, bold, muted, true);
+    });
+    return doc.save();
   }
-  const issued = (input.issuedAt ?? new Date()).toLocaleDateString("pt-BR", {
-    timeZone: "America/Sao_Paulo",
-  });
-  const pages = doc.getPages();
-  pages.forEach((p, i) => {
-    page = p;
-    rect(h - 45, 0.6, border);
-    text(
-      issued +
-        "   ·   " +
-        (signature
-          ? "Este demonstrativo não comprova pagamento."
-          : "Prévia sem assinatura ou quitação."),
-      m,
-      h - 33,
-      9,
-      body,
-      muted,
-    );
-    text(i + 1 + " / " + pages.length, end, h - 33, 9, bold, muted, true);
-  });
-  return doc.save();
 }
