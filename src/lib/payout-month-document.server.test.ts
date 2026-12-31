@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { writeFinanceContractMarker } from "./finance-contract-version";
 import { saveSchema, type ClosingInput } from "./payout-month-document";
 import {
+  matchingProposalUnits,
   readMonthDocument,
   readClosedDocument,
   saveMonthDocument,
@@ -285,4 +286,36 @@ describe("fechamento documental mensal sem movimentação financeira", () => {
     await expect(save(await completed(), "close")).rejects.toThrow();
     expect(archive.appendRevision).not.toHaveBeenCalled();
   });
+});
+
+it("só sugere taxa com titular e identificação completa da unidade, sem presumir vínculo", () => {
+  const unit = {
+    id: implementationId,
+    code: "A",
+    owner_id: owner,
+    core_property_id: core,
+    condominium_name: "Condomínio teste",
+    tower: "Torre B",
+    unit: "406",
+    nickname: "Teste B406",
+  };
+  const proposal = {
+    ...unit,
+    id: origin,
+    code: "B",
+    core_property_id: null,
+    condominium_name: "Residencial Condominio Teste",
+    tower: "B",
+  };
+  expect(
+    matchingProposalUnits(unit, [
+      proposal,
+      { ...proposal, unit: "407" },
+      { ...proposal, tower: "A" },
+      { ...proposal, owner_id: actor },
+      { ...proposal, core_property_id: actor },
+      { ...proposal, nickname: null },
+    ]),
+  ).toEqual([proposal]);
+  expect(matchingProposalUnits({ ...unit, owner_id: null }, [proposal])).toEqual([]);
 });

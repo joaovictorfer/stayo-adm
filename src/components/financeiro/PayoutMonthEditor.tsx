@@ -150,8 +150,20 @@ function Editor({
     );
   };
   const valid = formSchema.safeParse(form).success;
+  const missingRate = result.errors.some((m) => m.endsWith(" · Informe a administração."));
+  const missingCredit = result.errors.filter((m) =>
+    m.endsWith(" · Confirme quanto o proprietário recebeu."),
+  ).length;
   const problems = [
-    ...result.errors,
+    ...(missingRate ? ["Confirme a administração do mês."] : []),
+    ...(missingCredit > 1
+      ? ["Confirme os recebimentos nas " + missingCredit + " reservas pendentes."]
+      : []),
+    ...result.errors.filter(
+      (m) =>
+        !m.endsWith(" · Informe a administração.") &&
+        !(missingCredit > 1 && m.endsWith(" · Confirme quanto o proprietário recebeu.")),
+    ),
     ...result.blockers,
     ...(!valid ? ["Confira os números informados."] : []),
     ...(syncFailed ? ["A atualização falhou. Tente novamente."] : []),
@@ -186,6 +198,7 @@ function Editor({
           : action === "reopen"
             ? "Mês reaberto. Versão anterior preservada."
             : "Rascunho salvo.",
+        { position: "top-center", duration: 2200 },
       );
     } catch {
       setFailure(
@@ -302,6 +315,19 @@ function Editor({
               }}
             />
           </label>
+          {!frozen && doc.suggestion && form.fee === null && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                if (!doc.suggestion) return;
+                setForm({ ...form, fee: doc.suggestion.fee });
+                setTexts({ ...texts, fee: String(doc.suggestion.fee).replace(".", ",") });
+              }}
+            >
+              Usar {doc.suggestion.fee}% · proposta {doc.suggestion.code}
+            </Button>
+          )}
           {unknown && !frozen && (
             <Button
               variant="outline"
@@ -364,6 +390,9 @@ function Editor({
               }
             >
               <summary className="cursor-pointer py-3 text-sm">
+                <span className="float-right ml-1 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                  {frozen || r.item ? "Ver" : edit.exclude ? "Restaurar" : "Editar"}
+                </span>
                 <strong>
                   {date(r.arrival)} – {date(r.departure)}
                 </strong>{" "}
@@ -421,7 +450,7 @@ function Editor({
                   variant="ghost"
                   size="sm"
                   className="mb-2"
-                  disabled={!edit.exclude && ((edit.received ?? 0) > 0 || edit.extra > 0)}
+                  disabled={!edit.exclude && (edit.received !== 0 || edit.extra > 0)}
                   onClick={() => patch(i, { exclude: !edit.exclude })}
                 >
                   {edit.exclude ? "Restaurar reserva" : "Retirar do fechamento"}
@@ -502,6 +531,11 @@ function Editor({
               </Button>
             )}
           </>
+        )}
+        {report && doc.protected && (
+          <Button variant="ghost" disabled={busy} onClick={onSource}>
+            Repasses e comprovantes
+          </Button>
         )}
         {!report && !confirming && (
           <Button

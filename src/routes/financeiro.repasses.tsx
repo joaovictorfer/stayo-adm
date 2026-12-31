@@ -284,7 +284,7 @@ function Page() {
     !!impl &&
     period === "mes" &&
     !!data.data &&
-    !data.data.tr.length &&
+    (!data.data.tr.length || !!current?.documentStatus?.closed) &&
     (documentMode?.key === target
       ? documentMode.edit
       : !!current?.legacyReceipts ||
@@ -595,15 +595,20 @@ function Page() {
               <RefreshCw className={syncing ? "animate-spin" : ""} />
               {syncing ? "Atualizando…" : "Atualizar"}
             </Button>
-            {period === "mes" && !editing && data.data && !data.data.tr.length && (
-              <Button
-                className="payout-primary"
-                disabled={busy}
-                onClick={() => setDocumentMode({ key: target, edit: true })}
-              >
-                Conferir e fechar mês
-              </Button>
-            )}
+            {period === "mes" &&
+              !editing &&
+              data.data &&
+              (!data.data.tr.length || current?.documentStatus?.closed) && (
+                <Button
+                  className="payout-primary"
+                  disabled={busy}
+                  onClick={() => setDocumentMode({ key: target, edit: true })}
+                >
+                  {current?.documentStatus?.closed
+                    ? "Ver fechamento salvo"
+                    : "Conferir e fechar mês"}
+                </Button>
+              )}
             {period === "mes" &&
               !editing &&
               !current?.documentStatus &&

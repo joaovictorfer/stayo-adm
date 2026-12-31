@@ -65,7 +65,7 @@ export async function sourceFor(db: Db, { implementationId, month }: Key) {
   const [project, terms, rows, expenses, transfers, pix] = await Promise.all([
     db
       .from("implementation_projects")
-      .select("id,nickname,code,unit,condominium_name,owner_id,core_property_id,status")
+      .select("id,nickname,code,unit,tower,condominium_name,owner_id,core_property_id,status")
       .eq("id", implementationId)
       .single(),
     db
@@ -262,12 +262,90 @@ async function load(db: Db, key: Key, version?: number) {
   };
 }
 
+type Unit = {
+  id: string;
+  code: string;
+  owner_id: string | null;
+  core_property_id: string | null;
+  condominium_name: string | null;
+  unit: string | null;
+  tower: string | null;
+  nickname: string | null;
+};
+const normalized = (value: string | null) =>
+  value
+    ?.normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, " ") ?? "";
+// A proposal on another implementation is only a hint. No linking or auto-approval.
+export function matchingProposalUnits(target: Unit, projects: Unit[]) {
+  return projects.filter((p) => {
+    if (!target.owner_id || p.owner_id !== target.owner_id) return false;
+    if (p.id === target.id) return p.core_property_id === target.core_property_id;
+    if (p.core_property_id) return false;
+    const address = (r: Unit) => [
+      normalized(r.condominium_name).replace(/^RESIDENCIAL /, ""),
+      normalized(r.tower).replace(/^TORRE /, ""),
+      normalized(r.unit),
+      normalized(r.nickname),
+    ];
+    const a = address(target),
+      b = address(p);
+    return a.every((field, i) => !!field && field === b[i]);
+  });
+}
+async function acceptedRate(db: Db, target: Unit) {
+  if (!target.owner_id) return null;
+  const {
+    data: projects,
+    error,
+    count,
+  } = await db
+    .from("implementation_projects")
+    .select("id,code,owner_id,core_property_id,condominium_name,unit,tower,nickname", {
+      count: "exact",
+    })
+    .eq("owner_id", target.owner_id);
+  if (error || !projects || count !== projects.length) return null;
+  const candidates = matchingProposalUnits(target, projects);
+  if (!candidates.length) return null;
+  const proposals = await db
+    .from("proposals")
+    .select(
+      "implementation_id,scoped:snapshot->>implementationId,pct:snapshot->contractConditions->>administrationFee",
+      { count: "exact" },
+    )
+    .eq("status", "accepted")
+    .not("accepted_at", "is", null)
+    .in(
+      "implementation_id",
+      candidates.map((p) => p.id),
+    );
+  const value = proposals.data?.[0];
+  if (
+    proposals.error ||
+    proposals.count !== 1 ||
+    !value ||
+    value.scoped !== value.implementation_id
+  )
+    return null;
+  const p = candidates.find((c) => c.id === value.implementation_id);
+  const fee = payoutFee(value.pct);
+  return p && fee !== null && Math.round(fee * 100) / 100 === fee ? { fee, code: p.code } : null;
+}
+
 export async function readMonthDocument(db: Db, key: Key) {
-  const { source, doc, revision, basis } = await load(db, key);
+  const { source, doc, revision, basis, projectRow } = await load(db, key);
   const changed = !!doc && (await fingerprint(doc.source)) !== basis;
   return {
     revision,
     basis,
+    suggestion:
+      source.fee === null && !doc?.report
+        ? await acceptedRate(db, projectRow).catch(() => null)
+        : null,
     source: doc?.report ? doc.source : source,
     form: doc
       ? doc.report
