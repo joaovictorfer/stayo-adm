@@ -41,6 +41,7 @@ import {
   payoutPdfBalance,
   type PayoutPdfReservation,
 } from "@/lib/pdf/payout-pdf";
+import { getOwnerCover } from "@/lib/owner-cover.functions";
 import { listImplementationCoverUrls } from "@/lib/api/implementation-covers";
 import { PayoutAuditDetail } from "@/components/financeiro/PayoutAuditDetail";
 import { readPayoutAudit } from "@/lib/stayo-central/payout-audit.functions";
@@ -263,6 +264,7 @@ function Page() {
   const syncFn = useServerFn(syncCentralReservations);
   const ownersFn = useServerFn(importCentralOwners);
   const receiptsFn = useServerFn(listPayoutReceipts);
+  const ownerCover = useServerFn(getOwnerCover);
   const [syncing, setSyncing] = useState(false);
   const [syncResults, setSyncResults] = useState<PeriodResult[]>([]);
   const [syncTarget, setSyncTarget] = useState("");
@@ -436,6 +438,14 @@ function Page() {
         ? await receiptsFn({ data: { implementationId: impl, competence: month } })
         : [];
       if (internal && !receipts.length) throw new Error("Nenhum comprovante disponível neste mês.");
+      // A foto interna do catálogo não autoriza compartilhamento com o proprietário.
+      const cover = await db()
+        .auth.getSession()
+        .then(({ data: auth }) => {
+          const accessToken = auth.session?.access_token;
+          return accessToken ? ownerCover({ data: { implementationId: impl, accessToken } }) : null;
+        })
+        .catch(() => null);
       await downloadPayoutPdf(
         {
           property: propertyTitle,
@@ -447,7 +457,7 @@ function Page() {
           expenses: snapshot.exp,
           transfers: snapshot.tr,
         },
-        undefined,
+        cover?.url,
         receipts,
       );
       toast.success(

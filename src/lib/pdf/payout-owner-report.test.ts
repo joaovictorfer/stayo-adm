@@ -88,7 +88,7 @@ function capture() {
       .replace(/\s+/g, " ");
 }
 afterEach(() => vi.restoreAllMocks());
-describe.each(Object.entries(renderers))("demonstrativo %s", (_, render) => {
+describe.each(Object.entries(renderers))("demonstrativo %s", (period, render) => {
   it("exibe duas parcelas, extra e saldo do mês sem bruto, documentos, custo interno ou anexo", async () => {
     const text = capture();
     const bytes = await render(base);
@@ -99,9 +99,15 @@ describe.each(Object.entries(renderers))("demonstrativo %s", (_, render) => {
     expect(text()).toContain("Prorrogação");
     expect(text()).toContain("1 diária extra");
     expect(text()).toContain("Saída prorrogada");
-    expect(text()).toContain("R$ 1.600,00 já recebidos via Airbnb");
+    expect(text()).toContain(
+      period === "mensal"
+        ? "R$ 1.600,00 já recebidos diretamente"
+        : "R$ 1.600,00 já recebidos via Airbnb",
+    );
     expect(text()).toContain("Já recebido pelo proprietário R$ 1.900,00");
-    expect(text()).toContain("Falta repassar R$ 180,00");
+    expect(text()).toContain(
+      period === "mensal" ? "Saldo a repassar R$ 180,00" : "Falta repassar R$ 180,00",
+    );
     expect(text()).not.toMatch(
       /334,56|2\.834,56|500,00|limpeza|enxoval|faxina|observação interna|Nome reservado|Documento privado|00000000000/i,
     );
@@ -216,4 +222,159 @@ it("repete cabeçalho e mantém cada lançamento na página, sem atingir o rodap
   const codes = draw.mock.calls.filter(([s]) => s.startsWith("EXTRA-"));
   expect(codes).toHaveLength(36);
   for (const [, pos] of codes) expect(pos?.y).toBeGreaterThan(50);
+});
+
+describe("Relatório mensal compacto", () => {
+  const withoutReceipt = { ...stay, closing_received_cents: null };
+  const monthly = { ...base, transfers: [], reservations: [withoutReceipt] };
+
+  it("substitui dados ausentes por travessão sem inventar um canal, documento ou data", async () => {
+    const text = capture();
+    await generatePayoutPdf({
+      ...monthly,
+      property: monthly.propertyCode,
+      reservations: [
+        {
+          ...withoutReceipt,
+          guest_document: null,
+          guest_cpf: null,
+          channel: "",
+          checkout_date: "",
+        },
+      ],
+    });
+    expect(text()).toContain("EX-01 — — — —");
+    expect(text()).not.toMatch(/simulado|Outro|Não informado|04\/12 a|Invalid Date/);
+  });
+
+  it("remove dados pessoais copiados para observações, inclusive na prorrogação", async () => {
+    const text = capture();
+    await generatePayoutPdf({
+      ...monthly,
+      reservations: [
+        { ...stay, closing_note: "CPF 000.000.000-00", missing_amounts: ["identity_pending"] },
+        { ...extra, guest_name: "", closing_note: "A pedido de Nome reservado" },
+        { ...extra, closing_note: "Contato teste@example.org" },
+        { ...extra, closing_note: "Telefone (00) 90000-0000" },
+      ],
+    });
+    expect(text()).toContain("Prorrogação");
+    expect(text()).not.toMatch(/000\.000|Nome reservado|example\.org|90000-0000/);
+  });
+
+  it("mantém duas reservas com a mesma altura, logomarca e saldo logo acima", async () => {
+    const draw = vi.spyOn(PDFPage.prototype, "drawText");
+    const vector = vi.spyOn(PDFPage.prototype, "drawSvgPath");
+    const pdf = await PDFDocument.load(
+      await generatePayoutPdf({
+        ...monthly,
+        ownerName: "Titular do imóvel",
+        reservations: [
+          {
+            ...withoutReceipt,
+            reservation_code: "EX-02",
+            guest_cpf: null,
+            checkin_date: "2026-12-30",
+            checkout_date: "2027-01-02",
+            channel: "direta",
+          },
+          withoutReceipt,
+        ],
+      }),
+    );
+    expect(pdf.getPageCount()).toBe(1);
+    const text = draw.mock.calls
+      .map(([s]) => s)
+      .join(" ")
+      .replace(/\s+/g, " ");
+    expect(text).toContain("2 reservas / 7 noites");
+    expect(text).toContain("Saldo a repassar R$ 3.200,00");
+    expect(text).toContain("EX-01 CPF ••••••");
+    expect(text).toContain("EX-02 Ext. ••••••");
+    expect(text).not.toMatch(
+      /00000000000|Documento privado|Nome reservado|simulado|competência pela data|registros pendentes/i,
+    );
+    expect(text.indexOf("Balancete do mês")).toBeLessThan(text.indexOf("EX-01"));
+    const pos = (s: string) => draw.mock.calls.find(([v]) => v === s)?.[1];
+    expect(pos("EX-01")!.y! - pos("EX-02")!.y!).toBeCloseTo(44);
+    expect(
+      vector.mock.calls.some(
+        ([, opts]) =>
+          opts?.x !== undefined &&
+          opts.y !== undefined &&
+          opts.x < pos("Airbnb")!.x! &&
+          Math.abs(opts.y - pos("Airbnb")!.y!) < 14,
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    [null, "A repassar", "1.600,00"],
+    [50000, "Parcial", "1.100,00"],
+    [160000, "Pago", "0,00"],
+  ] as const)(
+    "indica recebimento de %s centavos na reserva, uma só vez",
+    async (amount, label, residual) => {
+      const text = capture();
+      await generatePayoutPdf({
+        ...monthly,
+        reservations: [{ ...stay, closing_received_cents: amount }],
+      });
+      const row = text().split("EX-01")[1]!.split("Total")[0]!;
+      expect(row).toContain(label);
+      if (amount === null) expect(row).not.toContain("Pago");
+      expect(text()).toContain("Saldo a repassar R$ " + residual);
+    },
+  );
+
+  it("não rateia a transferência mensal nem confunde o canal com quitação", async () => {
+    const text = capture();
+    await generatePayoutPdf({ ...monthly, transfers: base.transfers });
+    expect(text()).toContain("Repasse mensal");
+    expect(text()).toContain("Já recebido pelo proprietário R$ 300,00");
+    expect(text()).toContain("Saldo a repassar R$ 1.300,00");
+    expect(text().split("EX-01")[1]!.split("Total")[0]).not.toMatch(/Pago|A repassar/);
+  });
+
+  it("mantém o automático divergente fora da dívida e apresenta saldo a compensar", async () => {
+    const text = capture();
+    await generatePayoutPdf({
+      ...base,
+      reservations: [
+        { ...withoutReceipt, payout_flow: "platform_auto", owner_direct_cents: 135000 },
+      ],
+    });
+    expect(text()).toContain("confirmados R$ 1.350,00");
+    expect(text()).toContain("Já recebido pelo proprietário R$ 1.650,00");
+    expect(text()).toContain("Saldo a compensar R$ 300,00");
+    expect(text()).toContain("Via plataforma");
+    expect(text()).toContain("R$ 1.350,00 já recebidos via Airbnb");
+    expect(text()).toContain("diferença não altera o saldo");
+  });
+
+  it("mantém a apuração em aberto sem expor a reserva indisponível nem indicar um mês vazio", async () => {
+    const text = capture();
+    await generatePayoutPdf({
+      ...monthly,
+      reservations: [{ ...withoutReceipt, missing_amounts: ["receivable_unavailable"] }],
+    });
+    expect(text()).toContain("PARCIAL");
+    expect(text()).toContain("VALOR EM APURAÇÃO");
+    expect(text()).not.toMatch(/Sem reservas|EX-01|Registros pendentes/);
+  });
+
+  it("não repete códigos ou cabeçalhos sem linhas quando a observação ocupa outra página", async () => {
+    const draw = vi.spyOn(PDFPage.prototype, "drawText");
+    const pdf = await PDFDocument.load(
+      await generatePayoutPdf({
+        ...monthly,
+        reservations: [
+          { ...withoutReceipt, closing_note: "Comentário sobre a estadia. ".repeat(104) },
+        ],
+      }),
+    );
+    expect(pdf.getPageCount()).toBe(2);
+    expect(draw.mock.calls.filter(([v]) => v === "Reserva / Doc.")).toHaveLength(1);
+    expect(draw.mock.calls.filter(([v]) => v === "EX-01")).toHaveLength(1);
+  });
 });

@@ -14,7 +14,7 @@ import {
 } from "../payout-statement";
 import { hasCurrentFinanceContract } from "../finance-contract-version";
 import { payoutHasUnresolvedFlow } from "../payout-presentation";
-import { ownerSection, reportMonth } from "./payout-owner-lines";
+import { monthlySection, reportMonth } from "./payout-owner-lines";
 import { renderOwnerReport } from "./payout-owner-render";
 import { hasPendingIdentity } from "../payout-identity";
 import type { PayoutSignature } from "./payout-signature";
@@ -192,10 +192,11 @@ export function payoutPdfBalance(
 /** Browser-safe renderer: no database, public link, upload or financial writes. */
 export async function generatePayoutPdf(input: PayoutPdfInput): Promise<Uint8Array> {
   return renderOwnerReport(input, {
-    title: "Demonstrativo de repasse",
+    title: "Relatório de repasse",
+    monthly: { totalOwner: payoutPdfBalance(input).totalOwner },
     period: reportMonth(input.competence),
-    property: input.property || input.propertyCode,
+    property: input.property === input.propertyCode ? "" : input.property,
     owner: input.ownerName,
-    sections: [ownerSection(input, "")],
+    sections: [monthlySection(input)],
   });
 }

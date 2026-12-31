@@ -47,23 +47,53 @@ async function bytes(url: string) {
     throw new Error("Não foi possível carregar a identidade visual do PDF. Tente novamente.");
   return new Uint8Array(await response.arrayBuffer());
 }
+// A capa autorizada é privada. Só os pixels da miniatura entram no PDF.
+async function monthlyCover(url?: string | null) {
+  if (!url) return;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return;
+    const image = await createImageBitmap(await res.blob());
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = 420;
+      canvas.height = 304;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      const scale = Math.max(canvas.width / image.width, canvas.height / image.height);
+      const w = image.width * scale,
+        h = image.height * scale;
+      ctx.drawImage(image, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+      const jpeg = await new Promise<Blob | null>((done) =>
+        canvas.toBlob(done, "image/jpeg", 0.87),
+      );
+      return jpeg ? new Uint8Array(await jpeg.arrayBuffer()) : undefined;
+    } finally {
+      image.close();
+    }
+  } catch {
+    // Uma capa ausente ou expirada não impede o fechamento. Não substituir por outra foto.
+    return;
+  }
+}
 export async function downloadPayoutPdf(
   input: Omit<PayoutPdfInput, "palette" | "assets">,
-  _coverUrl?: string | null,
+  coverUrl?: string | null,
   receipts: { name: string; mime: string; url: string }[] = [],
 ) {
-  const [logo, body, heading, signature] = await Promise.all([
+  const [logo, body, heading, signature, cover] = await Promise.all([
     bytes(officialLogo.url),
     bytes(bodyFont.url),
     bytes(headingFont.url),
     loadDefaultPayoutSignature(),
+    monthlyCover(coverUrl),
   ]);
   const palette = printPalette();
   const report = await generatePayoutPdf({
     ...input,
     signature,
     palette,
-    assets: { logo, bodyFont: body, headingFont: heading },
+    assets: { logo, bodyFont: body, headingFont: heading, ...(cover && { cover }) },
   });
   const attachments = await Promise.all(
     receipts.map(async (receipt) => ({ ...receipt, bytes: await bytes(receipt.url) })),
