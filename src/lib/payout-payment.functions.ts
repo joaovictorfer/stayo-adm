@@ -15,6 +15,65 @@ import {
   type PayoutPaymentContext,
 } from "./payout-payment-readiness";
 
+/** A versão arquivada pode bloquear um Pix. Nunca fornece o valor ou os dados do beneficiário. */
+async function assertArchivedClosing(
+  supabase: SupabaseClient<Database>,
+  implementationId: string,
+  month: string,
+  owner: string,
+  core: string | null,
+  balance: number,
+) {
+  const { readRevision } = await import("./payout-archive.server");
+  const saved = await readRevision(supabase, implementationId, month).catch(() => {
+    throw new Error("Não foi possível consultar a versão do fechamento. Pix bloqueado.");
+  });
+  if (saved === null) return;
+  const { archiveSchema, sourceFor } = await import("./payout-month-document.server");
+  const { calculateClosing, sourceSchema } = await import("./payout-month-document");
+  const parsed = archiveSchema.safeParse(saved.payload);
+  const invalid = new Error(
+    "A versão do fechamento diverge do financeiro. Confira o mês antes do Pix.",
+  );
+  if (!parsed.success) throw invalid;
+  const { action, report, source, form, at, versions } = parsed.data;
+  if (action !== "close" || !report || report.preliminary)
+    throw new Error("Conclua a conferência e feche o mês antes de usar o Pix.");
+  if (
+    source.implementationId !== implementationId ||
+    source.month !== month ||
+    source.owner !== owner ||
+    source.core !== core ||
+    report.month !== month ||
+    report.property !== source.property ||
+    report.closedAt !== at ||
+    report.version !== saved.revision ||
+    versions.at(-1) !== saved.revision ||
+    report.balance !== balance
+  )
+    throw invalid;
+  try {
+    const result = calculateClosing(source, form);
+    if (
+      result.adjusted ||
+      result.errors.length ||
+      result.blockers.length ||
+      result.warnings.length ||
+      result.balance !== balance ||
+      report.expenses !== result.expenses ||
+      report.transfers !== result.transfers ||
+      JSON.stringify(report.lines) !== JSON.stringify(result.lines)
+    )
+      throw invalid;
+    const current = await sourceFor(supabase, { implementationId, month });
+    // A solicitação já existe durante a baixa. Apenas seu indicador pode divergir.
+    const fresh = sourceSchema.parse({ ...current.source, pixOpen: false });
+    if (JSON.stringify(source) !== JSON.stringify(fresh)) throw invalid;
+  } catch {
+    throw invalid;
+  }
+}
+
 async function assertServerPayoutReady(
   supabase: SupabaseClient<Database>,
   implementationId: string,
@@ -69,6 +128,14 @@ async function assertServerPayoutReady(
     throw new Error("Confira as pendências deste imóvel no fechamento do mês antes de continuar.");
   if (matches[0].balance !== checked.balance)
     throw new Error("O saldo diverge da conferência do mês. Atualize o fechamento.");
+  await assertArchivedClosing(
+    supabase,
+    implementationId,
+    competence,
+    link.data.owner_id,
+    link.data.core_property_id,
+    checked.balance,
+  );
   return { balance: checked.balance, fee };
 }
 

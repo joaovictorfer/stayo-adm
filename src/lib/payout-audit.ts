@@ -64,6 +64,7 @@ export type AuditInput = {
 };
 export type AuditState = "import" | "review" | "ready" | "paid" | "empty";
 export type PropertyAudit = {
+  documentStatus?: { label: string; balance: number | null; closed: boolean } | null;
   implementationId: string;
   snapshot: string | null;
   cancellations: {

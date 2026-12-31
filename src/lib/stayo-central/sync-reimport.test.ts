@@ -118,6 +118,7 @@ let statementOk: boolean;
 let financeOk: boolean;
 let finance404: boolean;
 let truncated: string | null;
+let schemaIssue: { table: string; code: string } | null;
 let adjustmentHistory: {
   reservation_id: string;
   item_id?: string;
@@ -149,7 +150,10 @@ function createSupabase() {
   const history = (table: string, data: unknown[]) => ({
     data,
     count: data.length + Number(truncated === table),
-    error: null,
+    error:
+      schemaIssue?.table === table
+        ? { code: schemaIssue.code, message: `relation "public.${table}" does not exist` }
+        : null,
   });
   const write = (patch: Record<string, unknown> | null) => ({
     match: (scope: Record<string, unknown>) => ({
@@ -305,6 +309,7 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     financeOk = true;
     finance404 = false;
     truncated = null;
+    schemaIssue = null;
     adjustmentHistory = [];
     receiptHistory = [];
     enrolled = [];
@@ -1703,6 +1708,40 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     remoteItems = [{ ...remote, status: "cancelled" }];
     expect(await runSync(true)).toMatchObject({ kept: 1, removed: 0, failed: 0 });
     expect(currentRow().missing_amounts).toContain(CENTRAL_CANCELLED_OR_BLOCKED);
+  });
+  it("na base anterior à 0117 sinaliza cancelamento do Guia sem apagar a reserva", async () => {
+    await runSync();
+    const original = currentRow().id;
+    remoteItems = [{ ...remote, status: "cancelled" }];
+    schemaIssue = { table: "payout_receipt_revisions", code: "42P01" };
+    expect(await runSync(true)).toMatchObject({ protected: 1, removed: 0, failed: 0 });
+    expect(currentRow()).toMatchObject({
+      id: original,
+      missing_amounts: [CENTRAL_CANCELLED_OR_BLOCKED],
+    });
+  });
+  it("preserva a operação padrão sem adesões ou retentativa anterior à 0118", async () => {
+    schemaIssue = { table: "payout_sync_enrollments", code: "42P01" };
+    expect(await runJob("2026-10-01")).toMatchObject({ properties: 1, imported: 1 });
+    expect(mocks.get).toHaveBeenCalledWith(
+      "/admin/reservations",
+      expect.anything(),
+      expect.objectContaining({ checkin_from: "2026-10-01" }),
+    );
+    projectStatus = "prospect";
+    operationalStatus = "implantacao";
+    enrolled = [{ implementation_id: projectId, core_property_id: propertyId }];
+    expect(await runJob()).toMatchObject({ properties: 0 });
+  });
+  it("erro de acesso ao histórico ou adesões continua bloqueando a operação", async () => {
+    await runSync();
+    const before = structuredClone(rows);
+    remoteItems = [{ ...remote, status: "cancelled" }];
+    schemaIssue = { table: "payout_receipt_revisions", code: "42501" };
+    await expect(runSync()).rejects.toThrow(/histórico completo/);
+    schemaIssue = { table: "payout_sync_enrollments", code: "42501" };
+    await expect(runJob()).rejects.toThrow(/autorizações/);
+    expect(rows).toEqual(before);
   });
   it("atualizar manualmente depois da limpeza só muda campos financeiros e preserva ajuste", async () => {
     await runSync();

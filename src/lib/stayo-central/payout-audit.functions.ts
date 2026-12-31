@@ -12,7 +12,9 @@ export const readPayoutAudit = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     setResponseHeader("Cache-Control", "private, no-store");
     try {
-      return await readMonthlyAudit(context.supabase, data.month);
+      const audits = await readMonthlyAudit(context.supabase, data.month);
+      const { withDocumentStatus } = await import("../payout-month-document.server");
+      return await withDocumentStatus(context.supabase, data.month, audits);
     } catch {
       // Nenhum detalhe do provedor, do titular ou das consultas sai no erro.
       throw new Error(

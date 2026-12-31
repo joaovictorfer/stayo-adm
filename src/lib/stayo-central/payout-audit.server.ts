@@ -4,7 +4,7 @@ import type { Database } from "@/integrations/supabase/types";
 import { readPortfolioPages } from "../api/portfolio-pages";
 import { auditPortfolio, type FlowRecord } from "../payout-audit";
 import { reconcilePayoutCatalog } from "../payout-catalog";
-import { gate, listAll } from "./sync.server";
+import { gate, listAll, missingPayoutTable } from "./sync.server";
 import { mapSyncPool, validateReservationList } from "./sync-support";
 
 // Types for the incremental finance-only relation, without broadening the generated client.
@@ -70,15 +70,33 @@ const storedRow = z.object({
   notes: z.string().nullable(),
   missing_amounts: z.array(z.string()),
 });
-const statementRow = storedRow.extend({
+const originalRow = storedRow.extend({
   closing_revision: z.number().int().nullable(),
-  closing_received_cents: cents.nullable(),
-  closing_receipt_revision: z.number().int().nonnegative().nullable(),
-  closing_receipt_stale: z.boolean().nullable(),
   guest_name: z.string(),
   closing_kind: z.enum(["extension", "extra", "cancellation", "no_show", "note"]).nullable(),
   closing_source: z.string().uuid().nullable(),
 });
+const receiptColumns = {
+  closing_received_cents: cents.nullable(),
+  closing_receipt_revision: z.number().int().nonnegative().nullable(),
+  closing_receipt_stale: z.boolean().nullable(),
+};
+const statementRow = originalRow.extend(receiptColumns);
+const originalFields = `${fields},closing_kind,closing_source,guest_name,closing_revision`;
+const statementFields = `${originalFields},closing_received_cents,closing_receipt_revision,closing_receipt_stale`;
+
+function missingReceiptColumn(error: unknown) {
+  const parsed = z.object({ code: z.string(), message: z.string() }).safeParse(error);
+  if (!parsed.success) return false;
+  const { code, message } = parsed.data;
+  return Object.keys(receiptColumns).some(
+    (column) =>
+      (code === "42703" && message === `column payout_statement_rows.${column} does not exist`) ||
+      (code === "PGRST204" &&
+        message ===
+          `Could not find the '${column}' column of 'payout_statement_rows' in the schema cache`),
+  );
+}
 
 // A lista do mês é única para a carteira. Conferir cada imóvel antes de usar a lista
 // evita confundir uma transferência entre unidades com uma reserva nova.
@@ -115,6 +133,7 @@ export async function readMonthlyAudit(supabase: SupabaseClient<Database>, month
   const last = new Date(`${from}T00:00:00Z`);
   last.setUTCMonth(last.getUTCMonth() + 1, 0);
   const to = last.toISOString().slice(0, 10);
+  let legacyRows = false;
   const [
     projects,
     properties,
@@ -152,17 +171,22 @@ export async function readMonthlyAudit(supabase: SupabaseClient<Database>, month
         .range(start, end),
     ),
     readPortfolioPages(async (start, end) => {
-      const { data, count, error } = await supabase
-        .from("payout_statement_rows")
-        .select(
-          `${fields},closing_kind,closing_source,guest_name,closing_revision,closing_received_cents,closing_receipt_revision,closing_receipt_stale`,
-          { count: "exact" },
-        )
-        .gte("checkin_date", from)
-        .lte("checkin_date", to)
-        .order("id")
-        .range(start, end);
-      return { data: data && statementRow.array().parse(data), count, error };
+      const page = (columns: typeof originalFields | typeof statementFields) =>
+        supabase
+          .from("payout_statement_rows")
+          .select(columns, { count: "exact" })
+          .gte("checkin_date", from)
+          .lte("checkin_date", to)
+          .order("id")
+          .range(start, end);
+      let result = await page(legacyRows ? originalFields : statementFields);
+      if (start === 0 && missingReceiptColumn(result.error)) {
+        legacyRows = true;
+        result = await page(originalFields);
+      }
+      const { data, count, error } = result;
+      const schema = legacyRows ? originalRow : statementRow;
+      return { data: data && schema.array().parse(data), count, error };
     }),
     readPortfolioPages((start, end) =>
       supabase
@@ -214,7 +238,10 @@ export async function readMonthlyAudit(supabase: SupabaseClient<Database>, month
         .eq("competence", month)
         .order("id")
         .range(start, end),
-    ),
+    ).catch((error: unknown) => {
+      if (missingPayoutTable(error, "payout_flow_confirmations")) return null;
+      throw error;
+    }),
   ]);
   const catalog = reconcilePayoutCatalog(projects, properties);
   const bookings = monthlyBookings(reservations, month);
@@ -244,7 +271,8 @@ export async function readMonthlyAudit(supabase: SupabaseClient<Database>, month
   ) {
     throw new Error("As reservas mudaram durante a leitura. Confira o mês novamente.");
   }
-  return auditPortfolio({
+  const legacyReceipts = legacyRows || confirmations === null;
+  const audits = auditPortfolio({
     month,
     projects: catalog.ready,
     bookings,
@@ -254,8 +282,25 @@ export async function readMonthlyAudit(supabase: SupabaseClient<Database>, month
     expenses,
     transfers,
     conditions,
-    confirmations,
+    confirmations: confirmations ?? [],
     accountIds: accounts.map((a) => a.id),
+  });
+  return audits.map((audit) => {
+    if (!legacyReceipts) return { ...audit, legacyReceipts };
+    // A projeção anterior permite a conferência, mas não comprova que o
+    // proprietário recebeu ou que o pagamento deste mês foi autorizado.
+    return {
+      ...audit,
+      legacyReceipts,
+      state: audit.state === "ready" ? ("review" as const) : audit.state,
+      reportReady: false,
+      receipts: [],
+      toConfirm: [],
+      issues:
+        audit.state === "empty"
+          ? audit.issues
+          : [...audit.issues, "Histórico de recebimentos indisponível. Pix bloqueado."],
+    };
   });
 }
 
