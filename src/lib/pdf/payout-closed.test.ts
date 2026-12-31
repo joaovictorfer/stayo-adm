@@ -61,18 +61,20 @@ describe("Demonstrativo do fechamento", () => {
       guest_name: "SEGREDO",
     };
     const pdf = await PDFDocument.load(await render({ ...report, lines: [line] }));
-    expect(pdf.getPageCount()).toBe(1);
+    expect(pdf.getPageCount()).toBe(2);
     expect(pdf.getTitle()).toContain("Versão 2");
     const labels = spy.mock.calls.map(([text]) => text);
     expect(labels).toEqual(
       expect.arrayContaining([
         "Fechamento em 31/12/2026",
-        "29/12/2026 a 03/01/2027",
+        "29/12 a 03/01",
         "R$ 800,00",
-        "R$ -300,00",
-        "R$ -100,00",
-        "R$ -50,00",
+        "R$ 300,00",
+        "– R$ 100,00",
+        "R$ 50,00",
         "R$ 350,00",
+        "R$ 700,00",
+        "Recibo de repasse",
         "Parcial",
       ]),
     );
@@ -86,8 +88,8 @@ describe("Demonstrativo do fechamento", () => {
     expect(pdf.getPageCount()).toBeGreaterThan(3);
     const labels = spy.mock.calls.map(([text]) => text);
     expect(labels.filter((t) => t === "RSV-99001")).toHaveLength(70);
-    expect(labels.filter((t) => t === "Origem e período")).toHaveLength(pdf.getPageCount());
-    expect(labels.filter((t) => t === "Resumo do mês")).toHaveLength(1);
+    expect(labels.filter((t) => t === "Reserva / Doc.")).toHaveLength(pdf.getPageCount() - 1);
+    expect(labels.filter((t) => t === "Detalhamento do repasse")).toHaveLength(1);
   });
   it("distingue saldo a compensar, zerado e prévia", async () => {
     const spy = vi.spyOn(PDFPage.prototype, "drawText");
@@ -95,10 +97,10 @@ describe("Demonstrativo do fechamento", () => {
     expect(spy.mock.calls.some(([t]) => t === "A compensar")).toBe(true);
     spy.mockClear();
     await render({ ...report, expenses: 45000, balance: 0 });
-    expect(spy.mock.calls.some(([t]) => t === "Sem saldo")).toBe(true);
+    expect(spy.mock.calls.some(([t]) => t === "Pago")).toBe(true);
     spy.mockClear();
     await render({ ...report, version: 0, preliminary: true });
-    expect(spy.mock.calls.some(([t]) => t === "Prévia parcial")).toBe(true);
+    expect(spy.mock.calls.some(([t]) => t === "PRÉVIA / PARCIAL")).toBe(true);
     expect(spy.mock.calls.some(([t]) => t === "R$ 350,00")).toBe(false);
   });
   it("recusa saldo ou parcelas inconsistentes e assinatura inválida", async () => {
@@ -113,4 +115,46 @@ describe("Demonstrativo do fechamento", () => {
       }),
     ).rejects.toThrow();
   });
+});
+
+it("mantém o repasse total tanto na versão original como após baixa integral", async () => {
+  const draw = vi.spyOn(PDFPage.prototype, "drawText");
+  const input = { ...report, transfers: 0, balance: 40000 };
+  const ledger = {
+    expenses: [
+      {
+        category: "manutencao",
+        occurred_on: "2026-12-08",
+        charged_to_owner: true,
+        amount_cents: 10000,
+      },
+    ],
+    transfers: [
+      { competence: input.month, amount_cents: 40000, paid_on: "2027-01-04", method: "pix" },
+    ],
+  };
+  const opts = { ownerName: "Proprietário de teste", historical: false, ledger, receipts: [] };
+  await generateClosedReportPdf(input, palette, assets, opts);
+  const labels = () => draw.mock.calls.map(([v]) => v).join(" ");
+  expect(labels().match(/Saldo a repassar R\$ 700,00/g)).toHaveLength(2);
+  expect(labels()).toContain("Em aberto R$ 0,00");
+  expect(labels()).toContain("04/01/2027 Pix R$ 400,00");
+  expect(labels()).toContain("08/12/2026 Manutenção R$ 100,00");
+  expect(labels()).toContain("Recibo de repasse Pago");
+  expect(input.balance).toBe(40000);
+  draw.mockClear();
+  await generateClosedReportPdf(input, palette, assets, {
+    ...opts,
+    historical: true,
+    ledger: { ...ledger, transfers: [] },
+  });
+  expect(labels()).toContain("Em aberto no fechamento R$ 400,00");
+  expect(labels()).not.toContain("Recibo de repasse");
+  expect(labels()).not.toContain("04/01/2027");
+  await expect(
+    generateClosedReportPdf(input, palette, assets, {
+      ...opts,
+      ledger: { expenses: [], transfers: [] },
+    }),
+  ).rejects.toThrow(/lançamentos/);
 });

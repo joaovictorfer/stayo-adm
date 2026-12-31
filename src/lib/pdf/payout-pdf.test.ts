@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { PDFDocument, PDFPage } from "pdf-lib";
+import { describe, expect, it, vi } from "vitest";
 import { computeStatement } from "../payout-statement";
 import {
   payoutPdfCpf,
@@ -376,5 +377,100 @@ describe("parcela já recebida pelo proprietário", () => {
       }),
     ]);
     for (const pdf of pdfs) expect(pdf.byteLength).toBeGreaterThan(1000);
+  });
+});
+
+describe("PDF mensal com detalhamento", () => {
+  it.each([0, 50000, 166000])(
+    "exibe sempre o valor do mês, com baixa de %i centavos",
+    async (paid) => {
+      const spy = vi.spyOn(PDFPage.prototype, "drawText");
+      const draw = vi.spyOn(PDFPage.prototype, "drawSvgPath");
+      try {
+        const bytes = await generatePayoutPdf({
+          ...input,
+          reservations: [{ ...reservation, channel: "airbnb" }],
+          transfers: paid
+            ? [
+                {
+                  competence: input.competence,
+                  amount_cents: paid,
+                  paid_on: "2026-11-02",
+                  method: "pix",
+                },
+              ]
+            : [],
+          expenses: [
+            {
+              id: "e",
+              category: "manutencao",
+              description: "Observação interna",
+              amount_cents: 10000,
+              charged_to_owner: true,
+              occurred_on: "2026-10-03",
+            },
+            {
+              category: "limpeza",
+              description: "Somente Stayo",
+              amount_cents: 1200,
+              charged_to_owner: false,
+              occurred_on: "2026-10-04",
+            },
+            {
+              category: "taxas",
+              description: "Outro mês",
+              amount_cents: 2300,
+              charged_to_owner: true,
+              occurred_on: "2026-11-04",
+            },
+          ],
+          expenseReceiptIds: ["e"],
+        });
+        expect((await PDFDocument.load(bytes)).getPageCount()).toBe(2);
+        const labels = spy.mock.calls.map(([t]) => t).join(" ");
+        expect(labels).toContain(
+          "Total das hospedagens R$ 2.200,00 Stayo · 20% – R$ 440,00 Despesas – R$ 100,00 Saldo a repassar R$ 1.660,00",
+        );
+        expect(labels).toContain(
+          "Em aberto R$ " + (paid === 0 ? "1.660,00" : paid === 50000 ? "1.160,00" : "0,00"),
+        );
+        expect(labels).toContain("Manutenção · Anexo 1");
+        expect(labels).not.toMatch(
+          /Observação interna|Outro mês|Somente Stayo|12345678909|Hóspede de teste|competência pela|Registros pendentes|Recibo de repasse/i,
+        );
+        expect(draw).toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+        draw.mockRestore();
+      }
+    },
+  );
+  it("rejeita referências a recibos de outra despesa", async () => {
+    await expect(generatePayoutPdf({ ...input, expenseReceiptIds: ["outra"] })).rejects.toThrow(
+      /vínculo/,
+    );
+  });
+  it("mantém as reservas compactas e o detalhamento na segunda página de um mês longo", async () => {
+    const draw = vi.spyOn(PDFPage.prototype, "drawText");
+    try {
+      const pdf = await generatePayoutPdf({
+        ...input,
+        reservations: Array.from({ length: 30 }, (_, i) => ({
+          ...reservation,
+          reservation_code: "TEST-" + i,
+        })),
+      });
+      const pages = await PDFDocument.load(pdf);
+      expect(pages.getPageCount()).toBeGreaterThan(3);
+      const rows = draw.mock.calls.filter(([s]) => s.startsWith("TEST-"));
+      expect(rows).toHaveLength(30);
+      expect(rows[0]![1]!.y! - rows[1]![1]!.y!).toBeCloseTo(44);
+      const index = draw.mock.calls.findIndex(([s]) => s === "Detalhamento do repasse");
+      expect((draw.mock.contexts[index] as PDFPage).doc.getPages()[1]).toBe(
+        draw.mock.contexts[index],
+      );
+    } finally {
+      draw.mockRestore();
+    }
   });
 });

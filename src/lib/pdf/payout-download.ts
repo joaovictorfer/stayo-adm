@@ -2,7 +2,8 @@ import officialLogo from "../../assets/stayo-logo-white.png.asset.json";
 import bodyFont from "../../assets/payout-figtree.ttf.asset.json";
 import headingFont from "../../assets/payout-outfit.ttf.asset.json";
 import { generatePayoutPdf, type PayoutPdfInput, type PayoutPdfPalette } from "./payout-pdf";
-import { appendPayoutReceipts } from "./payout-receipt-pdf";
+import type { ExpenseAttachment } from "./payout-monthly-data";
+import { appendExpenseReceipts, appendPayoutReceipts } from "./payout-receipt-pdf";
 import { loadDefaultPayoutSignature } from "./payout-signature";
 
 /** Uses the light, print palette even when the administrative UI is in dark mode. */
@@ -47,54 +48,67 @@ async function bytes(url: string) {
     throw new Error("Não foi possível carregar a identidade visual do PDF. Tente novamente.");
   return new Uint8Array(await response.arrayBuffer());
 }
+// A capa autorizada é privada. Só os pixels da miniatura entram no PDF.
+async function monthlyCover(url?: string | null) {
+  if (!url) return;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return;
+    const image = await createImageBitmap(await res.blob());
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = 420;
+      canvas.height = 304;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      const scale = Math.max(canvas.width / image.width, canvas.height / image.height);
+      const w = image.width * scale,
+        h = image.height * scale;
+      ctx.drawImage(image, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+      const jpeg = await new Promise<Blob | null>((done) =>
+        canvas.toBlob(done, "image/jpeg", 0.87),
+      );
+      return jpeg ? new Uint8Array(await jpeg.arrayBuffer()) : undefined;
+    } finally {
+      image.close();
+    }
+  } catch {
+    // Uma capa ausente ou expirada não impede o fechamento. Não substituir por outra foto.
+    return;
+  }
+}
 export async function downloadPayoutPdf(
   input: Omit<PayoutPdfInput, "palette" | "assets">,
   coverUrl?: string | null,
   receipts: { name: string; mime: string; url: string }[] = [],
+  expenseReceipts: ExpenseAttachment[] = [],
 ) {
-  const [logo, body, heading, signature] = await Promise.all([
+  const [logo, body, heading, signature, cover] = await Promise.all([
     bytes(officialLogo.url),
     bytes(bodyFont.url),
     bytes(headingFont.url),
     loadDefaultPayoutSignature(),
+    monthlyCover(coverUrl),
   ]);
-  let cover: Uint8Array | undefined;
-  if (coverUrl) {
-    try {
-      const bitmap = await createImageBitmap(new Blob([await bytes(coverUrl)]));
-      const canvas = document.createElement("canvas");
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      const context = canvas.getContext("2d");
-      if (context) {
-        context.drawImage(bitmap, 0, 0);
-        bitmap.close();
-        const blob = await new Promise<Blob | null>((resolve) =>
-          canvas.toBlob(resolve, "image/jpeg", 0.85),
-        );
-        if (blob) cover = new Uint8Array(await blob.arrayBuffer());
-      }
-    } catch {
-      /* An unavailable real cover is omitted, never replaced by another property's photo. */
-    }
-  }
   const palette = printPalette();
   const report = await generatePayoutPdf({
     ...input,
+    expenseReceiptIds: expenseReceipts.map((r) => r.expenseId),
     signature,
     palette,
-    assets: { logo, bodyFont: body, headingFont: heading, ...(cover ? { cover } : {}) },
+    assets: { logo, bodyFont: body, headingFont: heading, ...(cover && { cover }) },
   });
+  const withExpenses = await appendExpenseReceipts(report, expenseReceipts, palette.navy);
   const attachments = await Promise.all(
     receipts.map(async (receipt) => ({ ...receipt, bytes: await bytes(receipt.url) })),
   );
   const pdf = attachments.length
-    ? await appendPayoutReceipts(report, attachments, palette.navy)
-    : report;
+    ? await appendPayoutReceipts(withExpenses, attachments, palette.navy)
+    : withExpenses;
   const url = URL.createObjectURL(new Blob([new Uint8Array(pdf)], { type: "application/pdf" }));
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `STAYO-Repasse-${input.property.replace(/[^\p{L}\p{N}]+/gu, "-")}-${input.competence}.pdf`;
+  anchor.download = `STAYO-Repasse-${receipts.length ? "INTERNO-" : ""}${input.property.replace(/[^\p{L}\p{N}]+/gu, "-")}-${input.competence}.pdf`;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }

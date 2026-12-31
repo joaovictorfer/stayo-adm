@@ -57,3 +57,35 @@ it("appends a PNG receipt as a final A4 page", async () => {
   expect(result.getPageCount()).toBe(2);
   expect(result.getPage(1).getSize()).toEqual({ width: 595.28, height: 841.89 });
 });
+
+it("insere só páginas visuais dos recibos de despesas e para se um arquivo expirar", async () => {
+  const { appendExpenseReceipts } = await import("./payout-receipt-pdf");
+  const { vi } = await import("vitest");
+  const report = await PDFDocument.create();
+  report.addPage();
+  report.addPage();
+  const original = await PDFDocument.create();
+  original.addPage().drawText("Comprovante A");
+  original.addPage().drawText("Comprovante B");
+  const input = await original.save();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      url === "valido" ? new Response(new Uint8Array(input)) : new Response(null, { status: 403 }),
+    ),
+  );
+  try {
+    const pdf = await report.save();
+    const attachment = { mime: "application/pdf", url: "valido" };
+    const result = await PDFDocument.load(
+      await appendExpenseReceipts(pdf, [attachment], [0, 0, 0]),
+    );
+    expect(result.getPageCount()).toBe(4);
+    expect(result.getPage(2).getWidth()).toBeCloseTo(595.28);
+    await expect(
+      appendExpenseReceipts(pdf, [attachment, { ...attachment, url: "expirado" }], [0, 0, 0]),
+    ).rejects.toThrow(/indisponível/);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
