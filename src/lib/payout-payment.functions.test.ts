@@ -1,6 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
+import { initialForm, type MonthSource } from "./payout-month-document";
 
-const { readMonthlyAudit } = vi.hoisted(() => ({ readMonthlyAudit: vi.fn() }));
+const { readMonthlyAudit, readRevision, sourceFor } = vi.hoisted(() => ({
+  readMonthlyAudit: vi.fn(),
+  readRevision: vi.fn(async (): Promise<unknown> => null),
+  sourceFor: vi.fn(),
+}));
+vi.mock("./payout-archive.server", () => ({ readRevision }));
+vi.mock("./payout-month-document.server", async (original) => ({
+  ...(await original<typeof import("./payout-month-document.server")>()),
+  sourceFor,
+}));
 vi.mock("./stayo-central/payout-audit.server", () => ({ readMonthlyAudit }));
 vi.mock("@tanstack/react-start", () => ({
   createServerFn: () => {
@@ -33,6 +43,8 @@ import { validateReceiptDocument } from "./pdf/payout-receipt-pdf";
 
 const implementationId = "11111111-1111-4111-8111-111111111111";
 const requestId = "44444444-4444-4444-8444-444444444444";
+const owner = "22222222-2222-4222-8222-222222222222";
+const core = "55555555-5555-4555-8555-555555555555";
 const reservation = (
   missing_amounts: string[] = [],
   notes: string | null = writeFinanceContractMarker(null, true),
@@ -151,7 +163,7 @@ describe("validação independente da taxa para Pix", () => {
                     amount_cents: amount,
                     created_by: "admin",
                   }
-                : { unit: "Teste", owner_id: "synthetic", status: "ativo" },
+                : { unit: "Teste", owner_id: owner, core_property_id: core, status: "ativo" },
             error: null,
           }),
         }),
@@ -186,6 +198,188 @@ describe("validação independente da taxa para Pix", () => {
     expect(readMonthlyAudit).toHaveBeenCalledWith(supabase, data.competence);
     expect(result).toMatchObject({ code: "pix-simulado", request: { amount_cents: 75000 } });
     expect(result).not.toHaveProperty("request.snapshot.reservations");
+  });
+
+  function archive() {
+    const item = {
+      code: "RSV-00001",
+      channel: "airbnb",
+      arrival: "2026-10-05",
+      departure: "2026-10-07",
+    };
+    const source: MonthSource = {
+      implementationId,
+      owner,
+      core,
+      month: data.competence,
+      property: "Teste",
+      status: "ativo",
+      fee: 20,
+      mode: "day10_report",
+      expenses: [],
+      transfers: [],
+      pixOpen: false,
+      rows: [
+        {
+          ...item,
+          id: requestId,
+          origin: reservation().central_reservation_id,
+          parent: null,
+          item: false,
+          revision: "1",
+          pct: null,
+          gross: 100000,
+          cleaning: 0,
+          platform: 0,
+          netted: false,
+          direct: 0,
+          fixed: false,
+          excluded: false,
+          issues: [],
+          pendingIdentity: false,
+          locked: false,
+        },
+      ],
+    };
+    const at = "2026-11-01T00:00:00.000Z";
+    const report = {
+      property: source.property,
+      month: source.month,
+      version: 2,
+      closedAt: at,
+      preliminary: false,
+      lines: [{ ...item, pct: 20, net: 100000, fee: 20000, share: 80000, received: 0 }],
+      expenses: 0,
+      transfers: 0,
+      balance: 80000,
+    };
+    return {
+      revision: 2,
+      payload: {
+        action: "close",
+        at,
+        actor: requestId,
+        source,
+        form: initialForm(source),
+        report,
+        versions: [2],
+      },
+    };
+  }
+
+  it("aceita a revisão íntegra mesmo com campos desserializados em outra ordem", async () => {
+    const supabase = db(20);
+    const saved = archive();
+    readMonthlyAudit.mockResolvedValueOnce([ready]);
+    readRevision.mockResolvedValueOnce(saved);
+    sourceFor.mockResolvedValueOnce({
+      source: Object.fromEntries(Object.entries(saved.payload.source).reverse()),
+    });
+    await expect(prepare({ data, context: { supabase } })).resolves.toMatchObject({
+      code: "pix-simulado",
+    });
+    expect(readRevision).toHaveBeenCalledWith(supabase, implementationId, data.competence);
+  });
+
+  it.each([
+    "save",
+    "reopen",
+    "preliminary",
+    "malformed",
+    "adjusted",
+    "property",
+    "month",
+    "owner",
+    "core",
+    "version",
+    "line",
+    "balance",
+    "access",
+  ])("recusa a revisão incompatível antes da preparação (%s)", async (kind) => {
+    const supabase = db(20);
+    const saved = archive();
+    const { source, report, form } = saved.payload;
+    switch (kind) {
+      case "save":
+      case "reopen":
+        saved.payload.action = kind;
+        break;
+      case "preliminary":
+        report.preliminary = true;
+        break;
+      case "adjusted":
+        form.rows[0]!.extra = 1;
+        form.rows[0]!.cleaning = 1;
+        form.reason = "ajuste com mesmo saldo";
+        break;
+      case "property":
+        source.implementationId = requestId;
+        break;
+      case "month":
+        report.month = "2026-11";
+        break;
+      case "owner":
+        source.owner = requestId;
+        break;
+      case "core":
+        source.core = requestId;
+        break;
+      case "version":
+        saved.revision++;
+        break;
+      case "line":
+        report.lines[0]!.net++;
+        break;
+      case "balance":
+        report.balance++;
+        break;
+    }
+    readMonthlyAudit.mockResolvedValueOnce([ready]);
+    sourceFor.mockResolvedValue({ source });
+    if (kind === "access") readRevision.mockRejectedValueOnce(new Error("segredo"));
+    else
+      readRevision.mockResolvedValueOnce(
+        kind === "malformed" ? { revision: 1, payload: {} } : saved,
+      );
+    await expect(prepare({ data, context: { supabase } })).rejects.toThrow(/Pix/);
+    expect(supabase.rpc).not.toHaveBeenCalledWith("admin_prepare_payout", expect.anything());
+  });
+
+  it("bloqueia a baixa antes do arquivo se uma reserva mudou sem alterar o saldo", async () => {
+    const supabase = db(20);
+    const saved = archive();
+    const current = archive().payload.source;
+    current.pixOpen = true;
+    current.rows[0]!.revision = "2";
+    sourceFor.mockResolvedValueOnce({ source: current });
+    readRevision.mockResolvedValueOnce(saved);
+    readMonthlyAudit.mockResolvedValueOnce([ready]);
+    const file = { arrayBuffer: vi.fn() };
+    await expect(
+      finalize({
+        data: { requestId, amount: 80000, file },
+        context: { supabase, userId: "admin" },
+      }),
+    ).rejects.toThrow("diverge");
+    expect(file.arrayBuffer).not.toHaveBeenCalled();
+    expect(supabase.rpc).not.toHaveBeenCalledWith("admin_finalize_payout", expect.anything());
+  });
+
+  it("permite conferir o comprovante quando só o indicador de Pix em aberto mudou", async () => {
+    const supabase = db(20);
+    const saved = archive();
+    sourceFor.mockResolvedValueOnce({ source: { ...saved.payload.source, pixOpen: true } });
+    readRevision.mockResolvedValueOnce(saved);
+    readMonthlyAudit.mockResolvedValueOnce([ready]);
+    const file = { arrayBuffer: vi.fn().mockRejectedValue(new Error("Leitura simulada")) };
+    await expect(
+      finalize({
+        data: { requestId, amount: 80000, file },
+        context: { supabase, userId: "admin" },
+      }),
+    ).rejects.toThrow("Leitura simulada");
+    expect(file.arrayBuffer).toHaveBeenCalledOnce();
+    expect(supabase.rpc).not.toHaveBeenCalledWith("admin_finalize_payout", expect.anything());
   });
 
   it.each([

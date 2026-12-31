@@ -59,6 +59,29 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 const asFields = (value: unknown) => (isObject(value) ? value : undefined);
 
+// Somente relações novas nas migrations 0116–0118. Não tratar falhas de
+// acesso, conectividade ou uma dependência interna da consulta como ausência.
+export function missingPayoutTable(
+  error: unknown,
+  table:
+    | "payout_flow_confirmations"
+    | "payout_receipt_revisions"
+    | "payout_sync_runs"
+    | "payout_sync_enrollments",
+) {
+  if (!isObject(error)) return false;
+  const message = error["message"];
+  if (error["code"] === "42P01")
+    return (
+      message === `relation "public.${table}" does not exist` ||
+      message === `relation "${table}" does not exist`
+    );
+  return (
+    error["code"] === "PGRST205" &&
+    message === `Could not find the table 'public.${table}' in the schema cache`
+  );
+}
+
 export async function gate(
   ctx: { supabase: Pick<SupabaseClient<Database>, "rpc"> },
   resource: "reservations" | "owners" = "reservations",
@@ -528,19 +551,31 @@ export async function syncProjectMonth(
   // Mesmo um item estornado mantém sua referência histórica. Uma reserva
   // cancelada com histórico precisa de conciliação em vez de exclusão.
   const adjustedIds = new Set<string>();
+  let receiptHistoryAvailable = true;
   if (inactive.length) {
     for (const table of ["payout_closing_items", "payout_receipt_revisions"] as const) {
       // Para o job o único campo autorizado do histórico de recebimentos é reservation_id.
       for (let i = 0; i < inactive.length; i += 60) {
+        const result = await (context.supabase as Pick<SupabaseClient, "from">)
+          .from(table)
+          .select("reservation_id", { count: "exact" })
+          .in(
+            "reservation_id",
+            inactive.slice(i, i + 60).map((r) => r.id),
+          )
+          .limit(1001);
+        if (
+          table === "payout_receipt_revisions" &&
+          i === 0 &&
+          missingPayoutTable(result.error, table)
+        ) {
+          // Não é possível descartar um vínculo histórico. Manter a reserva
+          // local e sinalizar o cancelamento, sem apagar a rotina associada.
+          receiptHistoryAvailable = false;
+          break;
+        }
         const references = await history<{ reservation_id: string | null }>(
-          (context.supabase as Pick<SupabaseClient, "from">)
-            .from(table)
-            .select("reservation_id", { count: "exact" })
-            .in(
-              "reservation_id",
-              inactive.slice(i, i + 60).map((r) => r.id),
-            )
-            .limit(1001),
+          Promise.resolve(result),
         );
         for (const ref of references) if (ref.reservation_id) adjustedIds.add(ref.reservation_id);
       }
@@ -975,7 +1010,8 @@ export async function syncProjectMonth(
   for (const row of inactive) {
     const remote = byId.get(row.central_reservation_id!);
     const cancelled = remote?.is_block || remote?.status === "cancelled";
-    const protectedRow = hasProtectedHistory(row) || startedIds.has(row.id);
+    const protectedRow =
+      hasProtectedHistory(row) || startedIds.has(row.id) || (cancelled && !receiptHistoryAvailable);
     const adjusted = row.manual_amounts?.length > 0 || adjustedIds.has(row.id);
     if (protectedRow) {
       totals.protected++;
@@ -1046,18 +1082,17 @@ export async function runUpcomingSync(
       .select("implementation_id,core_property_id", { count: "exact" })
       .eq("enabled", true),
   ]);
+  const legacy = missingPayoutTable(enrolled.error, "payout_sync_enrollments");
   if (
     local.error ||
     !local.data ||
     local.count !== local.data.length ||
-    enrolled.error ||
-    !enrolled.data ||
-    enrolled.count !== enrolled.data.length
+    (!legacy && (enrolled.error || !enrolled.data || enrolled.count !== enrolled.data.length))
   )
     throw new Error("Não foi possível ler todos os imóveis e autorizações da sincronização.");
   const grants = z
     .array(z.object({ implementation_id: z.string().uuid(), core_property_id: z.string().uuid() }))
-    .parse(enrolled.data);
+    .parse(legacy ? [] : enrolled.data);
   const projects = local.data.filter(
     (p) =>
       canSyncPayoutProject(p.status) &&
@@ -1073,7 +1108,7 @@ export async function runUpcomingSync(
   // Chamadas interativas não ampliam o período solicitado pelo operador.
   const periods = monthsFrom(today, months);
   const current = today.slice(0, 7);
-  if (!context.userId && Number(today.slice(8, 10)) <= 10) {
+  if (!legacy && !context.userId && Number(today.slice(8, 10)) <= 10) {
     const prev = new Date(current + "-01T00:00:00Z");
     prev.setUTCMonth(prev.getUTCMonth() - 1);
     periods.unshift(prev.toISOString().slice(0, 7));

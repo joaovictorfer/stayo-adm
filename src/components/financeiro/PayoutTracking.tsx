@@ -31,7 +31,7 @@ export function PayoutTracking({ project }: { project: Project | undefined }) {
         </button>
       </p>
     );
-  if (!track.data) return null;
+  if (!track.data || track.data.legacyTracking) return null;
   if (!project) {
     const last = track.data.latest;
     const stale = !!last && Date.now() - Date.parse(last.started_at) > 35 * 60000;

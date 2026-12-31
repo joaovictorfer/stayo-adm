@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
-import { gate, checkPayoutLink } from "./sync.server";
+import { gate, checkPayoutLink, missingPayoutTable } from "./sync.server";
 import { readPortfolioPages } from "../api/portfolio-pages";
 type Connection = SupabaseClient<Database>;
 type Run = {
@@ -43,15 +43,26 @@ export async function readTracking(db: Connection) {
         .eq("enabled", true)
         .order("implementation_id")
         .range(start, end),
-    ),
+    ).catch((error: unknown) => {
+      if (missingPayoutTable(error, "payout_sync_enrollments")) return null;
+      throw error;
+    }),
     c
       .from("payout_sync_runs")
       .select("started_at,finished_at,status,failed,properties,failed_properties")
       .order("started_at", { ascending: false })
       .limit(2),
   ]);
-  if (last.error || !last.data) throw new Error("Atualização automática indisponível.");
-  return { enrolled, latest: last.data[0] ?? null, previous: last.data[1] ?? null };
+  if (enrolled === null && missingPayoutTable(last.error, "payout_sync_runs"))
+    return { legacyTracking: true, enrolled: [], latest: null, previous: null };
+  if (enrolled === null || last.error || !last.data)
+    throw new Error("Atualização automática indisponível.");
+  return {
+    legacyTracking: false,
+    enrolled,
+    latest: last.data[0] ?? null,
+    previous: last.data[1] ?? null,
+  };
 }
 export async function changeTracking(
   db: Connection,
@@ -91,8 +102,11 @@ export async function trackJob(db: Connection, execute: () => Promise<Summary>) 
     .insert({ status: "running" })
     .select("id")
     .single();
-  if (error || !data) throw new Error("Falha ao iniciar acompanhamento.");
+  // A instalação anterior à 0118 já executava a rotina sem registrar os horários.
+  const legacy = missingPayoutTable(error, "payout_sync_runs");
+  if (!legacy && (error || !data)) throw new Error("Falha ao iniciar acompanhamento.");
   const finish = async (status: Run["status"], result?: Summary) => {
+    if (legacy || !data) return;
     const saved = await c
       .from("payout_sync_runs")
       .update({
@@ -117,6 +131,7 @@ export async function trackJob(db: Connection, execute: () => Promise<Summary>) 
   const partial = result.failed > 0 || result.failedProperties > 0;
   await finish(partial ? "partial" : "success", result);
   return {
+    tracked: !legacy,
     ok: !partial,
     partial,
     properties: result.properties,

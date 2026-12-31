@@ -3,7 +3,8 @@ import { payoutSnapshot } from "@/lib/payout-snapshot";
 import { localISODate } from "@/lib/local-date";
 import { propertyLabel } from "@/lib/property-label";
 import { MonthPicker } from "@/components/ui/month-picker";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { PayoutMonthEditor } from "@/components/financeiro/PayoutMonthEditor";
+import { createFileRoute, Link, useBlocker } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -181,6 +182,7 @@ function Page() {
       return (
         row &&
         (row.state === "review" || row.state === "import") &&
+        !row.documentStatus?.closed &&
         matchesPayoutPropertySearch(p, q) &&
         (filter === "all" || filter === row.state)
       );
@@ -270,8 +272,31 @@ function Page() {
   const target = `${impl}:${period}:${period === "ano" ? year : month}`;
   const visibleResults = syncTarget === target ? syncResults : [];
   const [freshRun, setFreshRun] = useState(false);
+  const [documentMode, setDocumentMode] = useState<{ key: string; edit: boolean } | null>(null);
+  const [documentBusy, setDocumentBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  useBlocker({
+    disabled: !dirty && !documentBusy,
+    enableBeforeUnload: dirty || documentBusy,
+    shouldBlockFn: () => documentBusy || !window.confirm("Sair e descartar alterações não salvas?"),
+  });
+  const editing =
+    !!impl &&
+    period === "mes" &&
+    !!data.data &&
+    !data.data.tr.length &&
+    (documentMode?.key === target
+      ? documentMode.edit
+      : !!current?.legacyReceipts ||
+        data.data.fee === null ||
+        !!current?.documentStatus ||
+        audit.isError);
   const runSync = async (retry = false, fresh = retry ? freshRun : false) => {
-    if (!impl) return;
+    if (!impl || documentBusy) return;
+    if (dirty) {
+      toast.warning("Salve o rascunho antes de atualizar.");
+      return;
+    }
     if (
       !retry &&
       fresh &&
@@ -310,6 +335,7 @@ function Page() {
           if (!result.ok) throw new Error("Ficha não vinculada ao STAYO APP.");
           for (const key of [
             ["payout", impl, selectedMonth],
+            ["payout-document", impl, selectedMonth],
             ["payout-annual", impl],
             ["op-movements"],
             ["op-tasks"],
@@ -377,7 +403,7 @@ function Page() {
   const s = closing?.statement;
   const syncFailed = visibleResults.some((result) => result.status === "failed");
   const [generating, setGenerating] = useState(false);
-  const busy = syncing || data.isFetching || catalog.isFetching || generating;
+  const busy = documentBusy || syncing || data.isFetching || catalog.isFetching || generating;
   const verified = !!s && auditMatches(current, s.balance);
   const canExport =
     !!data.data &&
@@ -495,14 +521,18 @@ function Page() {
       />
       {impl && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Button variant="ghost" disabled={syncing || generating} onClick={() => setImpl("")}>
+          <Button
+            variant="ghost"
+            disabled={syncing || generating || documentBusy}
+            onClick={() => setImpl("")}
+          >
             <ArrowLeft />
             Todos os imóveis
           </Button>
           {next && period === "mes" && (
             <Button
               variant="outline"
-              disabled={syncing || generating}
+              disabled={syncing || generating || documentBusy}
               onClick={() => setImpl(next.id)}
             >
               Próxima pendência
@@ -516,7 +546,7 @@ function Page() {
           properties={props.data ?? []}
           covers={covers.data ?? {}}
           value={impl}
-          disabled={props.isPending || props.isError || syncing || generating}
+          disabled={props.isPending || props.isError || syncing || generating || documentBusy}
           onSelect={(ids) => {
             if (ids.length === 1 && ids[0]) setImpl(ids[0]);
             else {
@@ -527,7 +557,7 @@ function Page() {
         />
         {impl ? (
           <PayoutPeriodPicker
-            disabled={syncing || generating}
+            disabled={syncing || generating || documentBusy}
             period={period}
             month={month}
             year={period === "ano" ? year : Number(month.slice(0, 4))}
@@ -537,6 +567,7 @@ function Page() {
               setPeriod("mes");
             }}
             onYearTotal={(y) => {
+              if (dirty && !window.confirm("Descartar alterações não salvas?")) return;
               setYear(y);
               setPeriod("ano");
             }}
@@ -564,7 +595,18 @@ function Page() {
               <RefreshCw className={syncing ? "animate-spin" : ""} />
               {syncing ? "Atualizando…" : "Atualizar"}
             </Button>
+            {period === "mes" && !editing && data.data && !data.data.tr.length && (
+              <Button
+                className="payout-primary"
+                disabled={busy}
+                onClick={() => setDocumentMode({ key: target, edit: true })}
+              >
+                Conferir e fechar mês
+              </Button>
+            )}
             {period === "mes" &&
+              !editing &&
+              !current?.documentStatus &&
               (current?.state !== "ready" ||
                 !pdfReady ||
                 !s?.isFinalBalance ||
@@ -723,6 +765,19 @@ function Page() {
           property={propertyTitle}
           propertyCode={selectedProperty.code}
           ownerId={selectedProperty.owner_id}
+        />
+      ) : editing && !data.isError && !props.isError ? (
+        <PayoutMonthEditor
+          key={target}
+          implementationId={impl}
+          month={month}
+          cover={covers.data?.[impl] ?? null}
+          disabled={busy}
+          syncFailed={syncFailed}
+          onSource={() => setDocumentMode({ key: target, edit: false })}
+          onSaved={() => void qc.invalidateQueries({ queryKey: ["payout", "closing", month] })}
+          onDirty={setDirty}
+          onBusy={setDocumentBusy}
         />
       ) : data.isError || props.isError ? (
         <p role="alert" className="text-sm text-destructive">

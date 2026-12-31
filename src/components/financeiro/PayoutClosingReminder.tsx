@@ -46,7 +46,22 @@ export function PayoutClosingReminder({
   loading: boolean;
   failed: boolean;
 }) {
-  const byId = new Map(audit?.map((a) => [a.implementationId, a]));
+  const byId = new Map(
+    audit?.map((a) => {
+      const doc = a.documentStatus;
+      if (!doc || a.state === "paid") return [a.implementationId, a] as const;
+      const display: PropertyAudit = {
+        ...a,
+        state: doc.closed ? "ready" : "review",
+        reportReady: false,
+        dueDay10: !doc.closed && a.dueDay10,
+        flowPending: false,
+        balance: doc.balance,
+        issues: [doc.label],
+      };
+      return [a.implementationId, display] as const;
+    }),
+  );
   const valid =
     !!audit &&
     !failed &&
