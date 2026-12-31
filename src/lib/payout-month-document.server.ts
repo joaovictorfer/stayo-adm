@@ -83,14 +83,14 @@ export async function sourceFor(db: Db, { implementationId, month }: Key) {
       .order("id"),
     db
       .from("property_expenses")
-      .select("id,occurred_on,amount_cents,charged_to_owner", { count: "exact" })
+      .select("id,occurred_on,amount_cents,charged_to_owner,category", { count: "exact" })
       .eq("implementation_id", implementationId)
       .gte("occurred_on", start)
       .lte("occurred_on", to)
       .order("id"),
     db
       .from("payout_transfers")
-      .select("id,competence,amount_cents", { count: "exact" })
+      .select("id,competence,amount_cents,paid_on,method", { count: "exact" })
       .eq("implementation_id", implementationId)
       .eq("competence", month)
       .order("id"),
@@ -201,7 +201,34 @@ export async function sourceFor(db: Db, { implementationId, month }: Key) {
       };
     }),
   });
-  return { source, projectRow };
+  // Campos de apresentação ficam fora da base imutável e da validação do Pix.
+  return {
+    source,
+    projectRow,
+    ledger: {
+      expenses: (expenses.data ?? [])
+        .filter((e) => e.charged_to_owner && e.occurred_on.startsWith(month))
+        .map((e) => ({
+          id: e.id,
+          occurred_on: e.occurred_on,
+          amount_cents: e.amount_cents,
+          charged_to_owner: true,
+          category: ["manutencao", "compras", "taxas", "implantacao"].includes(e.category)
+            ? e.category
+            : "outro",
+        })),
+      transfers: (transfers.data ?? [])
+        .filter((t) => t.competence === month)
+        .map((t) => ({
+          competence: t.competence,
+          amount_cents: t.amount_cents,
+          paid_on: t.paid_on ?? "",
+          method: ["pix", "ted", "transferencia", "dinheiro"].includes(t.method)
+            ? t.method
+            : "outro",
+        })),
+    },
+  };
 }
 export async function verifyBookings(source: MonthSource, raw: unknown[]) {
   validateReservationList(raw, source.core);
@@ -337,7 +364,7 @@ async function acceptedRate(db: Db, target: Unit) {
 }
 
 export async function readMonthDocument(db: Db, key: Key) {
-  const { source, doc, revision, basis, projectRow } = await load(db, key);
+  const { source, doc, revision, basis, projectRow, ledger } = await load(db, key);
   const changed = !!doc && (await fingerprint(doc.source)) !== basis;
   return {
     revision,
@@ -346,6 +373,7 @@ export async function readMonthDocument(db: Db, key: Key) {
       source.fee === null && !doc?.report
         ? await acceptedRate(db, projectRow).catch(() => null)
         : null,
+    ledger: doc?.report ? null : ledger,
     source: doc?.report ? doc.source : source,
     form: doc
       ? doc.report
@@ -363,6 +391,39 @@ export async function readClosedDocument(db: Db, key: Key, version: number) {
   if (!doc?.report) throw new Error("Versão indisponível.");
   return doc.report;
 }
+/** A via atual pode mostrar baixas posteriores sem reescrever o fechamento.
+ * O histórico e uma origem divergente exibem somente o que foi arquivado. */
+export async function readClosedPdf(db: Db, key: Key, version: number, historical: boolean) {
+  const { doc, source, ledger } = await load(db, key, historical ? version : undefined);
+  if (!doc?.report || doc.action !== "close" || doc.report.version !== version)
+    throw new Error("Versão indisponível.");
+  const current =
+    !historical &&
+    !doc.source.transfers.length &&
+    (await fingerprint({ ...source, pixOpen: doc.source.pixOpen, transfers: [] })) ===
+      (await fingerprint(doc.source));
+  return {
+    report: doc.report,
+    owner: doc.source.owner,
+    historical: !current,
+    ledger: current
+      ? ledger
+      : {
+          expenses: doc.source.expenses
+            .filter((e) => e.charged_to_owner && e.occurred_on.startsWith(key.month))
+            .map((e) => ({ ...e, category: "" })),
+          transfers: doc.source.transfers
+            .filter((t) => t.competence === key.month)
+            .map((t) => ({
+              competence: key.month,
+              amount_cents: t.amount_cents,
+              paid_on: "",
+              method: "",
+            })),
+        },
+  };
+}
+
 export async function saveMonthDocument(db: Db, actor: string, input: ClosingInput) {
   const key = selectionSchema.parse({
     implementationId: input.implementationId,

@@ -6,7 +6,7 @@ import { selectionSchema, saveSchema } from "./payout-month-document";
 import {
   readMonthDocument,
   saveMonthDocument,
-  readClosedDocument,
+  readClosedPdf,
 } from "./payout-month-document.server";
 
 export const getMonthDocument = createServerFn({ method: "POST" })
@@ -25,12 +25,14 @@ export const getMonthDocument = createServerFn({ method: "POST" })
 export const getClosedDocument = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((value) =>
-    selectionSchema.extend({ version: z.number().int().positive() }).parse(value),
+    selectionSchema
+      .extend({ version: z.number().int().positive(), historical: z.boolean().default(true) })
+      .parse(value),
   )
   .handler(async ({ data, context }) => {
     setResponseHeader("Cache-Control", "private, no-store");
     try {
-      return await readClosedDocument(context.supabase, data, data.version);
+      return await readClosedPdf(context.supabase, data, data.version, data.historical);
     } catch {
       throw new Error("Não foi possível recuperar o relatório.");
     }
