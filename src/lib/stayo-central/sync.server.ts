@@ -638,31 +638,52 @@ export async function syncProjectMonth(
         reason,
       });
     const savedRow = known.get(r.id);
+    if (reading.protected) totals.protected++;
+    if (reading.st === null) continue;
+    const identity = readStatementIdentity(reading.st.ok ? reading.st.data.data : null, {
+      reservationId: r.id,
+      propertyId: proj.core_property_id,
+      checkinStatus: r.web_checkin_status,
+      stay: r,
+      stored: savedRow,
+    });
+    if (!identity.complete) issue("identity", identity.reason);
+    // Uma divergência financeira não pode impedir a conferência do titular.
+    // Atualizar só o conjunto inteiro ou sua pendência, sem tocar nos valores.
+    const reconcileIdentity = async (row: Tables<"payout_reservations">, marker?: string) => {
+      if (isCentralCancelledOrBlocked(row)) return "unchanged";
+      const sameStay =
+        row.checkin_date === r.checkin_date &&
+        row.checkout_date === r.checkout_date &&
+        row.channel === channelOf(r.channel);
+      const replace =
+        sameStay &&
+        identity.complete &&
+        Object.entries(identity.values).some(
+          ([key, value]) => row[key as keyof typeof row] !== value,
+        );
+      const markers = [...(row.missing_amounts ?? []), ...(marker ? [marker] : [])];
+      const patch = {
+        ...(replace && identity.complete ? identity.values : {}),
+        missing_amounts: sameStay
+          ? identityPendingMarkers(markers, identity.complete)
+          : [...new Set(markers)],
+      };
+      const result = await updateChanged(row, patch);
+      if (replace && result === "updated") totals.updated++;
+      return result;
+    };
     if (reading.protected) {
-      totals.protected++;
-      if (reading.st === null) continue;
-      // Identidade é um conjunto; documentos isolados nunca são anexados ao nome salvo.
-      const identity = readStatementIdentity(reading.st.ok ? reading.st.data.data : null, {
-        reservationId: r.id,
-        propertyId: proj.core_property_id,
-      });
       if (!reading.st.ok) {
         totals.failed++;
-        issue("statement", "Titular não consultado; nome e documento anteriores preservados.");
+        issue("statement", "Titular não consultado. Nome e documento anteriores preservados.");
       }
-      if (!identity.complete) {
-        totals.preserved++;
-        issue("identity", identity.reason);
-      }
-      const patch = {
-        ...(identity.complete ? identity.values : {}),
-        missing_amounts: identityPendingMarkers(reading.saved.missing_amounts, identity.complete),
-      };
-      if ((await updateChanged(reading.saved, patch)) === "failed") {
+      if (!identity.complete) totals.preserved++;
+      if ((await reconcileIdentity(reading.saved)) === "failed") {
         totals.failed++;
         issue(
           "write",
-          "Falha ao salvar a identidade do registro protegido; confira este registro.",
+          "Falha ao salvar a identidade do registro protegido. Confira este registro.",
         );
       }
       continue;
@@ -711,20 +732,8 @@ export async function syncProjectMonth(
         checkin_date: r.checkin_date,
         checkout_date: r.checkout_date,
       };
-    const identity = readStatementIdentity(st.ok ? st.data.data : null, {
-      reservationId: r.id,
-      propertyId: proj.core_property_id,
-    });
     if (identity.complete) Object.assign(base, identity.values);
-    else {
-      issue("identity", identity.reason);
-      // Inclusive em fresh, nome/CPF/documento existentes permanecem juntos.
-      if (!savedRow)
-        Object.assign(base, {
-          guest_cpf: null,
-          guest_document: null,
-        });
-    }
+    else if (!savedRow) Object.assign(base, { guest_cpf: null, guest_document: null });
     const missing: string[] = [];
     const manual: string[] = savedRow?.manual_amounts ?? [];
     // O STAYO APP é a fonte de quem recebeu: pagamento direto informado define a modalidade da reserva.
@@ -735,6 +744,8 @@ export async function syncProjectMonth(
     if (unconfirmedFlow && savedRow?.payout_flow === "platform_auto") {
       totals.failed++;
       totals.preserved++;
+      if ((await reconcileIdentity(savedRow)) === "failed")
+        issue("write", "Não foi possível registrar a conferência do titular.");
       issue("flow", "O App não confirmou quem recebeu. O repasse direto anterior foi preservado.");
       continue;
     }
@@ -775,9 +786,7 @@ export async function syncProjectMonth(
       contract &&
       (appFlow !== "platform_auto" || contract.ownerReceivedDirect !== savedRow.owner_direct_cents)
     ) {
-      const review = await updateChanged(savedRow, {
-        missing_amounts: [...new Set([...(savedRow.missing_amounts ?? []), "payout_flow_pending"])],
-      });
+      const review = await reconcileIdentity(savedRow, "payout_flow_pending");
       totals.failed++;
       totals.preserved++;
       if (review === "failed")
@@ -966,9 +975,7 @@ export async function syncProjectMonth(
           ] as const
         ).some((key) => base[key] !== undefined && base[key] !== savedRow[key])
       ) {
-        const review = await updateChanged(savedRow, {
-          missing_amounts: [...new Set([...(savedRow.missing_amounts ?? []), "inconsistent"])],
-        });
+        const review = await reconcileIdentity(savedRow, "inconsistent");
         totals.failed++;
         totals.preserved++;
         issue(

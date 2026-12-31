@@ -401,6 +401,7 @@ function Page() {
     : null;
 
   const s = closing?.statement;
+  const syncWarnings = visibleResults.some((result) => result.issues?.length);
   const syncFailed = visibleResults.some((result) => result.status === "failed");
   const [generating, setGenerating] = useState(false);
   const busy = documentBusy || syncing || data.isFetching || catalog.isFetching || generating;
@@ -715,13 +716,15 @@ function Page() {
       )}
 
       {visibleResults.length > 0 && (
-        <details className="pr-fold" open={syncing || syncFailed}>
+        <details className="pr-fold" open={syncing || syncFailed || syncWarnings}>
           <summary>
             {syncing
               ? "Atualizando reservas…"
               : syncFailed
                 ? "Falha de atualização"
-                : "Última atualização"}
+                : syncWarnings
+                  ? "Atualização com pendências"
+                  : "Última atualização"}
           </summary>
           <PayoutSyncProgress
             results={visibleResults}

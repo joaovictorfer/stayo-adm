@@ -37,7 +37,9 @@ export function PayoutSyncProgress({
       : "Preparando consulta"
     : failed
       ? `${failed} mês(es) com falha · os demais foram atualizados`
-      : "Atualização concluída";
+      : issues.length
+        ? "Há pendências para conferir"
+        : "Atualização concluída";
   return (
     <section
       className="my-4 rounded-lg border bg-card p-4 shadow-sm animate-in fade-in slide-in-from-top-2 duration-300"
@@ -48,7 +50,7 @@ export function PayoutSyncProgress({
           <p role="status" className="flex items-center gap-2 text-sm font-semibold">
             {syncing ? (
               <Loader2 size={16} className="animate-spin text-primary" />
-            ) : failed ? (
+            ) : failed || issues.length ? (
               <AlertTriangle size={16} className="text-destructive" />
             ) : (
               <Check size={16} className="text-primary" />
@@ -86,16 +88,16 @@ export function PayoutSyncProgress({
         <ol className="mt-3 grid grid-cols-6 gap-1.5 sm:grid-cols-12">
           {list.map((m) => {
             const r = byMonth.get(m);
-            const st = r?.status;
+            const st = r?.status === "done" && r.issues?.length ? "review" : r?.status;
             return (
               <li
                 key={m}
                 title={r ? `${long(m)} · ${r.detail}` : `${long(m)} · aguardando`}
-                className={`flex h-12 flex-col items-center justify-center gap-0.5 rounded-md border text-[11px] font-semibold capitalize transition-all duration-300 motion-reduce:transition-none ${st === "done" ? "border-primary/30 bg-primary/10 text-primary" : st === "failed" ? "border-destructive/40 bg-destructive/10 text-destructive" : st === "running" ? "scale-105 border-primary bg-card text-primary shadow-md" : "bg-muted/50 text-muted-foreground"}`}
+                className={`flex h-12 flex-col items-center justify-center gap-0.5 rounded-md border text-[11px] font-semibold capitalize transition-all duration-300 motion-reduce:transition-none ${st === "done" ? "border-primary/30 bg-primary/10 text-primary" : st === "failed" || st === "review" ? "border-destructive/40 bg-destructive/10 text-destructive" : st === "running" ? "scale-105 border-primary bg-card text-primary shadow-md" : "bg-muted/50 text-muted-foreground"}`}
               >
                 {st === "done" ? (
                   <Check size={14} className="animate-in zoom-in duration-300" />
-                ) : st === "failed" ? (
+                ) : st === "failed" || st === "review" ? (
                   <AlertTriangle size={14} />
                 ) : st === "running" ? (
                   <Loader2 size={14} className="animate-spin" />
@@ -123,7 +125,10 @@ export function PayoutSyncProgress({
         </ul>
       )}
       {issues.length > 0 && (
-        <details className="group mt-3 rounded-md border bg-muted/40 px-3 py-2 text-xs">
+        <details
+          open={!syncing}
+          className="group mt-3 rounded-md border bg-muted/40 px-3 py-2 text-xs"
+        >
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold">
             {issues.length} alerta(s) de conciliação para revisar
             <ChevronDown size={14} className="transition-transform group-open:rotate-180" />

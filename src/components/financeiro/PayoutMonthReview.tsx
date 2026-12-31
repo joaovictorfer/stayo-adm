@@ -233,7 +233,8 @@ function Reservation({
         )}
         {identity && (
           <p className="pr-caption">
-            Confira no Guia se nome e documento pertencem ao mesmo titular.
+            Confira o principal no Web Check-in e compare o documento com a reserva. Depois,
+            atualize as reservas.
           </p>
         )}
         {!locked && choice && (
