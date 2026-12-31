@@ -6,6 +6,7 @@ import { allowed, facts, identity, people, policy, validPeriod } from "./assignm
 import { propertiesWithOwners } from "./inventory.server";
 import { connectGuide, officialProperty, reservations } from "./guide.server";
 import { projectGuideNights } from "./guide-nights";
+import { statementIndex } from "./statement-store.server";
 import type { Link } from "./link.server";
 
 // Somente carteiras explicitamente autorizadas por uma decisão administrativa.
@@ -50,7 +51,16 @@ async function scope(db: Db, link: Link) {
       const p = await policy(property, local, reverse);
       if (!allowed(p, person) || (await identity(p, person)) !== h.data.identity) return null;
       const ref = await revision("reference", link.generation, h.id, person.id, id);
-      return { id, ref, label: p.label, start: h.data.start, end: h.data.end };
+      const project = local.projects.find((x) => x.core_property_id === id);
+      return {
+        id,
+        ref,
+        label: p.label,
+        start: h.data.start,
+        end: h.data.end,
+        grant: h.id,
+        mayReceive: project?.status === "ativo" && project.owner_id === person.id && person.active,
+      };
     }),
   );
   const targets = checked.filter((t) => t !== null);
@@ -64,13 +74,28 @@ export async function assignedPortfolio(db: Db, link: Link, width?: 5 | 7 | 31) 
   const portfolio = {
     properties: targets.map(({ ref, label }) => ({ ref, label })),
     reviewing,
-    reports: [],
   };
-  if (!width || !targets.length) return portfolio;
+  // A falta do índice financeiro não retira o calendário.
+  const publications = statementIndex(
+    db,
+    targets.filter((t) => t.mayReceive),
+  ).catch(() => null);
+  if (!width || !targets.length) {
+    const reports = await publications;
+    return { ...portfolio, reports: reports ?? [], reviewing: reviewing || reports === null };
+  }
   // Apenas a primeira grade. A data e a carteira são determinadas pelo servidor.
   const { start: from, until } = calendarWindow(today, today, targets.length === 1 ? 31 : width);
-  const properties = await readCalendar(db, link, before, from, until);
-  return { ...portfolio, initialCalendar: { from, until, properties } };
+  const [properties, reports] = await Promise.all([
+    readCalendar(db, link, before, from, until),
+    publications,
+  ]);
+  return {
+    ...portfolio,
+    reports: reports ?? [],
+    reviewing: reviewing || reports === null,
+    initialCalendar: { from, until, properties },
+  };
 }
 
 export async function assignedCalendar(db: Db, link: Link, from: string, until: string) {
@@ -102,4 +127,31 @@ async function readCalendar(
   if (JSON.stringify(before) !== JSON.stringify(await scope(db, link)))
     throw Error("Carteira alterada");
   return result;
+}
+
+// A autorização de calendário jamais abre o relatório legado. Esta capacidade
+// adicional é uma publicação nominal, vinculada à decisão e à geração originais.
+export async function approvedStatement(db: Db, link: Link, ref: string, cpf: string) {
+  const { matchesCpf } = await import("./portfolio.server");
+  const { journal, validDates } = await import("./statement-store.server");
+  async function publication() {
+    const { targets, today } = await scope(db, link);
+    const eligible = targets.filter((t) => t.mayReceive);
+    const listed = (await statementIndex(db, eligible)).find((r) => r.ref === ref);
+    const target = eligible.find((t) => t.ref === listed?.propertyRef);
+    if (!listed || !target || !(await matchesCpf(db, link.ownerId, cpf))) return null;
+    const { released } = await journal(db, target, listed.competence);
+    if (
+      !released ||
+      released.digest !== ref ||
+      !validDates(released.items, listed.competence, target, today)
+    )
+      return null;
+    return { label: target.label, month: listed.competence, ...released };
+  }
+  const entry = await publication();
+  if (!entry) return null;
+  const { renderStatement } = await import("./statement-pdf.server");
+  const pdf = await renderStatement(entry.label, entry.month, entry.publishedAt, entry.items);
+  return JSON.stringify(entry) === JSON.stringify(await publication()) ? pdf : null;
 }

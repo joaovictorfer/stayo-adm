@@ -44,6 +44,8 @@ export async function people(db: Db, ownerId?: string) {
       id: ownerSessionId.parse(o.id),
       name: o.name.trim(),
       official: o.core_owner_id,
+      updatedAt: o.updated_at,
+      active: o.lifecycle_status === "ativo",
       version: await revision(
         "person",
         o.id,

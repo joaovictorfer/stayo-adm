@@ -21,7 +21,7 @@ async function admin(db: Db, actor: string) {
   return !!data?.active && data.id === actor && ["admin", "super_admin"].includes(data.role);
 }
 
-async function board(session: Db, db: Db) {
+export async function board(session: Db, db: Db) {
   const today = localISODate();
   const http = connectGuide();
   const [catalog, reverse] = await Promise.all([activeCatalog(http), propertiesWithOwners(http)]);
@@ -84,7 +84,13 @@ async function board(session: Db, db: Db) {
             }
           : null,
       };
-      return { item, p, id: property.id, head };
+      return {
+        item,
+        p,
+        id: property.id,
+        head,
+        project: local.projects.find((row) => row.core_property_id === property.id),
+      };
     }),
   );
   if (

@@ -490,3 +490,60 @@ test("a ficha abre o calendário em nova aba em uma chamada e preserva a ficha o
   expect(page.url()).toBe(origin + "/proprietarios/" + id);
   await portal.close();
 });
+
+test("publicação nominal exige CPF no PDF e mantém o calendário sem valores", async ({
+  page,
+  baseURL,
+}) => {
+  const origin = new URL(baseURL!).origin;
+  const calls: string[] = [];
+  await isolate(page.context(), origin, calls);
+  await page.setViewportSize({ width: 375, height: 825 });
+  const code = "KPTDJE6EPAYRQ8SA";
+  const property = { ref: "a".repeat(64), label: "AB-X777" };
+  const ref = "c".repeat(64);
+  const downloads: string[] = [];
+  await page.route(origin + "/api/public/portal-direct", async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.action === "calendar")
+      return route.fulfill({
+        json: {
+          from: body.from,
+          until: body.until,
+          properties: [{ ref: property.ref, guideStatus: "ready", nights: {} }],
+        },
+      });
+    if (body.action === "statement") {
+      expect(body).toEqual({ action: "statement", ref, code, cpf: "52998224725" });
+      downloads.push(body.action);
+      return route.fulfill({ body: "%PDF-1.7\n%%EOF", contentType: "application/pdf" });
+    }
+    expect(body.cpf).toBeUndefined();
+    return route.fulfill({
+      json: {
+        code,
+        ttl: 1800,
+        calendarOnly: true,
+        reviewing: false,
+        properties: [property],
+        reports: [{ ref, propertyRef: property.ref, label: property.label, competence: "2026-12" }],
+      },
+    });
+  });
+  await page.goto(origin + "/portal/" + code + "#" + "a".repeat(64), { waitUntil: "networkidle" });
+  await expect(page.getByText("Calendário do Guia Stayo", { exact: true })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(/senha|CPF|R\$/);
+  await page.getByRole("button", { name: "Relatórios", exact: true }).click();
+  await page.getByRole("button", { name: "Baixar PDF" }).click();
+  const cpf = page.getByLabel("CPF do proprietário");
+  await cpf.fill("00000000000");
+  const submit = page.getByRole("button", { name: "Confirmar e baixar" });
+  await expect(submit).toBeDisabled();
+  expect(downloads).toEqual([]);
+  await cpf.fill("52998224725");
+  const finished = page.waitForEvent("download");
+  await submit.click();
+  expect((await finished).suggestedFilename()).toBe("Stayo-2026-12.pdf");
+  expect(downloads).toEqual(["statement"]);
+  expect(calls).toEqual([]);
+});
