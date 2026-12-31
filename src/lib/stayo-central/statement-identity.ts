@@ -145,17 +145,16 @@ export function readStatementIdentity(
       "Identidade pendente: confira o principal e a aprovação do Web Check-in no Guia.",
     );
   const resolved = (values: CoherentIdentity): StatementIdentity => {
-    const incoming = values.guest_cpf ?? values.guest_document;
     const saved = expected.stored;
+    // Um CPF e um passaporte podem ter os mesmos dígitos e titulares distintos.
     if (
-      incoming &&
       saved &&
-      [saved.guest_cpf, saved.guest_document].some(
-        (value) => value?.trim() && documentKey(value) !== documentKey(incoming),
+      (["guest_cpf", "guest_document"] as const).some(
+        (key) => saved[key]?.trim() && documentKey(saved[key]) !== documentKey(values[key] ?? ""),
       )
     )
       return pending(
-        "Identidade pendente: documento diferente do salvo no ADM. Confira as duas fichas antes de substituir.",
+        "Identidade pendente: número ou tipo de documento diferente do salvo no ADM. Confira as duas fichas antes de substituir.",
       );
     return { complete: true, values };
   };
@@ -185,13 +184,19 @@ export function readStatementIdentity(
   }
   const document = holder.document?.trim();
   const key = documentKey(document ?? "");
+  const number = key.replace(
+    /^(?:dni|passaporte|pasaporte|passport|crnm|rne|rnm|rg|documentoestrangeiro)/i,
+    "",
+  );
   const type = holder.document_type;
   if (
     !document ||
     holder.cpf !== null ||
     !/^[\p{L}\d]{4,40}$/u.test(key) ||
-    !/\d/.test(key) ||
-    /^(.)\1+$|X{3}|^CPF/i.test(key) ||
+    number.length < 4 ||
+    !/\d/.test(number) ||
+    /^(.)\1+$|X{3}|^CPF/i.test(number) ||
+    (/^[\dX]{11}$/.test(number) && number.includes("X")) ||
     (type ? !foreignTypes.has(type) : !/\p{L}/u.test(key))
   ) {
     return pending(

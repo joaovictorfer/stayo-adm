@@ -498,7 +498,7 @@ export async function syncProjectMonth(
     const saved = known.get(r.id);
     // Uma reserva movida de competência paga também preserva a identidade histórica.
     if (saved && paidMonths.has(String(saved.checkin_date).slice(0, 7)))
-      return { r, protected: true as const, st: null };
+      return { r, protected: true as const, st: null, saved: null };
     // Conferência manual pode atualizar o financeiro após a limpeza, sem mudar os
     // dados usados pela rotina ou tocar pagamentos diretos já reconhecidos.
     const lockedTask = !!saved && (doneIds.has(saved.id) || startedIds.has(saved.id));
@@ -515,7 +515,7 @@ export async function syncProjectMonth(
         code: r.reservation_code ?? "Sem código",
         reason: "Datas ou canal mudaram com rotina em andamento ou concluída. Confira o histórico.",
       });
-      return { r, protected: true as const, st: null };
+      return { r, protected: true as const, st: null, saved };
     }
     if (
       saved &&
@@ -616,7 +616,7 @@ export async function syncProjectMonth(
     return linked;
   };
   let complements = new Set<string>();
-  if (inactive.length || readings.some((reading) => reading.st !== null)) {
+  if (inactive.length || readings.some((reading) => reading.st !== null || reading.saved)) {
     const affectedMonths = new Set([month]);
     for (const { r } of readings) {
       const saved = known.get(r.id);
@@ -639,7 +639,21 @@ export async function syncProjectMonth(
       });
     const savedRow = known.get(r.id);
     if (reading.protected) totals.protected++;
-    if (reading.st === null) continue;
+    if (reading.st === null) {
+      // Mês pago fica intocado. Na rotina movida só registrar o bloqueio,
+      // após a releitura dos pagamentos e com a versão da linha original.
+      const moved = reading.saved;
+      if (!moved || isCentralCancelledOrBlocked(moved)) continue;
+      totals.preserved++;
+      issue("identity", "Confira o titular após reconciliar as datas ou o canal da reserva.");
+      if (
+        (await updateChanged(moved, {
+          missing_amounts: identityPendingMarkers(moved.missing_amounts, false),
+        })) === "failed"
+      )
+        issue("write", "Falha ao registrar a pendência do titular na reserva alterada.");
+      continue;
+    }
     const identity = readStatementIdentity(reading.st.ok ? reading.st.data.data : null, {
       reservationId: r.id,
       propertyId: proj.core_property_id,
@@ -656,6 +670,10 @@ export async function syncProjectMonth(
         row.checkin_date === r.checkin_date &&
         row.checkout_date === r.checkout_date &&
         row.channel === channelOf(r.channel);
+      if (!sameStay) {
+        issue("identity", "Confira o titular após reconciliar as datas ou o canal da reserva.");
+        if (reading.protected && identity.complete) totals.preserved++;
+      }
       const replace =
         sameStay &&
         identity.complete &&
@@ -665,9 +683,7 @@ export async function syncProjectMonth(
       const markers = [...(row.missing_amounts ?? []), ...(marker ? [marker] : [])];
       const patch = {
         ...(replace && identity.complete ? identity.values : {}),
-        missing_amounts: sameStay
-          ? identityPendingMarkers(markers, identity.complete)
-          : [...new Set(markers)],
+        missing_amounts: identityPendingMarkers(markers, sameStay && identity.complete),
       };
       const result = await updateChanged(row, patch);
       if (replace && result === "updated") totals.updated++;

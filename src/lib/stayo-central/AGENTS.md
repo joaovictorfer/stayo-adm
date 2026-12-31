@@ -13,3 +13,4 @@
 - Missing receivable gross/fee falls back to the statement's channel_observation only when origin is real (issue logged); classify markers never fall back.
 
 - After Web Check-in approval, only the unique approved primary from the same reservation may supply the payout identity. Validate identity.approved_checkin and compare documents with the saved row. Never treat an unresolved identity or a changed document as confirmed, even in a financial review path.
+- A locked stay with changed dates or channel needs identity_pending on the unpaid row. Preserve the existing identity, tasks and financial data. CPF and foreign document are separate fields even if their digits coincide.

@@ -698,8 +698,14 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
           },
         };
       else financeBody = { ...original, values: { ...original.values, [change]: { cents: 5000 } } };
-      expect(await runSync()).toMatchObject({ failed: 1, updated: 0, preserved: 1 });
-      expect(currentRow()).toMatchObject({ ...saved, missing_amounts: ["inconsistent"] });
+      const result = await runSync();
+      expect(result).toMatchObject({ failed: 1, updated: 0, preserved: 1 });
+      expect(currentRow()).toMatchObject({
+        ...saved,
+        missing_amounts:
+          change === "checkout" ? ["inconsistent", "identity_pending"] : ["inconsistent"],
+      });
+      expect(result.issues.some((issue) => issue.kind === "identity")).toBe(change === "checkout");
       expect(updates).toHaveLength(1);
       expect(Object.keys(updates[0]!).sort()).toEqual(["missing_amounts", "updated_at"]);
     },
@@ -822,31 +828,34 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     },
   );
 
-  it("revalida o mês pago mesmo se houver somente um cancelamento", async () => {
-    await runSync();
-    tasks = [{ payout_reservation_id: currentRow().id, status: "em_andamento" }];
-    const before = structuredClone(rows);
-    const supabase = createSupabase();
-    const from = supabase.from.getMockImplementation()!;
-    let reads = 0;
-    supabase.from.mockImplementation((table: string) => {
-      if (table === "payout_transfers" && ++reads === 2) transfers = [{ competence: "2026-10" }];
-      return from(table);
-    });
-    await expect(
-      syncProjectMonth(
-        { supabase },
-        { get: mocks.get },
-        {
-          id: projectId,
-          core_property_id: propertyId,
-        },
-        "2026-10",
-        [{ ...remote, status: "cancelled" }],
-      ),
-    ).rejects.toThrow(/repasse/);
-    expect(rows).toEqual(before);
-  });
+  it.each([{ status: "cancelled" }, { checkout_date: "2026-10-11" }])(
+    "revalida o mês pago antes de marcar uma rotina protegida %o",
+    async (change) => {
+      await runSync();
+      tasks = [{ payout_reservation_id: currentRow().id, status: "em_andamento" }];
+      const before = structuredClone(rows);
+      const supabase = createSupabase();
+      const from = supabase.from.getMockImplementation()!;
+      let reads = 0;
+      supabase.from.mockImplementation((table: string) => {
+        if (table === "payout_transfers" && ++reads === 2) transfers = [{ competence: "2026-10" }];
+        return from(table);
+      });
+      await expect(
+        syncProjectMonth(
+          { supabase },
+          { get: mocks.get },
+          {
+            id: projectId,
+            core_property_id: propertyId,
+          },
+          "2026-10",
+          [{ ...remote, ...change }],
+        ),
+      ).rejects.toThrow(/repasse/);
+      expect(rows).toEqual(before);
+    },
+  );
 
   it("interrompe a gravação se o repasse for registrado durante as consultas externas", async () => {
     await runSync();
@@ -1273,7 +1282,7 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     expect(currentRow().guest_cpf).toBe("52998224725");
   });
 
-  it("identidade completa remove só sua pendência e corrige a classificação do mesmo documento", async () => {
+  it("mudança de CPF para passaporte exige revisão mesmo com os mesmos dígitos", async () => {
     await runSync();
     currentRow().missing_amounts = ["gross", "identity_pending"];
     financeOk = false;
@@ -1287,10 +1296,10 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     };
     await runSync();
     expect(currentRow()).toMatchObject({
-      guest_name: "Estrangeiro Sintético",
-      guest_cpf: null,
-      guest_document: "52998224725",
-      missing_amounts: ["gross"],
+      guest_name: "Titular Simulado",
+      guest_cpf: "52998224725",
+      guest_document: null,
+      missing_amounts: ["gross", "identity_pending"],
     });
     statementBody = structuredClone(statement);
     await runSync();
@@ -1315,6 +1324,43 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       missing_amounts: ["identity_pending"],
     });
   });
+
+  it.each(["em_andamento", "concluida", "direto"])(
+    "mudança de datas ou canal com histórico %s mantém a conferência pendente sem alterar valores",
+    async (protection) => {
+      await runSync();
+      if (protection === "direto") {
+        currentRow().payout_flow = "platform_auto";
+        currentRow().owner_direct_cents = 70000;
+      } else tasks = [{ payout_reservation_id: currentRow().id, status: protection }];
+      currentRow().missing_amounts = ["gross"];
+      const saved = structuredClone(currentRow());
+      remoteItems = [
+        protection === "concluida"
+          ? { ...remote, channel: "booking" }
+          : { ...remote, checkout_date: "2026-10-11" },
+      ];
+      statementBody.titular_guest.name = "Outra Pessoa";
+      mocks.get.mockClear();
+      const result = await runSync();
+      expect(result.issues).toContainEqual(expect.objectContaining({ kind: "identity" }));
+      expect(currentRow()).toMatchObject({
+        ...saved,
+        missing_amounts: ["gross", "identity_pending"],
+      });
+      expect(computeStatement("2026-10", 20, rows, [], []).isFinalBalance).toBe(false);
+      if (protection !== "direto")
+        expect(mocks.get.mock.calls.some(([path]) => String(path).endsWith("/statement"))).toBe(
+          false,
+        );
+      await runSync();
+      expect(updates).toHaveLength(1);
+      remoteItems = [remote];
+      statementBody = structuredClone(statement);
+      await runSync();
+      expect(currentRow().missing_amounts).not.toContain("identity_pending");
+    },
+  );
 
   it("nova reserva parcial guarda nome de origem sem documento e sinaliza pendência", async () => {
     statementBody.titular_guest = { ...statement.titular_guest, name: "", cpf: "529.982.247-25" };

@@ -233,8 +233,8 @@ function Reservation({
         )}
         {identity && (
           <p className="pr-caption">
-            Confira o principal no Web Check-in e compare o documento com a reserva. Depois,
-            atualize as reservas.
+            Confira o titular no Web Check-in e na reserva. Se o número ou tipo do documento
+            divergir do ADM, a atualização mantém a pendência para revisão.
           </p>
         )}
         {!locked && choice && (
