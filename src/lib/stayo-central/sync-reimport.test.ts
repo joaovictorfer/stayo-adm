@@ -136,13 +136,17 @@ let transfers: Pick<Tables<"payout_transfers">, "competence">[];
 let tasks: Array<
   Pick<Tables<"op_tasks">, "payout_reservation_id" | "status"> & { completed_at?: string }
 >;
-let remoteItems: (typeof remote)[];
+let remoteItems: (typeof remote & { web_checkin_status?: string })[];
 let malformedPage: boolean;
 let statementBody: Omit<typeof statement, "titular_guest"> & {
   titular_guest: Omit<typeof statement.titular_guest, "cpf" | "document" | "identity"> & {
     cpf: string | null;
     document: string | null;
-    identity?: typeof statement.titular_guest.identity;
+    document_type?: string;
+    identity?: typeof statement.titular_guest.identity & {
+      approved_checkin?: boolean;
+      reason?: string;
+    };
   };
 };
 
@@ -694,8 +698,14 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
           },
         };
       else financeBody = { ...original, values: { ...original.values, [change]: { cents: 5000 } } };
-      expect(await runSync()).toMatchObject({ failed: 1, updated: 0, preserved: 1 });
-      expect(currentRow()).toMatchObject({ ...saved, missing_amounts: ["inconsistent"] });
+      const result = await runSync();
+      expect(result).toMatchObject({ failed: 1, updated: 0, preserved: 1 });
+      expect(currentRow()).toMatchObject({
+        ...saved,
+        missing_amounts:
+          change === "checkout" ? ["inconsistent", "identity_pending"] : ["inconsistent"],
+      });
+      expect(result.issues.some((issue) => issue.kind === "identity")).toBe(change === "checkout");
       expect(updates).toHaveLength(1);
       expect(Object.keys(updates[0]!).sort()).toEqual(["missing_amounts", "updated_at"]);
     },
@@ -818,31 +828,34 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     },
   );
 
-  it("revalida o mês pago mesmo se houver somente um cancelamento", async () => {
-    await runSync();
-    tasks = [{ payout_reservation_id: currentRow().id, status: "em_andamento" }];
-    const before = structuredClone(rows);
-    const supabase = createSupabase();
-    const from = supabase.from.getMockImplementation()!;
-    let reads = 0;
-    supabase.from.mockImplementation((table: string) => {
-      if (table === "payout_transfers" && ++reads === 2) transfers = [{ competence: "2026-10" }];
-      return from(table);
-    });
-    await expect(
-      syncProjectMonth(
-        { supabase },
-        { get: mocks.get },
-        {
-          id: projectId,
-          core_property_id: propertyId,
-        },
-        "2026-10",
-        [{ ...remote, status: "cancelled" }],
-      ),
-    ).rejects.toThrow(/repasse/);
-    expect(rows).toEqual(before);
-  });
+  it.each([{ status: "cancelled" }, { checkout_date: "2026-10-11" }])(
+    "revalida o mês pago antes de marcar uma rotina protegida %o",
+    async (change) => {
+      await runSync();
+      tasks = [{ payout_reservation_id: currentRow().id, status: "em_andamento" }];
+      const before = structuredClone(rows);
+      const supabase = createSupabase();
+      const from = supabase.from.getMockImplementation()!;
+      let reads = 0;
+      supabase.from.mockImplementation((table: string) => {
+        if (table === "payout_transfers" && ++reads === 2) transfers = [{ competence: "2026-10" }];
+        return from(table);
+      });
+      await expect(
+        syncProjectMonth(
+          { supabase },
+          { get: mocks.get },
+          {
+            id: projectId,
+            core_property_id: propertyId,
+          },
+          "2026-10",
+          [{ ...remote, ...change }],
+        ),
+      ).rejects.toThrow(/repasse/);
+      expect(rows).toEqual(before);
+    },
+  );
 
   it("interrompe a gravação se o repasse for registrado durante as consultas externas", async () => {
     await runSync();
@@ -1269,23 +1282,24 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     expect(currentRow().guest_cpf).toBe("52998224725");
   });
 
-  it("identidade completa remove só sua pendência e troca os documentos como conjunto", async () => {
+  it("mudança de CPF para passaporte exige revisão mesmo com os mesmos dígitos", async () => {
     await runSync();
     currentRow().missing_amounts = ["gross", "identity_pending"];
     financeOk = false;
     statementBody.titular_guest = {
       ...statement.titular_guest,
+      document_type: "passaporte",
       name: "Estrangeiro Sintético",
       cpf: null,
-      document: "TEST-PASSPORT-01",
+      document: "52998224725",
       document_status: "non_cpf_document",
     };
     await runSync();
     expect(currentRow()).toMatchObject({
-      guest_name: "Estrangeiro Sintético",
-      guest_cpf: null,
-      guest_document: "TEST-PASSPORT-01",
-      missing_amounts: ["gross"],
+      guest_name: "Titular Simulado",
+      guest_cpf: "52998224725",
+      guest_document: null,
+      missing_amounts: ["gross", "identity_pending"],
     });
     statementBody = structuredClone(statement);
     await runSync();
@@ -1311,6 +1325,43 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
     });
   });
 
+  it.each(["em_andamento", "concluida", "direto"])(
+    "mudança de datas ou canal com histórico %s mantém a conferência pendente sem alterar valores",
+    async (protection) => {
+      await runSync();
+      if (protection === "direto") {
+        currentRow().payout_flow = "platform_auto";
+        currentRow().owner_direct_cents = 70000;
+      } else tasks = [{ payout_reservation_id: currentRow().id, status: protection }];
+      currentRow().missing_amounts = ["gross"];
+      const saved = structuredClone(currentRow());
+      remoteItems = [
+        protection === "concluida"
+          ? { ...remote, channel: "booking" }
+          : { ...remote, checkout_date: "2026-10-11" },
+      ];
+      statementBody.titular_guest.name = "Outra Pessoa";
+      mocks.get.mockClear();
+      const result = await runSync();
+      expect(result.issues).toContainEqual(expect.objectContaining({ kind: "identity" }));
+      expect(currentRow()).toMatchObject({
+        ...saved,
+        missing_amounts: ["gross", "identity_pending"],
+      });
+      expect(computeStatement("2026-10", 20, rows, [], []).isFinalBalance).toBe(false);
+      if (protection !== "direto")
+        expect(mocks.get.mock.calls.some(([path]) => String(path).endsWith("/statement"))).toBe(
+          false,
+        );
+      await runSync();
+      expect(updates).toHaveLength(1);
+      remoteItems = [remote];
+      statementBody = structuredClone(statement);
+      await runSync();
+      expect(currentRow().missing_amounts).not.toContain("identity_pending");
+    },
+  );
+
   it("nova reserva parcial guarda nome de origem sem documento e sinaliza pendência", async () => {
     statementBody.titular_guest = { ...statement.titular_guest, name: "", cpf: "529.982.247-25" };
     await runSync();
@@ -1324,6 +1375,7 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
 
   it("registro protegido atualiza identidade inteira sem consultar nem alterar valores", async () => {
     await runSync();
+    currentRow().guest_cpf = null;
     tasks = [
       {
         payout_reservation_id: currentRow().id,
@@ -1352,6 +1404,104 @@ describe("reimportação financeira isolada (somente dados simulados)", () => {
       mocks.get.mock.calls.some(([path]) => String(path).includes("/finance/receivables/")),
     ).toBe(false);
   });
+
+  it.each([false, true])(
+    "impede trocar o documento salvo sem revisão mesmo em ficha completa (fresh=%s)",
+    async (fresh) => {
+      await runSync();
+      const saved = structuredClone(currentRow());
+      statementBody.titular_guest = {
+        ...statement.titular_guest,
+        name: "Outra Pessoa",
+        cpf: "12345678909",
+        document: "12345678909",
+      };
+      const result = await runSync(fresh);
+      expect(currentRow()).toMatchObject({
+        guest_name: saved.guest_name,
+        guest_cpf: saved.guest_cpf,
+        guest_document: null,
+        missing_amounts: ["identity_pending"],
+      });
+      expect(result.issues).toContainEqual(
+        expect.objectContaining({ kind: "identity", reason: expect.stringContaining("ADM") }),
+      );
+      expect(JSON.stringify(result.issues)).not.toMatch(/12345678909|Outra Pessoa|529/);
+      expect(computeStatement("2026-10", 20, rows, [], []).isFinalBalance).toBe(false);
+    },
+  );
+
+  it("usa o principal aprovado no lugar do nome do canal e repetir não regrava", async () => {
+    statementBody.titular_guest.document_status = "missing";
+    await runSync();
+    expect(currentRow().missing_amounts).toContain("identity_pending");
+    remoteItems = [{ ...remote, web_checkin_status: "approved" }];
+    statementBody.titular_guest = {
+      ...statement.titular_guest,
+      name: "Principal Aprovado",
+      identity: {
+        version: 1,
+        source: "primary_guest",
+        source_id: "44444444-4444-4444-8444-444444444444",
+        approved_checkin: true,
+      },
+    };
+    expect(await runSync()).toMatchObject({ updated: 1, failed: 0 });
+    expect(currentRow()).toMatchObject({
+      guest_name: "Principal Aprovado",
+      guest_cpf: "52998224725",
+      guest_document: null,
+      missing_amounts: [],
+    });
+    expect(await runSync()).toMatchObject({ updated: 0, failed: 0 });
+    expect(updates).toHaveLength(1);
+    remoteItems = [{ ...remote, web_checkin_status: "in_review" }];
+    await runSync(true);
+    expect(currentRow()).toMatchObject({
+      guest_name: "Principal Aprovado",
+      guest_cpf: "52998224725",
+      missing_amounts: ["identity_pending"],
+    });
+  });
+  it.each(["direto", "modalidade", "extra"])(
+    "reconcilia titular mesmo com divergência de %s, sem tocar nos valores",
+    async (causa) => {
+      remoteItems = [{ ...remote, channel: "airbnb" }];
+      financeBody = { ...receivable(), channel: "airbnb" };
+      await runSync();
+      const id = currentRow().id;
+      if (causa === "extra") {
+        adjustmentHistory = [
+          { reservation_id: id, item_id: "item", kind: "extra", revision: 1, voided: false },
+        ];
+        financeBody = { ...receivable(120000), channel: "airbnb" };
+      } else {
+        currentRow().payout_flow = "platform_auto";
+        if (causa === "direto") currentRow().owner_direct_cents = 70000;
+        else financeBody = { ...receivable(), channel: "airbnb", payout_mode: "unknown" };
+      }
+      const saved = structuredClone(currentRow());
+      statementBody.titular_guest.status = "ambiguous";
+      const failed = await runSync(true);
+      expect(failed.failed).toBeGreaterThan(0);
+      expect(currentRow().missing_amounts).toContain("identity_pending");
+      expect(currentRow().guest_cpf).toBe(saved.guest_cpf);
+      statementBody.titular_guest = { ...statement.titular_guest, name: "Nome Conferido" };
+      await runSync(true);
+      expect(currentRow()).toMatchObject({
+        guest_name: "Nome Conferido",
+        guest_cpf: saved.guest_cpf,
+        gross_cents: saved.gross_cents,
+        payout_flow: saved.payout_flow,
+      });
+      expect(currentRow().owner_direct_cents).toBe(saved.owner_direct_cents);
+      expect(currentRow().missing_amounts).not.toContain("identity_pending");
+      if (causa !== "modalidade")
+        expect(currentRow().missing_amounts).toContain(
+          causa === "extra" ? "inconsistent" : "payout_flow_pending",
+        );
+    },
+  );
 
   it("registro protegido parcial mantém identidade e explicita erro de gravação", async () => {
     await runSync();

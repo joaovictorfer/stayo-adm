@@ -74,7 +74,13 @@ export function validateSyncPage(data: unknown, seenIds: Set<string>, seenCursor
 // A projeção da Central admite campos nulos. Antes de reconciliar o mês, inclusive
 // no cache anual, precisamos conseguir classificar cada linha sem inferir ausências.
 const syncReservationSchema = adminReservationSchema
-  .pick({ channel: true, reservation_code: true, external_reservation_id: true, guest_name: true })
+  .pick({
+    channel: true,
+    reservation_code: true,
+    external_reservation_id: true,
+    guest_name: true,
+    web_checkin_status: true,
+  })
   .partial()
   .extend({
     id: referenceSchema.shape.id,

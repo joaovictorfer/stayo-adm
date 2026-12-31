@@ -32,7 +32,14 @@ describe("identidade inteira do statement v1 (somente dados sintéticos)", () =>
   it("aceita o conjunto do principal único declarado pelo APP", () => {
     expect(
       readStatementIdentity(
-        statement({ identity: { version: 1, source: "primary_guest", source_id: primaryId } }),
+        statement({
+          identity: {
+            version: 1,
+            source: "primary_guest",
+            source_id: primaryId,
+            approved_checkin: true,
+          },
+        }),
         expected,
       ).complete,
     ).toBe(true);
@@ -62,6 +69,35 @@ describe("identidade inteira do statement v1 (somente dados sintéticos)", () =>
     { identity: { version: 1, source: "none", source_id: null } },
     { identity: { version: 1, source: "reservation", source_id: primaryId } },
     { identity: { version: 1, source: "primary_guest", source_id: null } },
+    { identity: { version: 1, source: "primary_guest", source_id: primaryId } },
+    {
+      identity: {
+        version: 1,
+        source: "primary_guest",
+        source_id: primaryId,
+        approved_checkin: false,
+      },
+    },
+    { document_status: "non_cpf_document", cpf: null, document: "CPF12345678909" },
+    { name: "Hóspede Stays" },
+    { name: "Hóspede 2" },
+    { name: "123" },
+    { document: "CPF52998224725" },
+    { document_type: "dni" },
+    { document_status: "non_cpf_document", cpf: null, document: "99", document_type: "dni" },
+    { document_status: "non_cpf_document", cpf: null, document: "DNI 99", document_type: "dni" },
+    { document_status: "non_cpf_document", cpf: null, document: "DNI 0000" },
+    { document_status: "non_cpf_document", cpf: null, document: "Passaporte-01" },
+    { document_status: "non_cpf_document", cpf: null, document: "123.456.789-XX" },
+    {
+      document_status: "non_cpf_document",
+      cpf: null,
+      document: "12x45678909",
+      document_type: "passport",
+    },
+    { document_status: "non_cpf_document", cpf: null, document: "***.***.***-**" },
+    { document_status: "non_cpf_document", cpf: null, document: "1234567890" },
+    { document_status: "non_cpf_document", cpf: null, document: "11111111111" },
     { name: null },
     { name: "   " },
     { cpf: null, document: null },
@@ -87,6 +123,79 @@ describe("identidade inteira do statement v1 (somente dados sintéticos)", () =>
     { ...statement(), property: null },
   ])("exige resposta da reserva e imóvel consultados", (response) => {
     expect(readStatementIdentity(response, expected).complete).toBe(false);
+  });
+  it("recusa divergência entre lista, origem e aprovação", () => {
+    const primary = statement({
+      identity: {
+        version: 1,
+        source: "primary_guest",
+        source_id: primaryId,
+        approved_checkin: true,
+      },
+    });
+    expect(
+      readStatementIdentity(primary, { ...expected, checkinStatus: "in_review" }).complete,
+    ).toBe(false);
+    expect(
+      readStatementIdentity(statement(), { ...expected, checkinStatus: "approved" }).complete,
+    ).toBe(false);
+    expect(
+      readStatementIdentity(primary, { ...expected, checkinStatus: "approved" }).complete,
+    ).toBe(true);
+  });
+  it("preserva DNI numérico tipado, com zeros à esquerda", () => {
+    expect(
+      readStatementIdentity(
+        statement({
+          document_status: "non_cpf_document",
+          document_type: "dni",
+          cpf: null,
+          document: "00123456",
+        }),
+        expected,
+      ),
+    ).toMatchObject({
+      complete: true,
+      values: { guest_cpf: null, guest_document: "00123456" },
+    });
+  });
+  it("aceita diferenças de máscara, mas nunca troca um documento por outro silenciosamente", () => {
+    const stored = { guest_cpf: "52998224725", guest_document: null };
+    expect(readStatementIdentity(statement(), { ...expected, stored }).complete).toBe(true);
+    expect(
+      readStatementIdentity(statement(), {
+        ...expected,
+        stored: { ...stored, guest_cpf: "12345678909" },
+      }),
+    ).toMatchObject({ complete: false, reason: expect.stringContaining("ADM") });
+  });
+  it("devolve apenas motivo pré-definido, sem incluir campos do provedor", () => {
+    const result = readStatementIdentity(
+      statement({
+        status: "ambiguous",
+        identity: { version: 1, source: "none", source_id: null, reason: "document_conflict" },
+      }),
+      expected,
+    );
+    expect(result).toMatchObject({
+      complete: false,
+      reason: expect.stringContaining("divergentes"),
+    });
+    expect(JSON.stringify(result)).not.toMatch(/Titular Sintético|529/);
+  });
+  it.each([
+    { checkin_date: "2026-12-03" },
+    { checkout_date: "2026-12-04" },
+    { reservation_status: "cancelled" },
+    { reservation_status: "pending" },
+  ])("recusa alteração da estadia entre lista e consulta %j", (changes) => {
+    const data = { ...statement(), reservation: { id: reservationId, ...changes } };
+    expect(
+      readStatementIdentity(data, {
+        ...expected,
+        stay: { checkin_date: "2026-12-01", checkout_date: "2026-12-02", status: "confirmed" },
+      }).complete,
+    ).toBe(false);
   });
   it("não aceita imóvel sem vínculo configurado", () => {
     expect(readStatementIdentity(statement(), { reservationId, propertyId: null }).complete).toBe(

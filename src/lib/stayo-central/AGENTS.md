@@ -11,3 +11,6 @@
 - Validate the complete property list and local history before reconciliation. Missing rows and changes of month must never trigger deletion. Keep a persistent reconciliation issue on editable rows until the linked reservation is reconciled. Match revisions on writes and skip unchanged values. Only explicit cancellation or blocking in that property may remove an unprotected row. Preserve adjustments, payments, direct receipts and started or finished routines on removal, even in fresh mode.
 - "Limpar e reimportar" (fresh) can refresh active rows on valid reads while preserving row IDs, paid competences and manual_amounts. A failed read keeps prior values.
 - Missing receivable gross/fee falls back to the statement's channel_observation only when origin is real (issue logged); classify markers never fall back.
+
+- After Web Check-in approval, only the unique approved primary from the same reservation may supply the payout identity. Validate identity.approved_checkin and compare documents with the saved row. Never treat an unresolved identity or a changed document as confirmed, even in a financial review path.
+- A locked stay with changed dates or channel needs identity_pending on the unpaid row. Preserve the existing identity, tasks and financial data. CPF and foreign document are separate fields even if their digits coincide.
