@@ -72,7 +72,7 @@ export async function changeTracking(
   if (request.enabled) {
     const p = await db
       .from("implementation_projects")
-      .select("id,nickname,unit,condominium_name,core_property_id")
+      .select("id,nickname,unit,tower,condominium_name,core_property_id")
       .eq("id", request.implementationId)
       .single();
     if (p.error || !p.data || p.data.core_property_id !== request.propertyId)

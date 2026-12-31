@@ -11,6 +11,7 @@ import {
   runUpcomingSync,
 } from "./sync.server";
 import { addSyncTotals, emptySyncTotals } from "./sync-support";
+import { reconcilePayoutCatalog } from "../payout-catalog";
 import { localISODate } from "../local-date";
 import {
   readOwnerCandidates,
@@ -52,7 +53,7 @@ export const syncCentralReservations = createServerFn({ method: "POST" })
     const http = await gate(context);
     const { data: proj, error } = await context.supabase
       .from("implementation_projects")
-      .select("id,core_property_id,nickname,unit,condominium_name,status")
+      .select("id,core_property_id,nickname,unit,tower,condominium_name,status")
       .eq("id", data.implementationId)
       .maybeSingle();
     if (error || !proj) throw new Error("Ficha não encontrada.");
@@ -90,7 +91,7 @@ export const syncCentralReservationsYear = createServerFn({ method: "POST" })
     const http = await gate(context);
     const { data: proj, error } = await context.supabase
       .from("implementation_projects")
-      .select("id,core_property_id,nickname,unit,condominium_name,status")
+      .select("id,core_property_id,nickname,unit,tower,condominium_name,status")
       .eq("id", data.implementationId)
       .maybeSingle();
     if (error || !proj) throw new Error("Ficha não encontrada.");
@@ -131,7 +132,7 @@ export const importCentralOwners = createServerFn({ method: "POST" })
     } = await db
       .from("implementation_projects")
       .select(
-        "id, code, owner_id, core_property_id, core_owner_id, updated_at, implementation_owners(owner_id, role)",
+        "id, code, nickname, unit, tower, condominium_name, owner_id, core_property_id, core_owner_id, updated_at, implementation_owners(owner_id, role)",
         { count: "exact" },
       )
       .not("core_property_id", "is", null);
@@ -140,10 +141,16 @@ export const importCentralOwners = createServerFn({ method: "POST" })
     const review: OwnerReview[] = [];
     const result = { linkedProperties: projects.length, created: 0, linked: 0, review };
     if (!projects.length) return result;
+    const catalog = reconcilePayoutCatalog(projects, await listAll(http, "properties"));
+    const verified = new Set(catalog.ready.map((p) => p.id));
     const owners = readOwnerCandidates(await listAll(http, "owners"));
     const today = localISODate();
     for (const project of projects) {
       const flag = (reason: string) => review.push({ id: project.id, code: project.code, reason });
+      if (!verified.has(project.id)) {
+        flag("Confira a identificação do imóvel no Guia antes de importar o titular.");
+        continue;
+      }
       const selected = selectCurrentOwner(project, owners, today);
       if (!selected.owner) {
         flag(selected.reason);

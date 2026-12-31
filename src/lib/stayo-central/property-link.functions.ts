@@ -7,13 +7,21 @@ import type { Database } from "@/integrations/supabase/types";
 import type { CentralErrorKind } from "./contracts";
 import type { AppPropertyCandidate } from "./property-link";
 import type { adminPropertySchema } from "./provider-contracts";
+import { commercialCodes, hasPropertyConflict } from "../property-conflict";
 
 type AdminClient = SupabaseClient<Database>;
 type Property = z.infer<typeof adminPropertySchema>;
 
 type Failure = {
   ok: false;
-  kind: CentralErrorKind | "linked_elsewhere" | "needs_ack" | "same_already" | "not_ready";
+  kind:
+    | CentralErrorKind
+    | "linked_elsewhere"
+    | "needs_ack"
+    | "same_already"
+    | "not_ready"
+    | "changed"
+    | "identity_conflict";
 };
 const fail = (kind: Failure["kind"]): Failure => ({ ok: false, kind });
 
@@ -42,13 +50,13 @@ async function consumerFor(ctx: { supabase: Pick<AdminClient, "rpc">; userId: st
 }
 
 function toCandidate(p: Property, linked: Map<string, string>): AppPropertyCandidate | null {
-  if (!p.id) return null;
+  if (!p.id || !["active", "ativo"].includes(p.status?.trim().toLowerCase() ?? "")) return null;
   const a = p.address;
   const address = [a.street, a.number, a.complement].filter(Boolean).join(", ") || null;
   return {
     id: p.id,
     name: p.name ?? null,
-    code: p.property_code ?? p.code ?? null,
+    code: commercialCodes(p)[0] ?? p.property_code ?? p.code ?? null,
     address,
     city: [p.city, p.state].filter(Boolean).join("/") || null,
     linkedToCode: linked.get(p.id) ?? null,
@@ -56,10 +64,11 @@ function toCandidate(p: Property, linked: Map<string, string>): AppPropertyCandi
 }
 
 async function linkedMap(supabase: Pick<AdminClient, "from">, exceptId: string) {
-  const { data } = await supabase
+  const { data, error, count } = await supabase
     .from("implementation_projects")
-    .select("id,code,core_property_id")
+    .select("id,code,core_property_id", { count: "exact" })
     .not("core_property_id", "is", null);
+  if (error || !data || data.length !== count) return null;
   const linked = new Map<string, string>();
   for (const project of data ?? []) {
     if (project.id !== exceptId && project.core_property_id !== null)
@@ -89,6 +98,7 @@ export const searchAppProperties = createServerFn({ method: "POST" })
     if (r.error) return r.error;
     const { matchesQuery } = await import("./property-link");
     const linked = await linkedMap(context.supabase, data.implementationId);
+    if (!linked) return fail("unavailable");
     const found: AppPropertyCandidate[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < 5; page++) {
@@ -114,6 +124,7 @@ export const linkAppProperty = createServerFn({ method: "POST" })
       .object({
         implementationId: z.string().uuid(),
         corePropertyId: z.string().uuid(),
+        expectedUpdatedAt: z.string().datetime({ offset: true }),
         acknowledged: z.boolean(),
       })
       .parse(i),
@@ -132,13 +143,27 @@ export const linkAppProperty = createServerFn({ method: "POST" })
     if (res.data.data.id !== data.corePropertyId) return fail("invalid_response");
     const { data: project, error } = await context.supabase
       .from("implementation_projects")
-      .select("id,core_property_id,condominium_name,unit,address")
+      .select(
+        "id,core_property_id,core_owner_id,condominium_name,unit,address,tower,nickname,updated_at",
+      )
       .eq("id", data.implementationId)
       .maybeSingle();
     if (error || !project) return fail("forbidden");
+    if (project.updated_at !== data.expectedUpdatedAt) return fail("changed");
     const linked = await linkedMap(context.supabase, data.implementationId);
+    if (!linked) return fail("unavailable");
     const cand = toCandidate(res.data.data, linked);
-    if (!cand) return fail("invalid_response");
+    if (!cand) return fail("not_ready");
+    const owners = res.data.data.owners.filter(
+      (o) =>
+        o.owner_id &&
+        ["ativo", "active"].includes(o.status?.toLowerCase() ?? "") &&
+        ["titular", "owner", "proprietario", "proprietário"].includes(o.role?.toLowerCase() ?? ""),
+    );
+    const differentOwner =
+      !!project.core_owner_id &&
+      owners.length > 0 &&
+      !owners.some((o) => o.owner_id === project.core_owner_id);
     const { compareProperty, decideLink } = await import("./property-link");
     const differences = compareProperty(
       { condominium: project.condominium_name, unit: project.unit, address: project.address },
@@ -150,19 +175,32 @@ export const linkAppProperty = createServerFn({ method: "POST" })
       linkedToOtherCode: cand.linkedToCode,
       differences,
       acknowledged: data.acknowledged,
+      identityConflict: differentOwner || hasPropertyConflict(project, res.data.data),
     });
     if (!decision.ok) return fail(decision.reason);
-    const { error: upErr } = await context.supabase
+    // O fluxo normal só cria um vínculo. Mudanças posteriores exigem reconciliação.
+    const { data: saved, error: upErr } = await context.supabase
       .from("implementation_projects")
       .update({ core_property_id: cand.id })
-      .eq("id", data.implementationId);
+      .eq("id", data.implementationId)
+      .is("core_property_id", null)
+      .eq("updated_at", project.updated_at)
+      .select("id,core_property_id")
+      .maybeSingle();
     if (upErr) return fail(upErr.code === "23505" ? "linked_elsewhere" : "forbidden");
+    if (saved?.id !== data.implementationId || saved.core_property_id !== cand.id)
+      return fail("changed");
     await context.supabase.from("audit_logs").insert({
       actor_id: context.userId,
       event: "core.property_linked",
       entity_type: "implementation",
       entity_id: data.implementationId,
-      metadata: { differences },
+      metadata: {
+        differences,
+        previous_property_id: null,
+        core_property_id: cand.id,
+        previous_updated_at: project.updated_at,
+      },
     });
     return { ok: true as const };
   });

@@ -119,6 +119,18 @@ export function createCloudImplementationApi(): ImplementationApi {
       return projectFromRow({ ...created, owner_records: owner?.data ?? null });
     },
     update: async (id, patch) => {
+      // Formulários antigos podem devolver a ficha inteira. As referências do Core
+      // são apenas uma condição de leitura e nunca entram na escrita genérica.
+      const hasLinks = patch.corePropertyId !== undefined || patch.coreOwnerId !== undefined;
+      const original = hasLinks ? await createCloudImplementationApi().get(id) : null;
+      if (
+        hasLinks &&
+        (!original ||
+          (patch.corePropertyId !== undefined &&
+            patch.corePropertyId !== original.corePropertyId) ||
+          (patch.coreOwnerId !== undefined && patch.coreOwnerId !== original.coreOwnerId))
+      )
+        throw new Error("Confira o vínculo do imóvel e do proprietário na ficha antes de salvar.");
       const row = {
         status: patch.status,
         operational_status: patch.operationalStatus,
@@ -140,18 +152,14 @@ export function createCloudImplementationApi(): ImplementationApi {
         completion_date_estimate: patch.completionDateEstimate,
         notes: patch.notes,
         origin: patch.origin,
-        core_property_id: patch.corePropertyId,
-        core_owner_id: patch.coreOwnerId,
       };
       const clean = Object.fromEntries(
         Object.entries(row).filter(([, value]) => value !== undefined),
       );
-      const { data, error } = await client()
-        .from("implementation_projects")
-        .update(clean)
-        .eq("id", id)
-        .select(projectSelection)
-        .single();
+      if (original && !Object.keys(clean).length) return original;
+      const write = client().from("implementation_projects").update(clean).eq("id", id);
+      if (original) write.eq("updated_at", original.updatedAt);
+      const { data, error } = await write.select(projectSelection).single();
       if (error) throw error;
       return projectFromRow(data);
     },
