@@ -5,6 +5,7 @@ import {
   matchingProposalUnits,
   readMonthDocument,
   readClosedDocument,
+  readClosedPdf,
   saveMonthDocument,
 } from "./payout-month-document.server";
 
@@ -203,6 +204,29 @@ describe("fechamento documental mensal sem movimentação financeira", () => {
       /observação sigilosa|documento privado|Hóspede fictício/,
     );
     expect(archive.appendRevision).toHaveBeenCalledTimes(4);
+  });
+
+  it("separa a baixa posterior da versão imutável e não a transporta para outra base", async () => {
+    const { db, row, project, save, completed, transfers } = fixture();
+    const initial = await completed();
+    initial.form.rows[0]!.received = 0;
+    await save(initial, "close");
+    const original = await readClosedDocument(db, key, 1);
+    transfers.push({ id: origin, competence: key.month, amount_cents: original.balance });
+    const live = await readClosedPdf(db, key, 1, false);
+    expect(live.report).toEqual(original);
+    expect(live.historical).toBe(false);
+    expect(live.ledger.transfers[0]?.amount_cents).toBe(original.balance);
+    expect((await readClosedPdf(db, key, 1, true)).ledger.transfers).toEqual([]);
+    await expect(readClosedPdf(db, key, 2, false)).rejects.toThrow(/Versão/);
+    row.gross_cents++;
+    expect(await readClosedPdf(db, key, 1, false)).toMatchObject({
+      historical: true,
+      ledger: { transfers: [] },
+    });
+    project.owner_id = actor;
+    await expect(readClosedPdf(db, key, 1, false)).rejects.toThrow(/vínculo/);
+    expect(archive.appendRevision).toHaveBeenCalledTimes(1);
   });
 
   it("após atualização exibe a versão salva e pede nova conferência da linha alterada", async () => {

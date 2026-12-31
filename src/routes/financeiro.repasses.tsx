@@ -3,6 +3,14 @@ import { payoutSnapshot } from "@/lib/payout-snapshot";
 import { localISODate } from "@/lib/local-date";
 import { propertyLabel } from "@/lib/property-label";
 import { MonthPicker } from "@/components/ui/month-picker";
+import {
+  ExpenseReceiptPicker,
+  ExpenseReceipts,
+  type SaveReceipt,
+  type ReceiptChoice,
+} from "@/components/financeiro/ExpenseReceipts";
+import { uploadExpenseReceipt } from "@/lib/payout-expense-receipts.functions";
+import { getPdfExtras } from "@/lib/pdf/payout-extras";
 import { PayoutMonthEditor } from "@/components/financeiro/PayoutMonthEditor";
 import { createFileRoute, Link, useBlocker } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -165,6 +173,8 @@ function Page() {
     refetch: catalog.refetch,
   };
   const impl = props.data?.some((p) => p.id === chosenImpl) ? chosenImpl : "";
+  const selectedProperty = props.data?.find((p) => p.id === impl);
+  const receiptOwnerId = selectedProperty?.owner_id;
   const propertyIds = props.data?.map((p) => p.id) ?? [];
   const readAudit = useServerFn(readPayoutAudit);
   const audit = useQuery({
@@ -265,6 +275,29 @@ function Page() {
   const syncFn = useServerFn(syncCentralReservations);
   const ownersFn = useServerFn(importCentralOwners);
   const receiptsFn = useServerFn(listPayoutReceipts);
+  const uploadReceipt = useServerFn(uploadExpenseReceipt);
+  const canManageReceipts =
+    !!profile?.active && ["admin", "super_admin", "finance"].includes(profile.role);
+  const [savingReceipt, setSavingReceipt] = useState(false);
+  const saveReceipt: SaveReceipt | null =
+    canManageReceipts && receiptOwnerId
+      ? async (expenseId, choice) => {
+          const payload = new FormData();
+          payload.set("implementationId", impl);
+          payload.set("month", month);
+          payload.set("expenseId", expenseId);
+          payload.set("expectedOwnerId", receiptOwnerId);
+          payload.set("file", choice.file);
+          payload.set("share", String(choice.share));
+          setSavingReceipt(true);
+          try {
+            await uploadReceipt({ data: payload });
+            await qc.invalidateQueries({ queryKey: ["expense-receipts", impl, month] });
+          } finally {
+            setSavingReceipt(false);
+          }
+        }
+      : null;
   const [syncing, setSyncing] = useState(false);
   const [syncResults, setSyncResults] = useState<PeriodResult[]>([]);
   const [syncTarget, setSyncTarget] = useState("");
@@ -276,9 +309,10 @@ function Page() {
   const [documentBusy, setDocumentBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   useBlocker({
-    disabled: !dirty && !documentBusy,
-    enableBeforeUnload: dirty || documentBusy,
-    shouldBlockFn: () => documentBusy || !window.confirm("Sair e descartar alterações não salvas?"),
+    disabled: !dirty && !documentBusy && !savingReceipt,
+    enableBeforeUnload: dirty || documentBusy || savingReceipt,
+    shouldBlockFn: () =>
+      documentBusy || savingReceipt || !window.confirm("Sair e descartar alterações não salvas?"),
   });
   const editing =
     !!impl &&
@@ -404,7 +438,8 @@ function Page() {
   const syncWarnings = visibleResults.some((result) => result.issues?.length);
   const syncFailed = visibleResults.some((result) => result.status === "failed");
   const [generating, setGenerating] = useState(false);
-  const busy = documentBusy || syncing || data.isFetching || catalog.isFetching || generating;
+  const busy =
+    savingReceipt || documentBusy || syncing || data.isFetching || catalog.isFetching || generating;
   const verified = !!s && auditMatches(current, s.balance);
   const canExport =
     !!data.data &&
@@ -414,7 +449,6 @@ function Page() {
     !busy &&
     !audit.isFetching &&
     verified;
-  const selectedProperty = props.data?.find((p) => p.id === impl);
   const propertyTitle = selectedProperty ? propertyLabel(selectedProperty) : "";
   const [consolidatedOpen, setConsolidatedOpen] = useState(false);
   const [reportIds, setReportIds] = useState<string[]>([]);
@@ -425,7 +459,7 @@ function Page() {
       adminFeePercent: data.data.fee,
       reservations: data.data.res as PayoutPdfReservation[],
     });
-  const runPdf = async () => {
+  const runPdf = async (internal = false) => {
     if (!selectedProperty || !data.data || !canExport) return false;
     setGenerating(true);
     try {
@@ -450,34 +484,31 @@ function Page() {
         throw new Error("O fechamento mudou ou tem pendências. Confira os dados atualizados.");
       }
       const snapshot = data.data;
-      const owner = selectedProperty.owner_id
-        ? await db()
-            .from("owner_records")
-            .select("name")
-            .eq("id", selectedProperty.owner_id)
-            .maybeSingle()
-        : null;
-      if (owner?.error) throw owner.error;
-      const covers = await listImplementationCoverUrls([selectedProperty.id]).catch(
-        () => ({}) as Record<string, string>,
-      );
+      const extras = await getPdfExtras(impl, month, selectedProperty.owner_id, snapshot.exp);
       const { downloadPayoutPdf } = await import("@/lib/pdf/payout-download");
-      const receipts = await receiptsFn({ data: { implementationId: impl, competence: month } });
+      const internalReceipts = internal
+        ? await receiptsFn({ data: { implementationId: impl, competence: month } })
+        : [];
+      if (internal && !internalReceipts.length)
+        throw new Error("Nenhum comprovante disponível neste mês.");
       await downloadPayoutPdf(
         {
           property: propertyTitle,
           propertyCode: selectedProperty.code,
-          ownerName: owner?.data?.name,
+          ownerName: extras.ownerName,
           competence: month,
           adminFeePercent: snapshot.fee,
           reservations: snapshot.res as PayoutPdfReservation[],
           expenses: snapshot.exp,
           transfers: snapshot.tr,
         },
-        covers[selectedProperty.id],
-        receipts,
+        extras.coverUrl,
+        internalReceipts,
+        extras.receipts,
       );
-      toast.success("PDF gerado com sua assinatura padrão.");
+      toast.success(
+        internal ? "Cópia interna com comprovantes gerada." : "PDF do proprietário gerado.",
+      );
       return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Não foi possível gerar o PDF.");
@@ -487,6 +518,50 @@ function Page() {
     }
   };
 
+  const expensesPanel = impl && data.data && s && !data.isError && !props.isError && (
+    <details
+      className="pr-fold"
+      key={["expenses", impl, month, receiptOwnerId, profile?.id].join(":")}
+    >
+      <summary>
+        {editing ? "Recibos das despesas cadastradas" : "Despesas"} ({data.data.exp.length})
+        <span>{brl(s.expenseTotal)} do proprietário</span>
+      </summary>
+      {data.data.exp.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Nenhuma despesa neste mês.</p>
+      ) : (
+        <ul className="divide-y text-sm">
+          {data.data.exp.map((e) => (
+            <li key={e.id} className="flex flex-wrap items-center gap-2 py-2">
+              <span className="text-xs">{br(e.occurred_on)}</span>
+              <span className="min-w-0 flex-1 break-words">
+                {CATEGORIES[e.category as keyof typeof CATEGORIES]} · {e.description}
+                {!e.charged_to_owner && " (por conta da STAYO)"}
+              </span>
+              <b>{brl(e.amount_cents)}</b>
+              {saveReceipt && receiptOwnerId && (
+                <ExpenseReceipts
+                  key={e.id + String(e.charged_to_owner)}
+                  impl={impl}
+                  month={month}
+                  expense={e}
+                  ownerId={receiptOwnerId}
+                  save={saveReceipt}
+                  disabled={busy}
+                />
+              )}
+              {!editing && !busy && !data.data?.tr.length && (
+                <Del onClick={() => remove("property_expenses", e.id)} />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!editing && !data.data.tr.length && (
+        <ExpenseForm impl={impl} month={month} onSaved={refresh} saveReceipt={saveReceipt} />
+      )}
+    </details>
+  );
   return (
     <div className={impl ? "payout-workspace pr-workspace" : "payout-workspace pa-workspace"}>
       <AdminPageHeader
@@ -624,10 +699,10 @@ function Page() {
                     !canExport ||
                     !!(s?.isFinalBalance && !current?.reportReady && current?.state !== "paid")
                   }
-                  onClick={runPdf}
+                  onClick={() => void runPdf()}
                   title={
                     !pdfReady || !s?.isFinalBalance
-                      ? "Há pendências: o PDF sai como parcial, com a lista de registros"
+                      ? "Baixar relatório mensal parcial"
                       : "Baixar relatório mensal definitivo"
                   }
                 >
@@ -646,6 +721,18 @@ function Page() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {canManageReceipts && period === "mes" && !!data.data?.tr.length && (
+                  <DropdownMenuItem
+                    disabled={
+                      !canExport ||
+                      !!(s?.isFinalBalance && !current?.reportReady && current?.state !== "paid")
+                    }
+                    onSelect={() => void runPdf(true)}
+                  >
+                    <FileDown />
+                    Cópia interna com comprovantes
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onSelect={() => void runSync(false, true)}>
                   <RotateCcw />
                   Limpar e reimportar
@@ -775,18 +862,20 @@ function Page() {
           ownerId={selectedProperty.owner_id}
         />
       ) : editing && !data.isError && !props.isError ? (
-        <PayoutMonthEditor
-          key={target}
-          implementationId={impl}
-          month={month}
-          cover={covers.data?.[impl] ?? null}
-          disabled={busy}
-          syncFailed={syncFailed}
-          onSource={() => setDocumentMode({ key: target, edit: false })}
-          onSaved={() => void qc.invalidateQueries({ queryKey: ["payout", "closing", month] })}
-          onDirty={setDirty}
-          onBusy={setDocumentBusy}
-        />
+        <>
+          <PayoutMonthEditor
+            key={target}
+            implementationId={impl}
+            month={month}
+            disabled={busy}
+            syncFailed={syncFailed}
+            onSource={() => setDocumentMode({ key: target, edit: false })}
+            onSaved={() => void qc.invalidateQueries({ queryKey: ["payout", "closing", month] })}
+            onDirty={setDirty}
+            onBusy={setDocumentBusy}
+          />
+          {saveReceipt && !!data.data?.exp.length ? expensesPanel : null}
+        </>
       ) : data.isError || props.isError ? (
         <p role="alert" className="text-sm text-destructive">
           Não foi possível conferir todos os lançamentos.
@@ -867,31 +956,7 @@ function Page() {
               </div>
             </details>
           )}
-          <details className="pr-fold" key={"expenses" + impl + month}>
-            <summary>
-              Despesas ({data.data.exp.length})<span>{brl(s.expenseTotal)} do proprietário</span>
-            </summary>
-            {data.data.exp.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Nenhuma despesa neste mês.</p>
-            ) : (
-              <ul className="divide-y text-sm">
-                {data.data.exp.map((e) => (
-                  <li key={e.id} className="flex flex-wrap items-center gap-2 py-2">
-                    <span className="text-xs">{br(e.occurred_on)}</span>
-                    <span className="min-w-0 flex-1 break-words">
-                      {CATEGORIES[e.category as keyof typeof CATEGORIES]} · {e.description}
-                      {!e.charged_to_owner && " (por conta da STAYO)"}
-                    </span>
-                    <b>{brl(e.amount_cents)}</b>
-                    {!data.data?.tr.length && (
-                      <Del onClick={() => remove("property_expenses", e.id)} />
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {!data.data.tr.length && <ExpenseForm impl={impl} month={month} onSaved={refresh} />}
-          </details>
+          {expensesPanel}
           {data.data.tr.length > 0 && (
             <ul className="mt-3 divide-y text-sm">
               <li className="text-xs text-muted-foreground">
@@ -926,7 +991,7 @@ function Page() {
             }
             pendingCount={s.pendingRecords.length}
             generating={generating}
-            onDownload={runPdf}
+            onDownload={() => runPdf()}
             onSaved={refresh}
             ownerId={selectedProperty?.owner_id ?? null}
             propertyName={propertyTitle}
@@ -1101,10 +1166,12 @@ function ExpenseForm({
   impl,
   month,
   onSaved,
+  saveReceipt,
 }: {
   impl: string;
   month: string;
   onSaved: () => void;
+  saveReceipt: SaveReceipt | null;
 }) {
   const today = localISODate();
   const blank = {
@@ -1116,7 +1183,62 @@ function ExpenseForm({
   };
   const [open, setOpen] = useState(false);
   const [f, setF] = useState(blank);
-  const { busy, run } = useSaver(onSaved);
+  const [busy, setBusy] = useState(false);
+  const [choice, setChoice] = useState<ReceiptChoice | null>(null);
+  const [start, end] = monthRange(month);
+  const close = () => {
+    setF(blank);
+    setChoice(null);
+    setOpen(false);
+  };
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    const v = toCents(f.value);
+    if (v <= 0 || !f.desc.trim()) {
+      toast.error("Informe a descrição e um valor positivo.");
+      return;
+    }
+    if (f.date < start || f.date > end) {
+      toast.error("A despesa precisa estar no mês selecionado.");
+      return;
+    }
+    setBusy(true);
+    let expenseId: string;
+    try {
+      const { data, error } = await db()
+        .from("property_expenses")
+        .insert({
+          implementation_id: impl,
+          occurred_on: f.date,
+          category: f.cat,
+          description: f.desc.trim(),
+          amount_cents: v,
+          charged_to_owner: f.owner,
+        })
+        .select("id")
+        .single();
+      if (error || !data) throw new Error();
+      expenseId = data.id;
+    } catch {
+      setBusy(false);
+      toast.error("Não foi possível confirmar o cadastro. Confira a lista de despesas.");
+      onSaved();
+      return;
+    }
+    // Se o anexo falhar, o cadastro já existe. Repetir somente a etapa de anexo.
+    try {
+      if (choice && saveReceipt)
+        await saveReceipt(expenseId, { file: choice.file, share: choice.share && f.owner });
+      toast.success(choice && saveReceipt ? "Despesa e recibo salvos." : "Despesa salva.");
+    } catch {
+      toast.warning("Despesa salva. Confira o anexo em Recibos na despesa cadastrada.");
+    } finally {
+      setBusy(false);
+      close();
+      onSaved();
+    }
+  };
   if (!open)
     return (
       <Button variant="outline" onClick={() => setOpen(true)}>
@@ -1125,73 +1247,63 @@ function ExpenseForm({
       </Button>
     );
   return (
-    <form
-      className="grid gap-3 rounded-lg border p-3 sm:grid-cols-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const v = toCents(f.value);
-        if (v <= 0) {
-          toast.error("Informe o valor.");
-          return;
-        }
-        run(
-          () =>
-            db().from("property_expenses").insert({
-              implementation_id: impl,
-              occurred_on: f.date,
-              category: f.cat,
-              description: f.desc.trim(),
-              amount_cents: v,
-              charged_to_owner: f.owner,
-            }),
-          () => {
-            setF(blank);
-            setOpen(false);
-          },
-        );
-      }}
-    >
-      <F label="Data">
-        <Input
-          type="date"
-          required
-          value={f.date}
-          onChange={(e) => setF({ ...f, date: e.target.value })}
-        />
-      </F>
-      <F label="Tipo">
-        <select
-          className="h-10 rounded-md border bg-background px-2"
-          value={f.cat}
-          onChange={(e) => setF({ ...f, cat: e.target.value })}
-        >
-          {Object.entries(CATEGORIES).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-      </F>
-      <F label="Descrição">
-        <Input required value={f.desc} onChange={(e) => setF({ ...f, desc: e.target.value })} />
-      </F>
-      <F label="Valor (R$)">
-        <MoneyInput required value={f.value} onValueChange={(t) => setF({ ...f, value: t })} />
-      </F>
-      <label className="flex items-center gap-2 text-sm sm:col-span-4">
-        <input
-          type="checkbox"
-          checked={f.owner}
-          onChange={(e) => setF({ ...f, owner: e.target.checked })}
-        />
-        Descontar do proprietário
-      </label>
-      <div className="flex gap-2 sm:col-span-4">
-        <Button disabled={busy}>Salvar despesa</Button>
-        <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
-          Cancelar
-        </Button>
-      </div>
+    <form onSubmit={submit}>
+      <fieldset disabled={busy} className="grid min-w-0 gap-3 rounded-lg border p-3 sm:grid-cols-4">
+        <F label="Data">
+          <Input
+            type="date"
+            min={start}
+            max={end}
+            required
+            value={f.date}
+            onChange={(e) => setF({ ...f, date: e.target.value })}
+          />
+        </F>
+        <F label="Tipo">
+          <select
+            className="h-10 rounded-md border bg-background px-2"
+            value={f.cat}
+            onChange={(e) => setF({ ...f, cat: e.target.value })}
+          >
+            {Object.entries(CATEGORIES).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </F>
+        <F label="Descrição">
+          <Input required value={f.desc} onChange={(e) => setF({ ...f, desc: e.target.value })} />
+        </F>
+        <F label="Valor (R$)">
+          <MoneyInput required value={f.value} onValueChange={(t) => setF({ ...f, value: t })} />
+        </F>
+        <label className="flex items-center gap-2 text-sm sm:col-span-4">
+          <input
+            type="checkbox"
+            checked={f.owner}
+            onChange={(e) => {
+              setF({ ...f, owner: e.target.checked });
+              if (choice) setChoice({ ...choice, share: false });
+            }}
+          />
+          Descontar do proprietário
+        </label>
+        {saveReceipt && (
+          <ExpenseReceiptPicker
+            choice={choice}
+            onChange={setChoice}
+            owner={f.owner}
+            disabled={busy}
+          />
+        )}
+        <div className="flex gap-2 sm:col-span-4">
+          <Button disabled={busy}>{busy ? "Salvando…" : "Salvar despesa"}</Button>
+          <Button type="button" variant="ghost" onClick={close}>
+            Cancelar
+          </Button>
+        </div>
+      </fieldset>
     </form>
   );
 }

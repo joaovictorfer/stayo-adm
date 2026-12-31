@@ -13,7 +13,6 @@ import {
   type Entry,
   type MonthForm,
   type ClosingInput,
-  type ClosedReport,
 } from "@/lib/payout-month-document";
 import {
   getMonthDocument,
@@ -37,7 +36,6 @@ type Document = Awaited<ReturnType<typeof getMonthDocument>>;
 type Props = {
   implementationId: string;
   month: string;
-  cover: string | null;
   onSource: () => void;
   onSaved: () => void;
   onBusy: (value: boolean) => void;
@@ -84,7 +82,6 @@ export function PayoutMonthEditor(props: Props) {
 
 function Editor({
   document: doc,
-  cover,
   onSource,
   onSaved,
   onBusy,
@@ -210,26 +207,41 @@ function Editor({
       setConfirming(false);
     }
   };
-  const download = async (version: number) => {
+  const download = async (version: number, historical = false) => {
     setBusy(true);
     onBusy(true);
     try {
-      const snapshot: ClosedReport =
+      const snapshot =
         version === 0
           ? {
-              property: source.property,
-              month,
-              version: 0,
-              closedAt: new Date().toISOString(),
-              lines: result.lines,
-              expenses: result.expenses,
-              transfers: result.transfers,
-              balance: result.balance,
-              preliminary: true,
+              ledger: doc.ledger,
+              owner: source.owner,
+              historical: false,
+              report: {
+                property: source.property,
+                month,
+                version: 0,
+                closedAt: new Date().toISOString(),
+                lines: result.lines,
+                expenses: result.expenses,
+                transfers: result.transfers,
+                balance: result.balance,
+                preliminary: true,
+              },
             }
-          : await previous({ data: { implementationId, month, version } });
+          : await previous({ data: { implementationId, month, version, historical } });
+      if (!snapshot.ledger) throw new Error("Atualize a conferência.");
+      const { getPdfExtras } = await import("@/lib/pdf/payout-extras");
+      const extras = snapshot.historical
+        ? { coverUrl: null, ownerName: null, receipts: [] }
+        : await getPdfExtras(implementationId, month, snapshot.owner, snapshot.ledger.expenses);
       const { downloadClosedReport } = await import("@/lib/pdf/payout-closed");
-      await downloadClosedReport(snapshot, cover);
+      await downloadClosedReport(snapshot.report, extras.coverUrl, {
+        ledger: snapshot.ledger,
+        historical: snapshot.historical,
+        ownerName: extras.ownerName,
+        receipts: extras.receipts,
+      });
     } catch {
       toast.error("Não foi possível baixar este PDF. Tente novamente.");
     } finally {
@@ -565,7 +577,7 @@ function Editor({
                 size="sm"
                 key={n}
                 disabled={busy}
-                onClick={() => void download(n)}
+                onClick={() => void download(n, true)}
               >
                 PDF · versão {n}
               </Button>
