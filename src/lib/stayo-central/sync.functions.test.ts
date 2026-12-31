@@ -243,3 +243,54 @@ describe("monthsFrom", () => {
     expect(monthsFrom("2026-11-17", 3)).toEqual(["2026-11", "2026-12", "2027-01"]);
   });
 });
+
+it("does not import an owner onto a contradictory property even when the UUID is linked", async () => {
+  const { importCentralOwners } = await import("./sync.functions");
+  vi.stubEnv("STAYO_API_TOKEN", "synthetic");
+  try {
+    const project = {
+      id: projectId,
+      code: "IMP-TEST",
+      owner_id: null,
+      core_owner_id: null,
+      core_property_id: propertyId,
+      nickname: "Ravena A206",
+      unit: "206",
+      tower: "A",
+      condominium_name: "Ravena",
+      updated_at: "2026-12-01",
+      implementation_owners: [],
+    };
+    const from = vi.fn((table: string) => {
+      if (table !== "implementation_projects") throw Error("No owner reads or writes");
+      return { select: () => ({ not: async () => ({ data: [project], count: 1, error: null }) }) };
+    });
+    const supabase = { rpc: async () => ({ data: true, error: null }), from };
+    mocks.get.mockImplementation(async (path: string) => {
+      const items =
+        path === "/admin/properties"
+          ? [{ id: propertyId, name: "Vêneto D306", code: "VE-D306", status: "active" }]
+          : [];
+      return {
+        ok: true,
+        data: {
+          data: {
+            items,
+            page: { has_more: false, next_cursor: null, count: items.length, limit: 100 },
+          },
+        },
+      };
+    });
+    const result = await (importCentralOwners as unknown as (input: unknown) => Promise<unknown>)({
+      context: { supabase },
+    });
+    expect(result).toMatchObject({
+      created: 0,
+      linked: 0,
+      review: [{ id: projectId, reason: expect.stringContaining("identificação do imóvel") }],
+    });
+    expect(from).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

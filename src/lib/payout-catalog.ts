@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { commercialCodes, hasPropertyConflict } from "./property-conflict";
 
 const property = z.object({
   id: z.string().uuid(),
@@ -12,6 +13,7 @@ type Local = {
   core_property_id: string | null;
   nickname: string | null;
   unit: string | null;
+  tower?: string | null;
   condominium_name: string | null;
 };
 const key = (s: string | null | undefined) =>
@@ -27,23 +29,10 @@ export function payoutLinkMatches(p: Local, source: unknown) {
   if (!parsed.success || parsed.data.id !== p.core_property_id || parsed.data.status !== "active")
     return false;
   const remote = parsed.data;
+  if (hasPropertyConflict(p, remote)) return false;
   const name = key(remote.name);
   const local = key(p.nickname) || key([p.condominium_name, p.unit].filter(Boolean).join(" "));
-  const code = key(remote.code ?? remote.property_code);
-  const suffix = remote.code?.match(/-([A-Z]?\d{2,4})$/i)?.[1]?.toUpperCase();
-  const nameUnit = remote.name
-    .trim()
-    .match(/(?:^|\s)([A-Z]?\d{2,4}|\d{2,4}[A-Z])$/i)?.[1]
-    ?.toUpperCase();
-  if (
-    suffix &&
-    nameUnit &&
-    suffix !== nameUnit &&
-    suffix !== nameUnit.slice(-1) + nameUnit.slice(0, -1)
-  )
-    return false;
-  if (suffix && /\d/.test(local) && !local.endsWith(suffix) && !local.endsWith(nameUnit ?? suffix))
-    return false;
+  const code = key(commercialCodes(remote)[0]);
   return (
     !!local &&
     (local === name ||

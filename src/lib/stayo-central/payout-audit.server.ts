@@ -151,7 +151,7 @@ export async function readMonthlyAudit(supabase: SupabaseClient<Database>, month
       supabase
         .from("implementation_projects")
         .select(
-          "id,code,nickname,condominium_name,unit,owner_id,status,operational_status,core_property_id",
+          "id,code,nickname,condominium_name,unit,tower,owner_id,status,operational_status,core_property_id",
           { count: "exact" },
         )
         .not("core_property_id", "is", null)
