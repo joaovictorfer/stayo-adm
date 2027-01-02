@@ -1,3 +1,4 @@
+import { incidentBlockers, incidentSchema } from "./payout-incidents";
 import { z } from "zod";
 import { computeStatement, reservationSplit } from "./payout-statement";
 
@@ -94,6 +95,18 @@ export const formSchema = z
   .object({
     fee: rate.nullable(),
     rows: entry.array().max(500),
+    incidents: incidentSchema
+      .array()
+      .max(500)
+      .refine((rows) => {
+        const ids = rows.flatMap((r) => (r.expenseId ? [r.expenseId] : []));
+        return (
+          new Set(rows.map((r) => r.rowId)).size === rows.length &&
+          new Set(rows.map((r) => r.code)).size === rows.length &&
+          new Set(ids).size === ids.length
+        );
+      })
+      .optional(),
     reason: z.string().trim().max(240),
   })
   .strict();
@@ -146,11 +159,48 @@ export function reconcileForm(before: MonthSource, form: MonthForm, now: MonthSo
     before.month !== now.month ||
     before.owner !== now.owner ||
     before.core !== now.core
-  )
+  ) {
+    // When the first owner is linked, keep the operational case only and
+    // require fresh holder-specific evidence and amounts.
+    if (
+      before.owner === null &&
+      now.owner &&
+      before.implementationId === now.implementationId &&
+      before.month === now.month &&
+      before.core === now.core &&
+      form.incidents?.length
+    )
+      fresh.incidents = form.incidents.map((r) => ({
+        ...r,
+        resolved: false,
+        evidence: false,
+        authorized: null,
+        expenseId: null,
+        received: null,
+        entitlement: null,
+        limit: null,
+        destinationReceived: null,
+        destinationShare: null,
+      }));
     return fresh;
+  }
   const old = new Map(before.rows.map((row, i) => [row.id, { row, entry: form.rows[i] }]));
   return {
     ...fresh,
+    ...(form.incidents?.length
+      ? {
+          incidents: form.incidents.map((r) => {
+            const prev = old.get(r.rowId)?.row;
+            const next = now.rows.find((x) => x.id === r.rowId);
+            return !next ||
+              JSON.stringify(prev) !== JSON.stringify(next) ||
+              before.fee !== now.fee ||
+              JSON.stringify(before.expenses) !== JSON.stringify(now.expenses)
+              ? { ...r, resolved: false, evidence: false }
+              : r;
+          }),
+        }
+      : {}),
     reason: form.reason,
     fee: before.fee === now.fee ? form.fee : fresh.fee,
     rows: fresh.rows.map((row, i) => {
@@ -287,6 +337,8 @@ export function calculateClosing(source: MonthSource, form: MonthForm) {
   if (adjusted && form.reason.trim().length < 5) blockers.push("Indique o motivo do ajuste.");
   if (lines.some((l) => !l.arrival.startsWith(source.month)))
     errors.push("Reserva fora do mês de entrada.");
+  const incidentIssues = incidentBlockers(source, form.incidents ?? [], lines);
+  blockers.push(...incidentIssues);
   const balance = statement.balance - received;
   if (
     !Number.isSafeInteger(balance) ||
@@ -296,6 +348,7 @@ export function calculateClosing(source: MonthSource, form: MonthForm) {
   return {
     errors,
     blockers,
+    incidentIssues,
     warnings,
     lines,
     adjusted,

@@ -11,6 +11,7 @@ import {
 } from "@/components/financeiro/ExpenseReceipts";
 import { uploadExpenseReceipt } from "@/lib/payout-expense-receipts.functions";
 import { getPdfExtras } from "@/lib/pdf/payout-extras";
+import { PayoutIncidentBatch } from "@/components/financeiro/PayoutIncidentBatch";
 import { PayoutMonthEditor } from "@/components/financeiro/PayoutMonthEditor";
 import { createFileRoute, Link, useBlocker } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -819,6 +820,27 @@ function Page() {
         </details>
       )}
 
+      {!impl && (
+        <PayoutIncidentBatch
+          audit={audited}
+          onBusy={setDocumentBusy}
+          disabled={busy || !props.data || catalog.isError}
+          openMonth={(id, mes) => {
+            setPeriod("mes");
+            void navigate({ search: { q: "", mes, imovel: id }, replace: true });
+          }}
+        />
+      )}
+      {impl &&
+        !editing &&
+        period === "mes" &&
+        current?.documentStatus?.incidents &&
+        !current.documentStatus.closed && (
+          <p role="status" className="pa-warning">
+            Há ocorrências em conferência. O saldo de origem não inclui a apuração. Revise o mês
+            antes do repasse.
+          </p>
+        )}
       {consolidatedOpen && (
         <ConsolidatedReportDialog
           open={consolidatedOpen}
@@ -861,6 +883,7 @@ function Page() {
       ) : editing && !data.isError && !props.isError ? (
         <>
           <PayoutMonthEditor
+            units={(props.data ?? []).map((p) => ({ id: p.id, label: propertyLabel(p) }))}
             key={target}
             implementationId={impl}
             month={month}

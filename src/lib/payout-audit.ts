@@ -64,7 +64,12 @@ export type AuditInput = {
 };
 export type AuditState = "import" | "review" | "ready" | "paid" | "empty";
 export type PropertyAudit = {
-  documentStatus?: { label: string; balance: number | null; closed: boolean } | null;
+  documentStatus?: {
+    incidents?: ReturnType<typeof import("./payout-incidents").incidentTotals>;
+    label: string;
+    balance: number | null;
+    closed: boolean;
+  } | null;
   implementationId: string;
   snapshot: string | null;
   cancellations: {
@@ -486,5 +491,11 @@ export function auditPortfolio(input: AuditInput): PropertyAudit[] {
 }
 
 export function auditMatches(row: PropertyAudit | undefined, balance: number) {
-  return !!row && !row.sourceMismatch && !row.flowPending && row.balance === balance;
+  return (
+    !!row &&
+    (!row.documentStatus || row.documentStatus.closed) &&
+    !row.sourceMismatch &&
+    !row.flowPending &&
+    row.balance === balance
+  );
 }

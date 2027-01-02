@@ -1,3 +1,4 @@
+import { incidentMatches, incidentTotals } from "./payout-incidents";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
@@ -440,6 +441,52 @@ export async function saveMonthDocument(db: Db, actor: string, input: ClosingInp
     throw new Error(conflict);
   const form =
     input.action === "reopen" && doc ? reconcileForm(doc.source, doc.form, source) : input.form;
+  // Old clients cannot silently drop a case. A vanished booking stays visible
+  // in the draft, but cannot be reassigned to another row or closed.
+  const cases = form.incidents ?? [];
+  const prior = doc?.form.incidents ?? [];
+  if (
+    !source.owner &&
+    cases.some(
+      (r) =>
+        r.resolved || r.evidence || r.authorized || r.entitlement !== null || r.received !== null,
+    )
+  )
+    throw new Error("Vincule o proprietário antes de validar o acerto.");
+  if (
+    prior.some(
+      (old) =>
+        !cases.some(
+          (r) =>
+            r.rowId === old.rowId &&
+            r.implementationId === old.implementationId &&
+            r.code === old.code &&
+            r.arrival === old.arrival &&
+            r.departure === old.departure &&
+            (!old.destinationId || old.destinationId === r.destinationId),
+        ),
+    )
+  )
+    throw new Error(conflict);
+  for (const r of cases) {
+    if (!incidentMatches(r, source) && (!prior.some((old) => old.rowId === r.rowId) || r.resolved))
+      throw new Error(conflict);
+    if (r.destinationId) {
+      const target = await db
+        .from("implementation_projects")
+        .select("id,core_property_id,owner_id")
+        .eq("id", r.destinationId)
+        .single();
+      if (
+        target.error ||
+        target.data?.id !== r.destinationId ||
+        !target.data.core_property_id ||
+        target.data.core_property_id === source.core ||
+        (r.resolved && !target.data.owner_id)
+      )
+        throw new Error(conflict);
+    }
+  }
   const result = calculateClosing(source, form);
   const at = new Date().toISOString();
   const next: Archive = {
@@ -492,7 +539,9 @@ export async function withDocumentStatus<T extends { implementationId: string }>
   if (index.error || !index.data) throw new Error("Histórico indisponível.");
   const scopes = new Set(index.data.map((d) => d.name));
   return mapSyncPool(audits, async (row) => {
-    let documentStatus: { label: string; balance: number | null; closed: boolean } | null = null;
+    let documentStatus: NonNullable<
+      import("./payout-audit").PropertyAudit["documentStatus"]
+    > | null = null;
     if (index.data.length >= 500 || scopes.has(row.implementationId)) {
       try {
         const stored = await readRevision(db, row.implementationId, month);
@@ -507,16 +556,21 @@ export async function withDocumentStatus<T extends { implementationId: string }>
           if (
             link.error ||
             !link.data ||
-            snapshot.source.owner !== link.data.owner_id ||
+            (snapshot.source.owner !== link.data.owner_id &&
+              (snapshot.source.owner !== null || !!r)) ||
             snapshot.source.core !== link.data.core_property_id ||
             snapshot.source.implementationId !== row.implementationId ||
             snapshot.source.month !== month
           )
             throw new Error("Vínculo pendente.");
+          const cases = snapshot.form.incidents ?? [];
           documentStatus = {
+            ...(cases.length ? { incidents: incidentTotals(cases) } : {}),
             label: r
               ? "Fechado · v" + r.version + (r.preliminary ? " · PDF parcial" : "")
-              : "Rascunho salvo",
+              : cases.length
+                ? "Conferir ocorrências · " + cases.length
+                : "Rascunho salvo",
             balance: r?.balance ?? null,
             closed: !!r,
           };
