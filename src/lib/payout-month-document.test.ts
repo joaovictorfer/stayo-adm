@@ -1,3 +1,4 @@
+import { buildIncident, incidentFigures, incidentSchema, incidentTotals } from "./payout-incidents";
 import { describe, expect, it } from "vitest";
 import {
   calculateClosing,
@@ -345,5 +346,156 @@ describe("reconciliação do rascunho", () => {
     form.fee = 25;
     const after = source(patch);
     expect(reconcileForm(before, form, after)).toEqual(initialForm(after));
+  });
+});
+
+describe("Apuração por reserva", () => {
+  const r = row(1, { code: "RSV-90100" });
+  const s = source({ rows: [r] });
+  const draft = buildIncident(
+    {
+      implementationId: s.implementationId,
+      code: r.code,
+      arrival: r.arrival,
+      departure: r.departure,
+      date: r.arrival,
+      kind: "request",
+      cause: "storm",
+      net: 95000,
+      services: 10000,
+      pct: 20,
+      requested: 50000,
+      posted: null,
+      scheduled: null,
+      batch: 68000,
+      breakfasts: 2,
+      lunches: 1,
+      lights: 1,
+      estimate: 20000,
+      suspended: 10000,
+      destinationId: null,
+      movedOn: null,
+    },
+    r.id,
+  );
+  const confirmed = {
+    ...draft,
+    kind: "support" as const,
+    suspended: 0,
+    posted: 0,
+    received: 0,
+    paid: 10000,
+    recovered: 2000,
+    authorized: 0,
+    entitlement: 68000,
+    evidence: true,
+    resolved: true,
+  };
+  it("não soma o pedido, a estimativa ou o lote ao saldo e bloqueia o fechamento", () => {
+    const result = review(s, { ...initialForm(s), incidents: [draft] });
+    expect(result.balance).toBe(review(s).balance);
+    expect(result.blockers.join(" ")).toContain("Ocorrência");
+    expect(incidentFigures(draft)).toMatchObject({
+      balance: null,
+      cost: null,
+      review: 10000,
+      ownerLoss: 0,
+    });
+    expect(incidentTotals([draft])).toMatchObject({
+      requested: 50000,
+      posted: 0,
+      scheduled: 0,
+      suspended: 10000,
+    });
+    expect(incidentSchema.safeParse({ ...draft, resolved: true }).success).toBe(false);
+  });
+  it("simula o débito parcial e integral, limitando os serviços ao restante", () => {
+    const partial = { ...draft, kind: "refund" as const, posted: 20000, scheduled: 5000 };
+    expect(incidentFigures(partial)).toMatchObject({
+      ownerBefore: 68000,
+      ownerAfter: 48000,
+      ownerLoss: 20000,
+      stayoLoss: 5000,
+    });
+    expect(incidentFigures({ ...partial, posted: 90000 })).toMatchObject({
+      ownerAfter: 0,
+      ownerLoss: 68000,
+      stayoLoss: 27000,
+    });
+    expect(incidentFigures({ ...partial, posted: 91000, scheduled: null })).toMatchObject({
+      ownerAfter: 0,
+      stayoLoss: 23000,
+    });
+    expect(incidentSchema.safeParse({ ...partial, posted: 95000 }).success).toBe(false);
+  });
+  it("exige extrato e valor já lançado, sem duplicar a despesa aprovada", () => {
+    const exp = {
+      id: uuid(31),
+      occurred_on: r.arrival,
+      charged_to_owner: true,
+      amount_cents: 8000,
+    };
+    const now = { ...s, expenses: [exp] };
+    const checked = { ...confirmed, authorized: 8000, expenseId: exp.id };
+    const form = { ...initialForm(now), incidents: [checked] };
+    expect(incidentFigures(checked)).toMatchObject({ cost: 8000, balance: 60000 });
+    expect(review(now, form)).toMatchObject({ balance: 60000, blockers: [] });
+    expect(review(s, form).incidentIssues.join(" ")).toMatch(/despesa/);
+    expect(
+      review(now, { ...form, incidents: [{ ...checked, received: 100 }] }).incidentIssues,
+    ).toHaveLength(1);
+    for (const patch of [
+      { evidence: false },
+      { received: null },
+      { scheduled: 1 },
+      { authorized: 9000 },
+      { recovered: 11000 },
+      { posted: null },
+    ])
+      expect(incidentSchema.safeParse({ ...checked, ...patch }).success).toBe(false);
+    expect(
+      formSchema.safeParse({
+        ...form,
+        incidents: [checked, { ...checked, code: "RSV-90200", rowId: uuid(2) }],
+      }).success,
+    ).toBe(false);
+  });
+  it("impede dupla receita e exige os dois extratos na realocação", () => {
+    const m = {
+      ...confirmed,
+      kind: "move" as const,
+      destinationId: uuid(4),
+      movedOn: r.arrival,
+      limit: 68000,
+      destinationReceived: 0,
+      destinationShare: 20000,
+      entitlement: 48000,
+    };
+    expect(incidentSchema.safeParse(m).success).toBe(true);
+    for (const patch of [
+      { destinationId: s.implementationId },
+      { movedOn: r.departure },
+      { destinationReceived: null },
+      { limit: 96000, destinationShare: 48000 },
+      { destinationShare: 20001 },
+    ])
+      expect(incidentSchema.safeParse({ ...m, ...patch }).success).toBe(false);
+  });
+  it("preserva a ocorrência, reabre a conferência e não leva aprovações para outro vínculo", () => {
+    const form = { ...initialForm(s), incidents: [confirmed] };
+    for (const updated of [
+      { ...s, rows: [] },
+      { ...s, rows: [{ ...r, revision: "2" }] },
+    ]) {
+      const next = reconcileForm(s, form, updated);
+      expect(next.incidents?.[0]).toMatchObject({ resolved: false, evidence: false });
+      expect(review(updated, next).incidentIssues).toHaveLength(1);
+    }
+    expect(reconcileForm({ ...s, owner: null }, form, s).incidents?.[0]).toMatchObject({
+      received: null,
+      entitlement: null,
+      resolved: false,
+    });
+    expect(reconcileForm(s, form, { ...s, owner: uuid(83) }).incidents).toBeUndefined();
   });
 });

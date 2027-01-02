@@ -1,3 +1,4 @@
+import { buildIncident } from "./payout-incidents";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { writeFinanceContractMarker } from "./finance-contract-version";
 import { saveSchema, type ClosingInput } from "./payout-month-document";
@@ -152,6 +153,46 @@ describe("fechamento documental mensal sem movimentação financeira", () => {
     guide.gate.mockResolvedValue({});
     guide.checkPayoutLink.mockResolvedValue(undefined);
     guide.listAll.mockResolvedValue([booking]);
+  });
+
+  it("não aceita a omissão, troca de imóvel ou fechamento de ocorrência pendente", async () => {
+    const { completed, read, save, row } = fixture();
+    const doc = await completed();
+    const entry = buildIncident(
+      {
+        implementationId,
+        code: stay.reservation_code,
+        arrival: stay.checkin_date,
+        departure: stay.checkout_date,
+        date: stay.checkin_date,
+        kind: "request",
+        net: 40894,
+        services: 0,
+        pct: 20,
+        requested: null,
+        scheduled: null,
+        posted: null,
+        batch: null,
+        breakfasts: 0,
+        lunches: 0,
+        lights: 0,
+        estimate: 0,
+        suspended: 0,
+        destinationId: null,
+        movedOn: null,
+      },
+      row.id,
+    );
+    doc.form.incidents = [{ ...entry, implementationId: owner }];
+    await expect(save(doc, "save")).rejects.toThrow(/mudaram/);
+    doc.form.incidents = [entry];
+    expect(await save(doc, "save")).toBe(1);
+    const draft = await read();
+    expect(draft.form.incidents).toEqual([entry]);
+    await expect(save(draft, "close")).rejects.toThrow(/pendentes/);
+    delete draft.form.incidents;
+    await expect(save(draft, "save")).rejects.toThrow(/mudaram/);
+    expect(archive.appendRevision).toHaveBeenCalledTimes(1);
   });
 
   it("salva ajustes, fecha com saldo zero e preserva o relatório ao reabrir e fechar de novo", async () => {

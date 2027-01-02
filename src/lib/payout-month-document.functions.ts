@@ -59,6 +59,7 @@ export const putMonthDocument = createServerFn({ method: "POST" })
           "O fechamento mudou. Atualize antes de salvar novamente.",
           "Confira os campos pendentes.",
           "Acesso financeiro restrito.",
+          "Vincule o proprietário antes de validar o acerto.",
         ].includes(message)
           ? message
           : "Gravação não confirmada. Confira o vínculo e recarregue o histórico antes de tentar novamente.",

@@ -80,6 +80,14 @@ describe("conferência da carteira", () => {
     expect(JSON.stringify(a)).not.toMatch(/confidencial|privado/);
     expect(auditMatches(a, 156001)).toBe(false);
   });
+  it("não libera os relatórios de origem quando a revisão mensal está aberta", () => {
+    const a = audit();
+    const status = { label: "Conferir ocorrências", balance: null, closed: false };
+    expect(auditMatches({ ...a, documentStatus: status }, 156000)).toBe(false);
+    expect(
+      auditMatches({ ...a, documentStatus: { ...status, closed: true, balance: 156000 } }, 156000),
+    ).toBe(true);
+  });
   it("separa vazio real, falha financeira e falta de importação", () => {
     expect(audit({ rows: [], stored: [], bookings: [], finance: [] })).toMatchObject({
       state: "empty",

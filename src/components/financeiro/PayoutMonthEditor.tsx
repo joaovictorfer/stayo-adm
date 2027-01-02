@@ -1,3 +1,4 @@
+import { PayoutIncidents } from "./PayoutIncidents";
 import { useState, useEffect } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
@@ -34,6 +35,7 @@ const channels: Record<string, string> = {
 };
 type Document = Awaited<ReturnType<typeof getMonthDocument>>;
 type Props = {
+  units: { id: string; label: string }[];
   implementationId: string;
   month: string;
   onSource: () => void;
@@ -82,6 +84,7 @@ export function PayoutMonthEditor(props: Props) {
 
 function Editor({
   document: doc,
+  units,
   onSource,
   onSaved,
   onBusy,
@@ -250,7 +253,7 @@ function Editor({
     }
   };
   const net = report?.balance ?? result.balance;
-  const canShow = !!report || (!result.errors.length && valid);
+  const canShow = !!report || (!result.errors.length && !result.incidentIssues.length && valid);
   const unknown = form.rows.some(
     (r, i) => r.received === null && !source.rows[i]?.fixed && !r.exclude,
   );
@@ -275,7 +278,9 @@ function Editor({
             {canShow
               ? (net < 0 ? "A compensar " : net === 0 ? "Saldo " : "A repassar ") +
                 brl(Math.abs(net))
-              : "Complete os valores abaixo"}
+              : result.incidentIssues.length
+                ? "Ocorrências em análise"
+                : "Complete os valores abaixo"}
           </h2>
         </div>
         {report ? (
@@ -296,6 +301,15 @@ function Editor({
           {result.transfers > 0 && <span>Repasses {brl(result.transfers)}</span>}
         </div>
       )}
+      <PayoutIncidents
+        source={source}
+        units={units}
+        stored={doc.form.incidents ?? []}
+        valid={valid}
+        rows={form.incidents ?? []}
+        frozen={frozen || busy || disabled || confirming}
+        onChange={(incidents) => setForm({ ...form, incidents })}
+      />
       {doc.changed && (
         <p className="pa-warning">
           {report
